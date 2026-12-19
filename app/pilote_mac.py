@@ -2144,7 +2144,11 @@ class Pilote:
                         if not self.actif() and not self.accord:
                             self.voyant.envoyer(etat="ecoute" if ouverte else "repos",
                                                 texte="Je t'écoute…" if ouverte else "")
-                        son("Tink" if ouverte else "Pop")
+                        if ouverte:
+                            son("Tink")
+                        baisser_son(ouverte)        # comme Siri : la vidéo ou la musique baisse pendant que tu parles
+                        if not ouverte:
+                            son("Pop")
                 if self.micro or self.voyant.parle() or not self.oreille:
                     continue
                 if self.oreille.direct:
@@ -2416,6 +2420,27 @@ async def siri(req):
         return bandeau(numeroter(img, m) if montre or "numéro (" in message else img, message)
     img = await pilote.dans(pilote.capture, capture)
     return web.Response(body=jpeg(img, 80), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+_VOLUME_AVANT = [None]
+
+
+def baisser_son(oui):
+    """Baisse le son du Mac pendant la conversation (le micro t'entend toi, pas la vidéo), puis le remet comme avant."""
+    if not MAC:
+        return
+    try:
+        if oui and _VOLUME_AVANT[0] is None:
+            v = subprocess.run(["osascript", "-e", "output volume of (get volume settings)"],
+                               capture_output=True, text=True, timeout=5).stdout.strip()
+            if v.isdigit() and int(v) > 12:
+                _VOLUME_AVANT[0] = int(v)
+                subprocess.run(["osascript", "-e", "set volume output volume 8"], timeout=5)
+        elif not oui and _VOLUME_AVANT[0] is not None:
+            subprocess.run(["osascript", "-e", f"set volume output volume {_VOLUME_AVANT[0]}"], timeout=5)
+            _VOLUME_AVANT[0] = None
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def son(nom):
@@ -2736,6 +2761,7 @@ def main():
         subprocess.Popen(["caffeinate", "-dis", "-w", str(os.getpid())])
     assistant = Assistant(DOSSIER, o.port, jeton, o.local, not o.gratuit)
     atexit.register(assistant.fermer)
+    atexit.register(baisser_son, False)
     pilote = Pilote(Machine(), None, jeton)
     pilote.assistant = assistant
     if MAC:

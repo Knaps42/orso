@@ -30,7 +30,7 @@ const E=e=>[
  [e.voix,'Reconnaissance vocale sur le Mac (facultatif)',e.voix_avance||'520 Mo, une seule fois. Ensuite, ta voix ne quitte jamais le Mac.',e.voix_avance&&!e.voix_avance.startsWith('Échec')?'En cours':'Installer','voix',1],
  ...(e.lanceur?[[e.demarrage,'Ouvrir à chaque démarrage (facultatif)','Orso s\x27ouvrira quand tu ouvres ta session.',e.demarrage?'Désactiver':'Activer','demarrage',1]]:[])];
 let avant='';
-async function lire(){let e;try{const r=await fetch('/mac/etat',{headers:H});if(r.status===401){$('resume').textContent='Rouvre cette page depuis Orso.';return}e=await r.json()}catch(x){$('resume').textContent='Pilote Mac est arrêté ou redémarre…';return setTimeout(lire,2000)}
+async function lire(){let e;try{const r=await fetch('/mac/etat',{headers:H});if(r.status===401){$('resume').textContent='Rouvre cette page depuis Orso.';return}e=await r.json()}catch(x){$('resume').textContent='Orso est arrêté ou redémarre…';return setTimeout(lire,2000)}
  const cle=JSON.stringify(e);if(cle!==avant&&'ecran' in e){avant=cle;const l=E(e);
   $('liste').replaceChildren(...l.map(([ok,titre,aide,bouton,quoi],i)=>{const li=document.createElement('li');if(ok)li.className='fait';
    const r=document.createElement('span');r.className='rond';r.textContent=ok?'✓':i+1;const d=document.createElement('div'),s=document.createElement('strong'),p=document.createElement('p');s.textContent=titre;p.textContent=aide;d.append(s,p);

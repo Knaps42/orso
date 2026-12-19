@@ -56,6 +56,12 @@ final class Orso: NSObject, NSApplicationDelegate {
         reste.arguments = ["-f", res.appendingPathComponent("python/bin/python3").path + " .*pilote_mac.py --discret"]
         try? reste.run()
         reste.waitUntilExit()
+        let reseauReste = Process()        // idem pour le réseau privé d'une session précédente
+        reseauReste.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        reseauReste.arguments = ["-x", "orso-reseau"]
+        try? reseauReste.run()
+        reseauReste.waitUntilExit()
+        nettoyerAncienPilote()
         oublierAnciennesAutorisations()
         lancerReseau()
         lancerMoteur()
@@ -93,6 +99,30 @@ final class Orso: NSObject, NSApplicationDelegate {
     // macOS reconnaît une app non signée par Apple à son empreinte exacte : après une mise à jour, l'interrupteur
     // « Orso » des Réglages pointe encore vers l'ancienne version et ne sert plus à rien, même activé.
     // On efface ces entrées périmées pour que la pop-up revienne et vise la bonne version.
+    // L'ancienne version en scripts (« Pilote Mac ») se relançait dans Terminal grâce à un agent de démarrage.
+    // Orso l'arrête et l'efface une fois pour toutes : plus jamais de Terminal qui s'ouvre tout seul.
+    func nettoyerAncienPilote() {
+        let maison = FileManager.default.homeDirectoryForCurrentUser
+        let uid = getuid()
+        for label in ["com.pilote-mac.gardien", "local.pilote-mac"] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            p.arguments = ["bootout", "gui/\(uid)/\(label)"]
+            p.standardError = FileHandle.nullDevice
+            try? p.run()
+            p.waitUntilExit()
+            try? FileManager.default.removeItem(at: maison.appendingPathComponent("Library/LaunchAgents/\(label).plist"))
+        }
+        let k = Process()      // un ancien moteur lancé depuis Terminal tournerait encore
+        k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        k.arguments = ["-f", ".pilote-mac/app/.venv/bin/python"]
+        try? k.run()
+        k.waitUntilExit()
+        for vieux in ["Applications/Pilote Mac.command", ".pilote-mac/bin/pilote-fond.command", ".pilote-mac/app"] {
+            try? FileManager.default.removeItem(at: maison.appendingPathComponent(vieux))
+        }
+    }
+
     func signeParCertificat() -> Bool {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let c = code else { return false }
