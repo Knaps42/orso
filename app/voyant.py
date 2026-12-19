@@ -5,7 +5,7 @@ et une bulle pour ses réponses. Processus à part, piloté par des lignes JSON 
 {"bulle": "…", "qui": "claude|systeme|toi"}                      réponse affichée quelques secondes
 Il ne prend jamais la souris ni le clavier, et il est exclu des captures d'écran.
 """
-import json, sys, threading
+import os, time, json, sys, threading
 
 import objc
 from AppKit import (NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSColor, NSFont,
@@ -195,7 +195,9 @@ class Voyant:
 def lire(v):
     for ligne in sys.stdin:
         AppHelper.callAfter(v.recevoir, ligne)
-    AppHelper.callAfter(AppHelper.stopEventLoop)        # Pilote fermé : le voyant disparaît
+    AppHelper.callAfter(AppHelper.stopEventLoop)        # Orso fermé : le voyant disparaît
+    time.sleep(1)
+    os._exit(0)                                         # et le processus avec, quoi qu'il arrive
 
 
 def main():

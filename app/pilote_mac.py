@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 from cerveau import PATIENCE, Cerveau, Erreur, Memoire, REQUIS, duree, mcp, trouver_claude
 from ecran import SANS_REF, Recettes, Vue, libelle, verifier_etapes
 from assistant import Assistant, action, etat as etat_mac, page_mac
-from oreille import Oreille, installer, installes
+from oreille import ORDI, Oreille, installer, installes
 from video import Flux
 
 MAC = sys.platform == "darwin"
@@ -2083,8 +2083,12 @@ class Pilote:
                 await ws.send_json({"t": "voix", **e})
                 if e["quoi"] == "partiel":
                     self.parole_le = time.monotonic()
-                    if self.cerveau and not self.actif():
-                        asyncio.ensure_future(self.prechauffer())        # Claude est prêt quand tu finis
+                    o = self.oreille
+                    # préchauffer seulement si la phrase s'adresse à Orso : pas de dépense pour une vidéo ou une conversation
+                    pour_moi = o and (o.attention.en_session() or o.attention.couper(e.get("texte", ""))
+                                      or ORDI.match(simplifier(e.get("texte", ""))))
+                    if self.cerveau and not self.actif() and pour_moi:
+                        asyncio.ensure_future(self.prechauffer())        # le cerveau est prêt quand tu finis
                     return
                 if e["quoi"] in ("ordre", "stop"):
                     self.parole_le = 0.0
@@ -2098,7 +2102,7 @@ class Pilote:
                     # réponse à une demande d'accord : « oui, vas-y », « non attends »…
                     # la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
                     non = re.match(r"(non|nan|no|nope|refuse|je refuse|annule|surtout pas|pas ca|attends|attendez|stop)\b", s)
-                    mot = r"(oui|ouais|ouai|wi|we|yes|yeah|ok|okay|vas-y|vas y|d'accord|c'est bon|go|autorise|j'autorise|je confirme|valide|allez|merci)"
+                    mot = r"(oui|ouais|ouai|wi|we|yes|yeah|ok|okay|vas-y|vas y|d'accord|c'est bon|autorise|j'autorise|je confirme|valide)"
                     oui = re.match(rf"{mot}\b", s) and len(s.split()) <= 5
                     if self.accord and non:
                         self.repondre(self.accord[0], False)
@@ -2779,6 +2783,16 @@ def main():
     a.add_argument("--changer-cle", action="store_true")
     a.add_argument("--ouvrir-assistant", action="store_true", help=argparse.SUPPRESS)
     o = a.parse_args()
+    if os.environ.get("ORSO_APP") and not o.ouvrir_assistant and not sys.stdin.isatty():
+        # l'app garde ce tuyau ouvert ; s'il se ferme (app quittée, plantée ou tuée), le moteur s'arrête aussi
+        def garde_parent():
+            try:
+                while sys.stdin.buffer.read(1024):
+                    pass
+            except (OSError, ValueError):
+                pass
+            os._exit(0)
+        threading.Thread(target=garde_parent, daemon=True).start()
     DOSSIER.mkdir(mode=0o700, exist_ok=True)
     logging.basicConfig(filename=DOSSIER / "journal.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")

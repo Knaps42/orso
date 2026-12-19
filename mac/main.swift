@@ -11,6 +11,10 @@ final class Orso: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var moteur: Process?
     var reseau: Process?
+    // tuyaux gardés ouverts vers les processus enfants : si l'app disparaît (même tuée), ils se ferment et les
+    // enfants s'arrêtent d'eux-mêmes. Plus d'orphelins qui bloquent la mise à jour.
+    var tuyauMoteur: Pipe?
+    var tuyauReseau: Pipe?
     var quitte = false
     var chutes: [Date] = []
     var chutesReseau: [Date] = []
@@ -22,7 +26,9 @@ final class Orso: NSObject, NSApplicationDelegate {
     var assertionActivite: IOPMAssertionID = 0
     var minuterieEveil: Timer?
     var eveilActif: Bool {
-        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? true }
+        // par défaut, seulement si l'accès depuis l'iPhone est en place : chez un ami qui ne s'en sert pas,
+        // le Mac continue de se verrouiller normalement
+        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? reseauConnecte() }
         set { UserDefaults.standard.set(newValue, forKey: "eveil") }
     }
     var dernierOption = Date.distantPast
@@ -201,6 +207,9 @@ final class Orso: NSObject, NSApplicationDelegate {
             p.standardOutput = j
             p.standardError = j
         }
+        let tuyau = Pipe()
+        p.standardInput = tuyau
+        tuyauMoteur = tuyau
         p.terminationHandler = { [weak self] q in
             DispatchQueue.main.async { self?.moteurArrete(q.terminationStatus) }
         }
@@ -230,11 +239,14 @@ final class Orso: NSObject, NSApplicationDelegate {
         let p = Process()
         p.executableURL = res.appendingPathComponent("orso-reseau")
         p.arguments = ["--dossier", support.appendingPathComponent("reseau/tailscale").path,
-                       "--etat", etatReseau.path, "--port", "8765", "--nom", "orso"]
+                       "--etat", etatReseau.path, "--port", "8765", "--nom", "orso", "--garde-stdin"]
         if let j = journal("reseau.log") {
             p.standardOutput = j
             p.standardError = j
         }
+        let tuyau = Pipe()
+        p.standardInput = tuyau
+        tuyauReseau = tuyau
         p.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 guard let s = self, !s.quitte else { return }
@@ -280,6 +292,12 @@ final class Orso: NSObject, NSApplicationDelegate {
     // Accès à distance : un Mac verrouillé ne se pilote plus (macOS bloque tout, par sécurité, et personne ne peut taper
     // le mot de passe à ta place). Orso empêche donc l'écran de s'éteindre et l'économiseur de démarrer, qui sont ce
     // qui verrouille le Mac quand on ne le touche pas. Un verrouillage voulu (⌃⌘Q) reste possible.
+    func reseauConnecte() -> Bool {
+        guard let d = try? Data(contentsOf: etatReseau),
+              let e = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+        return (e["etat"] as? String) == "Running"
+    }
+
     func appliquerEveil() {
         minuterieEveil?.invalidate()
         if assertionEcran != 0 { IOPMAssertionRelease(assertionEcran); assertionEcran = 0 }

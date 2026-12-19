@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -55,8 +56,15 @@ func main() {
 	dossier := flag.String("dossier", "", "dossier d'état (clés du réseau privé)")
 	port := flag.Int("port", 8765, "port local de Pilote")
 	nom := flag.String("nom", "orso", "nom de cet appareil sur le réseau privé")
+	gardeStdin := flag.Bool("garde-stdin", false, "s'arrêter quand l'app ferme l'entrée standard (app quittée ou tuée)")
 	flag.StringVar(&sortie, "etat", "", "fichier JSON d'état")
 	flag.Parse()
+	if *gardeStdin {
+		go func() {
+			io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}()
+	}
 	if *dossier == "" || sortie == "" {
 		log.Fatal("il faut --dossier et --etat")
 	}
