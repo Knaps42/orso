@@ -1,6 +1,7 @@
 // Orso : l'app de barre des menus. Elle lance le moteur (Python embarqué) et le réseau privé (Tailscale intégré),
 // les relance s'ils s'arrêtent, et s'ouvre à chaque ouverture de session. Tout le reste vit dans le moteur.
 import AppKit
+import Security
 import ServiceManagement
 
 final class Orso: NSObject, NSApplicationDelegate {
@@ -80,8 +81,21 @@ final class Orso: NSObject, NSApplicationDelegate {
     // macOS reconnaît une app non signée par Apple à son empreinte exacte : après une mise à jour, l'interrupteur
     // « Orso » des Réglages pointe encore vers l'ancienne version et ne sert plus à rien, même activé.
     // On efface ces entrées périmées pour que la pop-up revienne et vise la bonne version.
+    func signeParCertificat() -> Bool {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let c = code else { return false }
+        var statique: SecStaticCode?
+        guard SecCodeCopyStaticCode(c, [], &statique) == errSecSuccess, let st = statique else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(st, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let d = info as? [String: Any] else { return false }
+        return (d[kSecCodeInfoCertificates as String] as? [Any])?.isEmpty == false
+    }
+
     func oublierAnciennesAutorisations() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        // signé avec le certificat maison : même identité d'une version à l'autre, les autorisations restent valables
+        let version = signeParCertificat() ? "certificat"
+            : "adhoc-" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")
         let avant = UserDefaults.standard.string(forKey: "versionAutorisations")
         guard avant != version else { return }
         if avant != nil || FileManager.default.fileExists(atPath: support.appendingPathComponent("jeton").path) {
