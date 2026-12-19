@@ -4,7 +4,7 @@
 des autres est jetée sans être transcrite. 3. La phrase est transcrite. 4. On décide si elle
 s'adresse à l'outil (nom d'appel, ou suite immédiate d'un échange).
 """
-import hashlib, json, logging, os, re, tarfile, time, urllib.request
+import collections, hashlib, json, logging, os, re, tarfile, time, urllib.request
 from pathlib import Path
 
 from cerveau import simple
@@ -197,6 +197,8 @@ class Oreille:
         self.pret = False
         self.voix = None
         self.attend_accord = False      # une question « oui ou non ? » attend sa réponse
+        self.mac = False                # le son vient du micro du Mac (sinon, du téléphone)
+        self.notes = collections.deque(maxlen=8)    # ressemblance des dernières phrases, pour le diagnostic
         self.inscription = None
         self.direct = False         # orbe touchée : la phrase suivante est un ordre, sans nom ni contrôle de voix
         self.parle_depuis, self.partiel_le = None, 0.0
@@ -291,7 +293,14 @@ class Oreille:
         if self.direct:
             return self.ordre_direct(x, duree)
         sur = False
-        if self.voix is None:
+        note = None
+        if self.voix is not None:
+            note = float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32))
+            self.notes.append(round(note, 2))
+        # Micro du Mac : l'empreinte de voix enregistrée sur l'iPhone ne colle pas à ce micro-là (autre son, autre
+        # distance) et rejetait tout ce que tu disais. Ici, c'est le nom ou la conversation ouverte qui décident ;
+        # l'empreinte ne sert qu'à rendre un « oui » plus sûr.
+        if self.voix is None or self.mac:
             # voix pas encore apprise : on obéit quand même à qui l'appelle par son nom, mais rien n'est « sûr » :
             # un « oui » parlé ne vaut jamais accord, celui-ci se donne à l'écran ou sur l'iPhone
             texte = self.transcrire(x)
@@ -304,14 +313,17 @@ class Oreille:
             pour_moi, phrase = self.attention.analyser(texte)
             if not pour_moi:
                 return {"quoi": "ignore", "texte": texte}
-            if not self.attention.couper(texte) and len(phrase.split()) > 12 and not self.attend_accord:
+            nomme = bool(self.attention.couper(texte))
+            if not nomme and len(phrase.split()) > 12 and not self.attend_accord:
                 return {"quoi": "ignore", "texte": texte}       # longue phrase sans son nom : la télé, une conversation…
+            if not nomme and note is not None and note < SEUIL_COURT and duree >= 1.2:
+                return {"quoi": "ignore", "texte": texte}       # suite de conversation, mais pas ta voix : quelqu'un d'autre
             self.attention.prolonger()
             if est_arret(phrase):
                 return {"quoi": "stop"}
-            return {"quoi": "ordre", "texte": phrase, "sur": False, "inconnu": True} if phrase else {"quoi": "oui"}
+            sur = note is not None and note >= SEUIL_COURT
+            return {"quoi": "ordre", "texte": phrase, "sur": sur, "inconnu": self.voix is None} if phrase else {"quoi": "oui"}
         else:
-            note = float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32))
             if duree >= 1.2:
                 if note < SEUIL:
                     return {"quoi": "autre"}                # quelqu'un d'autre : jamais transcrit

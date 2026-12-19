@@ -25,6 +25,7 @@ final class EtatOrso: ObservableObject {
     var minuterie: Timer?
     var voixDemandee = false
     var relancerApp: (() -> Void)?
+    var revenir: (() -> Void)?          // ramène la fenêtre devant dès qu'une étape est faite
 
     var ecranDemande = false
     var essentiel: Bool { moteur && micro && accessibilite && claudeConnecte && voix }      // l'écran est un plus
@@ -46,8 +47,10 @@ final class EtatOrso: ObservableObject {
     }
 
     func rafraichir() {
+        let avant = (micro, accessibilite)
         micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         accessibilite = AXIsProcessTrusted()
+        if (micro && !avant.0) || (accessibilite && !avant.1) { revenir?() }
         guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { appliquer(nil); return }
         var r = URLRequest(url: url, timeoutInterval: 5)
         r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
@@ -63,7 +66,9 @@ final class EtatOrso: ObservableObject {
             return
         }
         moteur = true
+        let ecranAvant = ecran
         ecran = e["ecran"] as? Bool ?? false
+        if ecran && !ecranAvant { revenir?() }
         relancer = e["relancer"] as? Bool ?? false
         claudeInstalle = e["claude_installe"] as? Bool ?? false
         claudeConnecte = e["claude_connecte"] as? Bool ?? false
@@ -199,7 +204,7 @@ struct Bienvenue: View {
                   bouton: "Autoriser", action: etat.demanderMicro)
             Divider()
             Etape(fait: etat.accessibilite, titre: "Cliquer et taper pour toi",
-                  detail: "macOS ouvre ses Réglages : Orso est déjà dans la liste, active juste son interrupteur. C'est Apple qui impose ce geste, pour toutes les apps de ce genre.",
+                  detail: "Les Réglages s'ouvrent à côté : active l'interrupteur d'Orso, c'est tout. Cette fenêtre reste là et se coche toute seule. (Apple impose ce geste à toutes les apps de ce genre.)",
                   bouton: "Autoriser", action: etat.demanderAccessibilite)
             Divider()
             Etape(fait: etat.ecran, titre: "Voir l'écran (pour le suivre en direct sur l'iPhone)",
@@ -259,12 +264,26 @@ final class FenetreBienvenue: NSObject, NSWindowDelegate {
             let h = NSHostingView(rootView: Bienvenue(etat: etat, fermer: { [weak w] in w?.close() }))
             w.contentView = h
             w.setContentSize(h.fittingSize)
-            w.center()
+            w.level = .floating             // reste visible pendant que les Réglages sont ouverts
+            if let ecran = NSScreen.main?.visibleFrame {      // à droite, pour laisser la place aux Réglages
+                w.setFrameOrigin(NSPoint(x: ecran.maxX - w.frame.width - 24, y: ecran.maxY - w.frame.height - 24))
+            } else {
+                w.center()
+            }
             fenetre = w
+            etat.revenir = { [weak self] in
+                NSSound(named: "Glass")?.play()
+                NSApp.activate(ignoringOtherApps: true)
+                self?.fenetre?.makeKeyAndOrderFront(nil)
+            }
         }
         etat.demarrer()
         NSApp.activate(ignoringOtherApps: true)
         fenetre?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidUpdate(_ notification: Notification) {
+        if etat.essentiel { fenetre?.level = .normal }      // tout est prêt : elle redevient une fenêtre normale
     }
 
     func windowWillClose(_ notification: Notification) {

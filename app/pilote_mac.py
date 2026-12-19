@@ -2054,8 +2054,9 @@ class Pilote:
                     muet = muet + 1 if not any(b) else -10**9
                     if muet > 80:
                         verifie = True
-                        self.voyant.envoyer(bulle="Le micro du Mac ne me parvient pas : Réglages Système → Confidentialité "
-                                                  "et sécurité → Microphone → active Terminal.", qui="systeme")
+                        self.voyant.envoyer(bulle="Je n'entends rien : macOS me bloque le micro. Icône Orso en haut à droite → "
+                                                  "« Réglages et iPhone… » → « T'entendre » → Autoriser.", qui="systeme")
+                        self.micro_bloque = True
                     elif muet < 0:
                         verifie = True
                 if ecoute.done():   # l'oreille s'est arrêtée sur une erreur : on la relance un peu plus tard
@@ -2073,6 +2074,7 @@ class Pilote:
                     continue
                 if self.oreille.direct:
                     self.oreille.direct = False         # mains libres : il faut l'appeler par son nom
+                self.oreille.mac = True
                 if propre.full():
                     propre.get_nowait()
                 propre.put_nowait(b)
@@ -2129,6 +2131,8 @@ class Pilote:
             r.update(ia=bool(self.cerveau), claude_connecte=await self.dans(self.capture, claude_connecte), voix=bool(self.oreille),
                      voix_inscrite=bool(self.oreille and self.oreille.voix), accessibilite=ax, ecran=ecran,
                      entendu_sans_nom=list(getattr(self, "entendus", [])),
+                     micro_bloque=getattr(self, "micro_bloque", False),
+                     ressemblance_voix=list(self.oreille.notes) if self.oreille else [],
                      macos=platform.mac_ver()[0], voix_mac=self.voyant.voix, voyant=bool(self.voyant.p and self.voyant.p.poll() is None),
                      procedures=list(self.recettes.d), journal=list(self.histoire)[-15:])
             return r
@@ -2210,6 +2214,7 @@ class Pilote:
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY and self.oreille and self.micro is ws:
+                    self.oreille.mac = False
                     if not ecoute or ecoute.done():
                         ecoute = asyncio.create_task(self.ecouter(ws, file))
                     if file.full():         # Mac trop lent : on sacrifie le son le plus ancien

@@ -50,10 +50,31 @@ iconutil -c icns "$IS" -o "$R/Orso.icns"; rm -rf "$IS"
 echo "== Test de démarrage du moteur"
 PYTHONDONTWRITEBYTECODE=1 "$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"
 
-echo "== Signature ad hoc (gratuite : tes amis feront « Ouvrir quand même » une fois)"
-find "$R" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s - {} \;
-codesign --force -s - "$R/orso-reseau" "$R/python/bin/python3.12"
-codesign --force -s - --identifier app.orso.mac "$APP"
+# Signature : certificat maison s'il est fourni (même signature à chaque version, donc macOS garde les
+# autorisations après une mise à jour), sinon signature ad hoc. Gratuit dans les deux cas.
+ID="-"
+if [ -n "${ORSO_CERT_P12:-}" ]; then
+  echo "== Signature avec le certificat maison"
+  K="$RUNNER_TEMP/orso.keychain-db"; MDPK=$(openssl rand -hex 12)
+  echo "$ORSO_CERT_P12" | base64 --decode > "$RUNNER_TEMP/orso.p12"
+  security create-keychain -p "$MDPK" "$K"
+  security set-keychain-settings -lut 3600 "$K"
+  security unlock-keychain -p "$MDPK" "$K"
+  security import "$RUNNER_TEMP/orso.p12" -k "$K" -P "$ORSO_CERT_MDP" -T /usr/bin/codesign
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MDPK" "$K" >/dev/null
+  security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+  openssl pkcs12 -in "$RUNNER_TEMP/orso.p12" -passin pass:"$ORSO_CERT_MDP" -nokeys -legacy 2>/dev/null > "$RUNNER_TEMP/orso.pem" \
+    || openssl pkcs12 -in "$RUNNER_TEMP/orso.p12" -passin pass:"$ORSO_CERT_MDP" -nokeys > "$RUNNER_TEMP/orso.pem"
+  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/orso.pem"
+  rm -f "$RUNNER_TEMP/orso.p12"
+  ID="Orso (signature maison)"
+else
+  echo "== Signature ad hoc (tes amis feront « Ouvrir quand même » une fois)"
+fi
+find "$R" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s "$ID" {} \;
+codesign --force -s "$ID" "$R/orso-reseau" "$R/python/bin/python3.12"
+codesign --force -s "$ID" --identifier app.orso.mac "$APP"
+codesign -dr - "$APP" 2>&1 | tail -1
 codesign --verify --deep --strict "$APP" && echo "signature ok"
 
 echo "== DMG"
