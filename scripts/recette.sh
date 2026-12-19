@@ -27,6 +27,25 @@ pgrep -f "Orso.app/Contents/Resources/python" >/dev/null || echc "moteur Python 
 pgrep -x orso-reseau >/dev/null || echc "réseau privé absent"
 pgrep -f "voyant.py" >/dev/null || echc "pastille absente"
 
+echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
+J=$(cat "$HOME/.pilote-mac/jeton")
+curl -s -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat | grep -q '"voix": *true' || echc "reconnaissance vocale absente"
+PYA=/Applications/Orso.app/Contents/Resources/python/bin/python3
+"$PYA" - "$J" "$ICI/sortie/essai-fr.wav" <<'PYEOF' || echc "le moteur refuse le son de l'app"
+import asyncio, sys, wave, aiohttp
+async def go():
+    w = wave.open(sys.argv[2]); d = w.readframes(w.getnframes())
+    async with aiohttp.ClientSession() as s:
+        async with s.ws_connect("ws://127.0.0.1:8765/micro_app", headers={"Authorization": "Bearer " + sys.argv[1]}) as ws:
+            for i in range(0, len(d), 3200):
+                await ws.send_bytes(d[i:i + 3200]); await asyncio.sleep(.1)
+            await asyncio.sleep(3)
+asyncio.run(go())
+PYEOF
+sleep 2
+grep -q "son de l'app" "$HOME/.pilote-mac/journal.log" || { tail -20 "$HOME/.pilote-mac/journal.log"; echc "le moteur n'a pas ouvert le micro de l'app"; }
+grep -B2 -A12 "Traceback" "$HOME/.pilote-mac/journal.log" | tail -40 || true
+
 echo "== 2. Fermeture normale"
 osascript -e 'quit app id "app.orso.mac"' || true
 sleep 6

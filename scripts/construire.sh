@@ -30,6 +30,32 @@ cp -R "$ICI/app" "$R/app"
 "$PY" -W error::SyntaxWarning -m compileall -q "$R/app"
 "$PY" -m compileall -q "$SITE" || true
 
+echo "== Reconnaissance vocale livrée dans l'app (rien à télécharger chez l'utilisateur)"
+M="$R/modeles"; CACHE="${ORSO_CACHE_MODELES:-$HOME/orso-modeles}"; mkdir -p "$CACHE"
+"$PY" - "$CACHE" "$ICI/app" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+from oreille import installer, installes
+installer(sys.argv[1])           # vérifie l'empreinte SHA-256 de chaque fichier
+assert installes(sys.argv[1]), "modèles incomplets"
+PYEOF
+cp -R "$CACHE" "$M"
+cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav"
+# la reconnaissance livrée doit vraiment comprendre le français (échantillon fourni avec le modèle)
+"$PY" - "$M" "$ICI/app" <<'PYEOF'
+import sys, glob, wave, numpy as np
+sys.path.insert(0, sys.argv[2])
+from oreille import Oreille
+o = Oreille(sys.argv[1], "/tmp"); o.charger()
+w = wave.open(glob.glob(sys.argv[1] + "/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav")[0])
+x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+t = o.transcrire(x)
+print("transcription :", t)
+assert len(t.split()) >= 4, "reconnaissance vocale muette"
+PYEOF
+rm -rf "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs "$M"/sherpa-onnx-nemo-parakeet-*/README.md "$M"/*.part "$M"/*.bz2
+du -sh "$M"
+
 echo "== Réseau privé intégré (Tailscale tsnet)"
 [ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
 ( cd "$ICI/reseau" && CGO_ENABLED=0 GOOS=darwin GOARCH=$GA go build -trimpath -ldflags "-s -w" -o "$R/orso-reseau" . )
@@ -80,5 +106,5 @@ codesign --verify --deep --strict "$APP" && echo "signature ok"
 echo "== DMG"
 D="$SORTIE/dmg"; mkdir -p "$D"; cp -R "$APP" "$D/"; ln -s /Applications "$D/Applications"
 NOM=$([ "$PUCE" = arm64 ] && echo "Apple-Silicon" || echo "Intel")
-for essai in 1 2 3 4; do hdiutil create -quiet -volname "Orso" -srcfolder "$D" -ov -format UDZO "$SORTIE/Orso-$VERSION-$NOM.dmg" && break; sleep 10; done; [ -f "$SORTIE/Orso-$VERSION-$NOM.dmg" ]
+for essai in 1 2 3 4; do hdiutil create -quiet -volname "Orso" -srcfolder "$D" -ov -format ULMO "$SORTIE/Orso-$VERSION-$NOM.dmg" && break; sleep 10; done; [ -f "$SORTIE/Orso-$VERSION-$NOM.dmg" ]
 rm -rf "$D"; ls -lh "$SORTIE"

@@ -8,7 +8,7 @@ from pathlib import Path
 from aiohttp import web
 
 from cerveau import trouver_claude
-from oreille import installer, installes
+from oreille import dossier_modeles, installer, installes
 
 log = logging.getLogger("pilote")
 MAC = sys.platform == "darwin"
@@ -75,7 +75,7 @@ class Assistant:
             "relancer": ecran and not self.demarre_avec[0],
             "tailscale_installe": bool(trouver_tailscale()), "tailscale": bool(self.base), "https": self.lien_https,
             "souci": self.souci, "claude_installe": bool(exe), "claude_connecte": bool(connecte), "ia": self.avec_ia,
-            "voix": installes(self.dossier / "modeles"), "voix_avance": self.voix,
+            "voix": installes(dossier_modeles(self.dossier / "modeles")), "voix_avance": self.voix,
             "demarrage": AGENT.exists(), "lanceur": LANCEUR.exists() and not APP,
             "app": APP, "connexion": getattr(self, "connexion", None), "claude_avance": getattr(self, "claude_avance", None)}
         if APP:
@@ -201,7 +201,7 @@ class Assistant:
 
     def telecharger(self):
         try:
-            installer(self.dossier / "modeles", lambda t: setattr(self, "voix", t))
+            installer(dossier_modeles(self.dossier / "modeles"), lambda t: setattr(self, "voix", t))
             self.voix = None
         except BaseException as e:
             log.exception("voix")

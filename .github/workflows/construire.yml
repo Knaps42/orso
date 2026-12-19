@@ -21,6 +21,10 @@ jobs:
         with:
           go-version-file: reseau/go.mod
           cache-dependency-path: reseau/go.sum
+      - uses: actions/cache@v4
+        with:
+          path: ~/orso-modeles
+          key: modeles-${{ hashFiles('app/oreille.py') }}
       - name: Construire
         env:
           GH_TOKEN: ${{ github.token }}

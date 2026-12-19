@@ -27,6 +27,14 @@ FENETRE = 10.0          # secondes pendant lesquelles on peut enchaîner sans re
 SESSION = 40          # secondes de silence avant que la conversation se referme
 
 
+def dossier_modeles(dossier):
+    """Les modèles livrés dans l'app (aucun téléchargement), sinon ceux déjà téléchargés dans `dossier`."""
+    d = os.environ.get("ORSO_MODELES")
+    if d and installes(d):
+        return Path(d)
+    return Path(dossier)
+
+
 def installes(dossier):
     d = Path(dossier)
     return all((d / f).exists() for f in ("silero_vad.onnx", CAMPP, PARAKEET + "/tokens.txt"))

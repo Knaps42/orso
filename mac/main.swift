@@ -80,9 +80,9 @@ final class Orso: NSObject, NSApplicationDelegate {
         // les pop-ups de macOS s'affichent d'elles-mêmes au premier lancement : il n'y a qu'à cliquer « OK »
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             AVCaptureDevice.requestAccess(for: .audio) { _ in
-                DispatchQueue.main.async { if !Ecoute.autorisee { Ecoute.demanderAutorisation { _ in } } }
+                DispatchQueue.main.async { if !Ecoute.autorisee && Ecoute.dicteeLocaleApple { Ecoute.demanderAutorisation { _ in } } }
             }
-        } else if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+        } else if SFSpeechRecognizer.authorizationStatus() == .notDetermined && Ecoute.dicteeLocaleApple {
             Ecoute.demanderAutorisation { _ in }
         }
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
@@ -178,7 +178,8 @@ final class Orso: NSObject, NSApplicationDelegate {
     func environnement() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["ORSO_APP"] = "1"
-        env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho + dictée d'Apple)
+        env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho), voir ecoute.swift
+        if let r = Bundle.main.resourceURL { env["ORSO_MODELES"] = r.appendingPathComponent("modeles").path }
         env["ORSO_RESEAU_ETAT"] = etatReseau.path
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PATH"] = "\(NSHomeDirectory())/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"

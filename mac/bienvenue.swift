@@ -49,7 +49,8 @@ final class EtatOrso: ObservableObject {
 
     func rafraichir() {
         let avant = (micro, accessibilite)
-        micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && Ecoute.autorisee
+        // la dictée d'Apple n'est demandée que si elle reste sur ce Mac (Apple silicon) ; sinon le micro suffit
+        micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && (Ecoute.autorisee || !Ecoute.dicteeLocaleApple)
         accessibilite = AXIsProcessTrusted()
         if (micro && !avant.0) || (accessibilite && !avant.1) { revenir?() }
         guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { appliquer(nil); return }
@@ -82,7 +83,7 @@ final class EtatOrso: ObservableObject {
         lien = e["lien_iphone"] as? String
         telephones = e["telephones"] as? Int ?? 0
         // la reconnaissance vocale se télécharge seule, dès que le micro est autorisé
-        if micro && !voix && voixAvance == nil && !voixDemandee {
+        if micro && !voix && voixAvance == nil && !voixDemandee && !moteur {
             voixDemandee = true
             agir("voix")
         }
@@ -111,11 +112,11 @@ final class EtatOrso: ObservableObject {
 
     func demanderMicro() {
         let st = AVCaptureDevice.authorizationStatus(for: .audio)
-        if st == .authorized && !Ecoute.autorisee && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+        if st == .authorized && Ecoute.dicteeLocaleApple && !Ecoute.autorisee && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
             Ecoute.demanderAutorisation { _ in self.rafraichir() }
             return
         }
-        if st == .denied || st == .restricted || SFSpeechRecognizer.authorizationStatus() == .denied {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
+        if st == .denied || st == .restricted || (Ecoute.dicteeLocaleApple && SFSpeechRecognizer.authorizationStatus() == .denied) {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
             let volet = st == .authorized ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
             if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(volet)") {
                 NSWorkspace.shared.open(u)
@@ -124,7 +125,7 @@ final class EtatOrso: ObservableObject {
         }
         AVCaptureDevice.requestAccess(for: .audio) { _ in
             DispatchQueue.main.async {
-                Ecoute.demanderAutorisation { _ in self.rafraichir() }     // 2e pop-up : la dictée, sur le Mac
+                if Ecoute.dicteeLocaleApple { Ecoute.demanderAutorisation { _ in self.rafraichir() } } else { self.rafraichir() }
             }
         }
     }
@@ -208,7 +209,7 @@ struct Bienvenue: View {
             }
             Divider()
             Etape(fait: etat.micro, titre: "T'entendre",
-                  detail: "Deux petites fenêtres de macOS : clique « Autoriser » (le micro, puis la dictée). Ta voix est transcrite sur ce Mac et n'en sort pas.",
+                  detail: "Une fenêtre de macOS : clique « OK ». Ta voix est comprise sur ce Mac et n'en sort jamais, rien à télécharger.",
                   bouton: "Autoriser", action: etat.demanderMicro)
             Divider()
             Etape(fait: etat.accessibilite, titre: "Cliquer et taper pour toi",
@@ -228,9 +229,6 @@ struct Bienvenue: View {
                       : "J'installe Claude Code, l'outil officiel d'Anthropic, puis tu te connectes avec ton compte."),
                   bouton: etat.claudeAvance == nil ? (etat.claudeInstalle ? "Se connecter" : "Installer") : nil,
                   action: { etat.agir("claude") })
-            Divider()
-            Etape(fait: etat.voix, titre: "Reconnaissance vocale",
-                  detail: etat.voixAvance ?? (etat.micro ? "Téléchargement…" : "Se télécharge toute seule dès que le micro est autorisé (520 Mo, une fois)."))
             Divider()
             if etat.lien != nil || etat.connexion != nil || !etat.souci.isEmpty {
                 Etape(fait: etat.telephones > 0, titre: "Ton iPhone (facultatif)",

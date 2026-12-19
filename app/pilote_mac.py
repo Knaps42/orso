@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 from cerveau import PATIENCE, Cerveau, Erreur, Memoire, REQUIS, duree, mcp, trouver_claude
 from ecran import SANS_REF, Recettes, Vue, libelle, verifier_etapes
 from assistant import Assistant, action, etat as etat_mac, page_mac
-from oreille import ORDI, Oreille, installer, installes
+from oreille import ORDI, Oreille, dossier_modeles, installer, installes
 from video import Flux
 
 MAC = sys.platform == "darwin"
@@ -2130,20 +2130,27 @@ class Pilote:
                 if ouverte:
                     son("Tink")     # pas de baisse du son ici : l'annulation d'écho s'en charge, et « monte le son » doit rester juste
 
-    async def micro_mac(self):
+    async def micro_mac(self, source=None):
         """Le micro du Mac, en mains libres (« Orso, … », ta voix seulement). Se tait quand le téléphone écoute
-        ou quand le Mac parle, pour ne pas s'entendre lui-même."""
-        import sounddevice as sd
-        loop, brut, propre = asyncio.get_running_loop(), asyncio.Queue(maxsize=200), asyncio.Queue(maxsize=100)
+        ou quand le Mac parle, pour ne pas s'entendre lui-même. `source` : le son envoyé par l'app Orso
+        (micro d'Apple avec annulation d'écho, 16 kHz mono) ; sinon le micro est ouvert ici."""
+        loop, propre = asyncio.get_running_loop(), asyncio.Queue(maxsize=100)
+        flux = None
+        if source is not None:
+            brut = source
+            log.info("micro du Mac ouvert (son de l'app, écho retiré)")
+        else:
+            import sounddevice as sd
+            brut = asyncio.Queue(maxsize=200)
 
-        def recu(donnees, n, t, statut):
-            def poser(b):
-                if not brut.full():
-                    brut.put_nowait(b)
-            loop.call_soon_threadsafe(poser, bytes(donnees))
-        flux = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=recu)
-        flux.start()
-        log.info("micro du Mac ouvert")
+            def recu(donnees, n, t, statut):
+                def poser(b):
+                    if not brut.full():
+                        brut.put_nowait(b)
+                loop.call_soon_threadsafe(poser, bytes(donnees))
+            flux = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=recu)
+            flux.start()
+            log.info("micro du Mac ouvert")
         sortie = SortieMac(self)
         ecoute, muet, verifie = asyncio.ensure_future(self.ecouter(sortie, propre)), 0, False
         try:
@@ -2183,8 +2190,9 @@ class Pilote:
                 propre.put_nowait(b)
         finally:
             ecoute.cancel()
-            flux.stop()
-            flux.close()
+            if flux:
+                flux.stop()
+                flux.close()
 
     async def canal(self, dossier):
         """Canal d'essai : chaque fichier .txt déposé dans `dossier` est une consigne, traitée comme si tu l'avais dite.
@@ -2234,7 +2242,7 @@ class Pilote:
             r.update(ia=bool(self.cerveau), claude_connecte=await self.dans(self.capture, claude_connecte), voix=bool(self.oreille),
                      voix_inscrite=bool(self.oreille and self.oreille.voix), accessibilite=ax, ecran=ecran,
                      entendu_sans_nom=list(getattr(self, "entendus", [])),
-                     micro_bloque=getattr(self, "micro_bloque", False),
+                     micro_bloque=getattr(self, "micro_bloque", False), ecoute_app=lire_ecoute_app(),
                      ressemblance_voix=list(self.oreille.notes) if self.oreille else [],
                      macos=platform.mac_ver()[0], voix_mac=self.voyant.voix, voyant=bool(self.voyant.p and self.voyant.p.poll() is None),
                      procedures=list(self.recettes.d), journal=list(self.histoire)[-15:])
@@ -2498,6 +2506,43 @@ async def session(req):
     return web.json_response({"session": a.en_session()})
 
 
+def lire_ecoute_app():
+    """Ce que l'app Orso dit de son écoute (mode, marche, problème), pour le diagnostic."""
+    try:
+        return json.loads((DOSSIER / "ecoute.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+async def micro_app(req):
+    """Son du micro envoyé par l'app Orso quand la dictée d'Apple n'est pas possible sur ce Mac (Mac Intel :
+    Apple l'enverrait sur ses serveurs). Transcrit ici, sur le Mac, avec les modèles livrés dans l'app."""
+    pilote = req.app["pilote"]
+    recu = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if req.host.rsplit(":", 1)[0] != "127.0.0.1" or not hmac.compare_digest(recu.encode(), pilote.jeton.encode()):
+        raise web.HTTPUnauthorized()
+    if not pilote.oreille or not installes(pilote.oreille.modeles):
+        raise web.HTTPServiceUnavailable(text="reconnaissance vocale absente")
+    ancien = getattr(pilote, "tache_micro_app", None)
+    if ancien and not ancien.done():
+        ancien.cancel()
+    file = asyncio.Queue(maxsize=200)
+    pilote.tache_micro_app = tache = asyncio.ensure_future(pilote.micro_mac(source=file))
+    pilote.ecoute_app = "locale"
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+    await ws.prepare(req)
+    try:
+        async for m in ws:
+            if m.type == web.WSMsgType.BINARY and m.data:
+                if file.full():
+                    file.get_nowait()
+                file.put_nowait(bytes(m.data))
+    finally:
+        tache.cancel()
+        pilote.ecoute_app = None
+    return ws
+
+
 async def entendu(req):
     """Dictée d'Apple faite par l'app Orso (micro avec annulation d'écho) : le texte arrive ici, déjà transcrit."""
     pilote = req.app["pilote"]
@@ -2680,7 +2725,7 @@ async def page(_):
 def application(pilote, assistant=None):
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app["pilote"] = pilote
-    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/session", session), web.post("/entendu", entendu), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
+    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/session", session), web.post("/entendu", entendu), web.get("/micro_app", micro_app), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
 
     app.router.add_get("/icone.png", icone)
     if assistant:
@@ -2753,7 +2798,7 @@ def diagnostic():
                    ("boutons lus", lambda: len(m.lister())),
                    ("boîte de dialogue", lambda: dialogue_mac() if MAC else "-"),
                    ("élément sous la souris", lambda: bool(nom_sous_mac(*m.souris.position)) if MAC else "-"),
-                   ("voix installée", lambda: installes(DOSSIER / "modeles")),
+                   ("voix installée", lambda: installes(dossier_modeles(DOSSIER / "modeles"))),
                    ("fenêtres masquées pour l'IA", lambda: len(m.zones_privees()[0])),
                    ("Claude Code", lambda: bool(trouver_claude())),
                    ("Claude connecté", claude_connecte),
@@ -2799,7 +2844,7 @@ def main():
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if o.installer_voix:
-        return installer(DOSSIER / "modeles")
+        return installer(dossier_modeles(DOSSIER / "modeles"))
     if o.diagnostic:
         return diagnostic()
     jeton = lire_jeton(o.nouveau_lien)
@@ -2853,7 +2898,7 @@ def main():
             change = True
         dictee_apple = os.environ.get("ORSO_ECOUTE") == "apple"      # l'app écoute elle-même (annulation d'écho)
         if not pilote.oreille and (e["voix"] or dictee_apple):
-            pilote.oreille = Oreille(DOSSIER / "modeles", DOSSIER, o.nom)
+            pilote.oreille = Oreille(dossier_modeles(DOSSIER / "modeles"), DOSSIER, o.nom)
             change = True
             if MAC and not o.sans_micro_mac and not dictee_apple:
                 lancer_fond(pilote.micro_mac(), "micro du Mac")
