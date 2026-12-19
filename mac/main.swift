@@ -1,6 +1,7 @@
 // Orso : l'app de barre des menus. Elle lance le moteur (Python embarqué) et le réseau privé (Tailscale intégré),
 // les relance s'ils s'arrêtent, et s'ouvre à chaque ouverture de session. Tout le reste vit dans le moteur.
 import AppKit
+import IOKit.pwr_mgt
 import Security
 import ServiceManagement
 
@@ -13,6 +14,13 @@ final class Orso: NSObject, NSApplicationDelegate {
     var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
     var moniteurs: [Any] = []
+    var assertionEcran: IOPMAssertionID = 0
+    var assertionActivite: IOPMAssertionID = 0
+    var minuterieEveil: Timer?
+    var eveilActif: Bool {
+        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "eveil") }
+    }
     var dernierOption = Date.distantPast
     var dernierEchap = Date.distantPast
     let res = Bundle.main.resourceURL!
@@ -53,6 +61,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         lancerMoteur()
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
         installerRaccourcis()
+        appliquerEveil()
         // tant qu'il manque une autorisation ou le compte Claude, la fenêtre de bienvenue s'ouvre au lancement
         bienvenue.etat.rafraichir()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
@@ -71,6 +80,9 @@ final class Orso: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Parler à Orso   (⌥ droite deux fois)", action: #selector(parler), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Réglages et iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
+        let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
+        eveil.state = eveilActif ? .on : .off
+        m.addItem(eveil)
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quitter Orso", action: #selector(quitter), keyEquivalent: "q"))
@@ -215,6 +227,29 @@ final class Orso: NSObject, NSApplicationDelegate {
         if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { e in gerer(e); return e }) {
             moniteurs.append(l)
         }
+    }
+
+    // Accès à distance : un Mac verrouillé ne se pilote plus (macOS bloque tout, par sécurité, et personne ne peut taper
+    // le mot de passe à ta place). Orso empêche donc l'écran de s'éteindre et l'économiseur de démarrer, qui sont ce
+    // qui verrouille le Mac quand on ne le touche pas. Un verrouillage voulu (⌃⌘Q) reste possible.
+    func appliquerEveil() {
+        minuterieEveil?.invalidate()
+        if assertionEcran != 0 { IOPMAssertionRelease(assertionEcran); assertionEcran = 0 }
+        guard eveilActif else { return }
+        IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                    IOPMAssertionLevel(kIOPMAssertionLevelOn), "Orso : accès à distance" as CFString, &assertionEcran)
+        let tic = { [weak self] in
+            guard let s = self else { return }
+            IOPMAssertionDeclareUserActivity("Orso : accès à distance" as CFString, kIOPMUserActiveLocal, &s.assertionActivite)
+        }
+        tic()
+        minuterieEveil = Timer.scheduledTimer(withTimeInterval: 50, repeats: true) { _ in tic() }
+    }
+
+    @objc func basculerEveil(_ item: NSMenuItem) {
+        eveilActif.toggle()
+        item.state = eveilActif ? .on : .off
+        appliquerEveil()
     }
 
     @objc func parler() {
