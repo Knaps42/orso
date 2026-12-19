@@ -9,8 +9,8 @@ R="$APP/Contents/Resources"
 
 echo "== Python autonome (python-build-standalone)"
 [ "$PUCE" = arm64 ] && TRIPLE=aarch64-apple-darwin || TRIPLE=x86_64-apple-darwin
-URL=$(gh release view --repo astral-sh/python-build-standalone --json assets \
-      --jq ".assets[].url | select(test(\"cpython-3\\\\.12\\\\.[0-9]+\\\\+[0-9]+-$TRIPLE-install_only\\\\.tar\\\\.gz$\"))" | head -1)
+URL=$(gh api --paginate "repos/astral-sh/python-build-standalone/releases/latest/assets?per_page=100" \
+      --jq '.[] | select(.name | test("^cpython-3\\.12\\.[0-9]+\\+[0-9]+-'"$TRIPLE"'-install_only\\.tar\\.gz$")) | .browser_download_url' | head -1)
 [ -n "$URL" ] || { echo "Python 3.12 introuvable"; exit 1; }
 echo "$URL"
 curl -fsSL "$URL" | tar -xz -C "$R"          # donne $R/python
@@ -45,14 +45,14 @@ for t in 16 32 128 256 512; do
 done
 iconutil -c icns "$IS" -o "$R/Orso.icns"; rm -rf "$IS"
 
+echo "== Test de démarrage du moteur"
+PYTHONDONTWRITEBYTECODE=1 "$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"
+
 echo "== Signature ad hoc (gratuite : tes amis feront « Ouvrir quand même » une fois)"
 find "$R" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s - {} \;
 codesign --force -s - "$R/orso-reseau" "$R/python/bin/python3.12"
 codesign --force -s - --identifier app.orso.mac "$APP"
 codesign --verify --deep --strict "$APP" && echo "signature ok"
-
-echo "== Test de démarrage du moteur"
-"$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"
 
 echo "== DMG"
 D="$SORTIE/dmg"; mkdir -p "$D"; cp -R "$APP" "$D/"; ln -s /Applications "$D/Applications"

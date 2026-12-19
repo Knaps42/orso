@@ -9,6 +9,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     var reseau: Process?
     var quitte = false
     var chutes: [Date] = []
+    var chutesReseau: [Date] = []
     let res = Bundle.main.resourceURL!
     let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")
     var etatReseau: URL { support.appendingPathComponent("reseau/etat.json") }
@@ -36,6 +37,12 @@ final class Orso: NSObject, NSApplicationDelegate {
         if #available(macOS 13.0, *), SMAppService.mainApp.status != .enabled {
             try? SMAppService.mainApp.register()        // s'ouvre à chaque ouverture de session
         }
+        // un moteur resté d'une session précédente (app forcée à quitter) garderait le port : on l'arrête
+        let reste = Process()
+        reste.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        reste.arguments = ["-f", res.appendingPathComponent("python/bin/python3").path + " .*pilote_mac.py --discret"]
+        try? reste.run()
+        reste.waitUntilExit()
         lancerReseau()
         lancerMoteur()
         if !UserDefaults.standard.bool(forKey: "dejaOuvert") {   // premier lancement : l'assistant de réglage
@@ -78,6 +85,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     func lancerMoteur() {
+        guard !quitte, moteur?.isRunning != true else { return }
         let app = res.appendingPathComponent("app")
         let p = Process()
         p.executableURL = res.appendingPathComponent("python/bin/python3")
@@ -111,6 +119,9 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     func lancerReseau() {
+        guard !quitte, reseau?.isRunning != true else { return }
+        chutesReseau = chutesReseau.filter { $0.timeIntervalSinceNow > -600 } + [Date()]
+        if chutesReseau.count > 6 { return }       // l'assistant affichera « réseau privé indisponible »
         let p = Process()
         p.executableURL = res.appendingPathComponent("orso-reseau")
         p.arguments = ["--dossier", support.appendingPathComponent("reseau/tailscale").path,
@@ -125,8 +136,9 @@ final class Orso: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { s.lancerReseau() }
             }
         }
-        try? p.run()
-        reseau = p
+        do { try p.run(); reseau = p } catch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.lancerReseau() }
+        }
     }
 
     // Un second lancement du moteur trouve le premier, et ouvre l'assistant dans le navigateur (avec sa clé).
@@ -141,7 +153,14 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     @objc func redemarrer() {
-        moteur?.terminate()          // le gardien ci-dessus le relance aussitôt
+        chutes = []
+        chutesReseau = []
+        if moteur?.isRunning == true {
+            moteur?.terminate()      // le gardien ci-dessus le relance aussitôt
+        } else {
+            lancerMoteur()
+        }
+        if reseau?.isRunning != true { lancerReseau() }
     }
 
     func relancerApp() {
