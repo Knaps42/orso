@@ -425,6 +425,31 @@ def autorisations_mac(demander=True):
     return bool(ax), bool(ecran)
 
 
+_ECRAN_VU = [0.0, False]
+
+
+def autorisation_manquante(outil):
+    """Phrase à dire si macOS bloque encore ce dont l'outil a besoin, sinon None. Jamais « aucune fenêtre » par erreur."""
+    if not MAC or outil in ("demander_accord", "se_souvenir", "chercher"):
+        return None
+    import ApplicationServices as A
+    if not A.AXIsProcessTrusted():
+        return ("macOS ne m'autorise pas encore à lire et contrôler les fenêtres. Clique sur l'icône Orso en haut à droite, "
+                "« Réglages et iPhone… », puis « Autoriser » à « Cliquer et taper pour toi ».")
+    if outil in ("voir", "zoomer", "agir"):
+        if time.monotonic() - _ECRAN_VU[0] > 15:        # lu dans un processus neuf : le nôtre garde l'ancienne réponse
+            code = "import Quartz;print(int(Quartz.CGPreflightScreenCaptureAccess()))"
+            try:
+                r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=15).stdout.strip()
+            except subprocess.SubprocessError:
+                r = "0"
+            _ECRAN_VU[:] = [time.monotonic(), r == "1"]
+        if not _ECRAN_VU[1]:
+            return ("macOS ne m'autorise pas encore à voir l'écran : je ne vois que le fond d'écran. Icône Orso, "
+                    "« Réglages et iPhone… », puis « Autoriser » à « Voir l'écran ».")
+    return None
+
+
 # ------------------------------------------------------------------ écran, souris, clavier
 class Machine:
     """À créer dans le fil principal : macOS exige d'y lire la disposition du clavier."""
@@ -1198,7 +1223,7 @@ class Pilote:
         self.verrouille, self.eveil, self.films = False, 0.0, set()
         self.oreille, self.son, self.micro = oreille, ThreadPoolExecutor(1), None
         self.clients, self.tache, self.accord = set(), None, None
-        self.confirmer, self.messages = True, []
+        self.confirmer, self.messages = False, []        # autonome : seuls l'envoi, le paiement et la suppression demandent
         self.parole_le, self.en_outil = 0.0, 0         # dernière parole entendue ; outils en cours
         self.refus_le, self.en_cours = 0.0, {}          # outils en attente d'un accord, voir cerveau.mcp
         self.capture = ThreadPoolExecutor(1)
@@ -1522,6 +1547,11 @@ class Pilote:
         manque = [k for k in REQUIS[nom] if k not in a]
         if manque:
             raise ValueError("il manque : " + ", ".join(manque))
+        manque = await self.dans(self.gestes, autorisation_manquante, nom)
+        if manque:
+            await self.dire("systeme", manque)
+            return [{"type": "text", "text": "BLOQUÉ PAR MACOS : " + manque + " Ne dis pas qu'il n'y a pas de fenêtre : tu ne peux "
+                     "simplement pas la voir. Dis-le à l'utilisateur en une phrase courte et arrête-toi."}]
         if nom == "voir":
             return [bloc_image(await self.dans(self.capture, self.m.executer, "screenshot", {}))]
         if nom == "zoomer":
@@ -1987,7 +2017,8 @@ class Pilote:
                         self.repondre(self.accord[0], False)
                     elif self.accord and oui:
                         # un accord à la voix exige une voix sûre : orbe touchée, ou voix reconnue
-                        if e["sur"]:
+                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix is None):
+                            # micro du Mac, voix pas encore apprise : on accepte le « oui » de la personne devant le Mac
                             self.repondre(self.accord[0], True)
                         else:
                             await self.dire("systeme", "Je n'ai pas reconnu ta voix avec certitude : touche « Oui » pour autoriser.")

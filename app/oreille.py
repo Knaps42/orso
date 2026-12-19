@@ -77,7 +77,8 @@ def prononciation(mot):
     """Squelette sonore d'un mot français : « Orsault », « or saut », « Orceau », « Orseau » -> « orso »."""
     m = re.sub(r"[^a-z]", "", simple(mot))
     m = re.sub(r"^h", "", m)        # h muet : « horseau »
-    m = re.sub(r"c(?=[eiy])", "s", m).replace("ss", "s").replace("eau", "o").replace("au", "o")
+    m = re.sub(r"(.)\1+", r"\1", m)  # lettres doublées : « orsaau » -> « orsau »
+    m = re.sub(r"c(?=[eiy])", "s", m).replace("ss", "s").replace("eau", "o").replace("au", "o").replace("ao", "o")
     m = re.sub(r"o(?:lts?|ts?|x|s)$", "o", m)
     return m
 
@@ -174,6 +175,13 @@ class Attention:
 
 
 # ------------------------------------------------------------------ audio
+def lisible(t):
+    """Une vraie phrase en lettres latines : « У » ou un bruit transcrit ne doit jamais compter comme un ordre ni un refus."""
+    lettres = [c for c in t if c.isalpha()]
+    return bool(lettres) and sum(c.isascii() or "À" <= c <= "ÿ" or c in "œŒ" for c in lettres) / len(lettres) > 0.8 \
+        and (len(lettres) >= 2)
+
+
 def est_arret(t):
     """« stop », « stop now », « stop stop »… : un arrêt, même mal transcrit."""
     s = simple(t)
@@ -290,6 +298,8 @@ class Oreille:
                 return None
             if simple(texte) in ARRETS:
                 return {"quoi": "stop"}
+            if not lisible(texte):
+                return None
             pour_moi, phrase = self.attention.analyser(texte)
             if not pour_moi:
                 return {"quoi": "ignore", "texte": texte}
@@ -312,6 +322,8 @@ class Oreille:
             return None
         if simple(texte) in ARRETS:
             return {"quoi": "stop"}
+        if not lisible(texte):
+            return None
         pour_moi, phrase = self.attention.analyser(texte)
         if not pour_moi:
             return {"quoi": "ignore", "texte": texte}       # montré un instant à l'écran, jamais gardé
