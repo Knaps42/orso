@@ -4,6 +4,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreImage
+import Speech
 import SwiftUI
 
 final class EtatOrso: ObservableObject {
@@ -48,7 +49,7 @@ final class EtatOrso: ObservableObject {
 
     func rafraichir() {
         let avant = (micro, accessibilite)
-        micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && Ecoute.autorisee
         accessibilite = AXIsProcessTrusted()
         if (micro && !avant.0) || (accessibilite && !avant.1) { revenir?() }
         guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { appliquer(nil); return }
@@ -110,14 +111,21 @@ final class EtatOrso: ObservableObject {
 
     func demanderMicro() {
         let st = AVCaptureDevice.authorizationStatus(for: .audio)
-        if st == .denied || st == .restricted {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
-            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+        if st == .authorized && !Ecoute.autorisee && SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            Ecoute.demanderAutorisation { _ in self.rafraichir() }
+            return
+        }
+        if st == .denied || st == .restricted || SFSpeechRecognizer.authorizationStatus() == .denied {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
+            let volet = st == .authorized ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
+            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(volet)") {
                 NSWorkspace.shared.open(u)
             }
             return
         }
         AVCaptureDevice.requestAccess(for: .audio) { _ in
-            DispatchQueue.main.async { self.rafraichir() }
+            DispatchQueue.main.async {
+                Ecoute.demanderAutorisation { _ in self.rafraichir() }     // 2e pop-up : la dictée, sur le Mac
+            }
         }
     }
 
@@ -200,7 +208,7 @@ struct Bienvenue: View {
             }
             Divider()
             Etape(fait: etat.micro, titre: "T'entendre",
-                  detail: "macOS va te demander : clique « Autoriser ». Ta voix est reconnue sur ce Mac et n'en sort pas.",
+                  detail: "Deux petites fenêtres de macOS : clique « Autoriser » (le micro, puis la dictée). Ta voix est transcrite sur ce Mac et n'en sort pas.",
                   bouton: "Autoriser", action: etat.demanderMicro)
             Divider()
             Etape(fait: etat.accessibilite, titre: "Cliquer et taper pour toi",

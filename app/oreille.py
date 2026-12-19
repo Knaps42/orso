@@ -68,6 +68,17 @@ ORDRE = re.compile(r"^(?:et |puis |ensuite |maintenant )*(?:ouvre (?!la porte|la
                    r"montre (?:les |moi les )?(?:boutons|numeros|l'ecran)|ferme (?:la|cette) fenetre|nouvel onglet|descends$|monte$|"
                    r"volume \d|retiens que|oublie que|copie$|colle$|annule$|entree$|efface$|echap$|stop|ensuite |ecris |"
                    r"ou en es-tu|autorise$|refuse$|je refuse$|je confirme$|j'autorise$)")
+# Écoute continue, comme Skydive : une demande claire faite à l'ordinateur passe sans son nom ni bouton.
+# Une phrase de conversation (« tu viens ce soir ? », la vidéo, la musique) n'y ressemble pas et reste ignorée.
+ORDI = re.compile(
+    r"^(?:(?:oui|ouais|ok|bon|alors|euh|et|vas-y|allez)[ ,]+)*"
+    r"(?:(?:est-ce que )?(?:tu peux|tu pourrais|peux-tu|pourrais-tu) )?"
+    r"(?:ouvre|ouvrir|ferme|fermer|quitte|lance|lancer|relance|mets(?! toi)|mettre|remets|coupe|monte|baisse|augmente|diminue|"
+    r"reprends|pause|cherche|recherche|va sur|aller sur|retourne|reviens|clique|appuie|tape|ecris|envoie|envoyer|reponds|"
+    r"lis-moi|affiche|montre-moi|agrandis|reduis|zoome|passe a|passe au|suivant|precedent|copie|colle|annule|supprime|efface|"
+    r"enregistre|sauvegarde|imprime|telecharge|joue|arrete la|arrete le|stoppe|range|trouve|ajoute|cree|programme|rappelle-moi)\b")
+
+
 # « Orso il est parti », « Orso est là » : on parle DE quelqu'un, pas À l'outil
 TIERS = re.compile(r"^(il|elle|ils|on|est|etait|sera|a|avait|aura|m'a|t'a|lui|et (?:moi|toi|lui|elle|sa|son)|"
                    r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'|s'|ne |n'|c'est|son|sa|ses|aussi)\b")
@@ -101,6 +112,7 @@ class Attention:
         self.debut = re.compile(r"^(?:(?:%s)[ ,]+)*(?:%s)\b[ ,.:!?]*" % (
             "|".join(map(re.escape, AMORCES)), "|".join(map(re.escape, self.variantes))))
         self.jusqua = 0.0
+        self.continu = True       # écoute continue : les demandes claires passent sans le nom
 
     def prolonger(self, secondes=FENETRE):
         self.jusqua = max(self.jusqua, time.monotonic() + secondes)
@@ -172,6 +184,9 @@ class Attention:
             self.ouvrir_session()
             return True, brut.strip(" .!?")
         if time.monotonic() < self.jusqua and ORDRE.match(s):
+            return True, brut.strip(" .!?")
+        if self.continu and ORDI.match(s) and len(s.split()) <= 16:
+            self.ouvrir_session(15)     # court : la suite (« non, l'autre ») passe, pas toute la conversation d'après
             return True, brut.strip(" .!?")
         return False, ""
 
@@ -288,6 +303,25 @@ class Oreille:
         if trop > 0:
             self.passe, self.base = self.passe[trop:].copy(), self.base + trop
         return evts
+
+    def phrase_texte(self, texte):
+        """Même décision que pour le son, quand le texte vient déjà transcrit (dictée d'Apple sur le Mac)."""
+        if self.inscription is not None:
+            return None
+        if not texte or not lisible(texte):
+            return None
+        if simple(texte) in ARRETS or est_arret(texte):
+            return {"quoi": "stop"}
+        pour_moi, phrase = self.attention.analyser(texte)
+        if not pour_moi:
+            return {"quoi": "ignore", "texte": texte}
+        if not self.attention.couper(texte) and len(phrase.split()) > 12 and not self.attend_accord \
+                and not ORDI.match(simple(texte)):
+            return {"quoi": "ignore", "texte": texte}
+        self.attention.prolonger()
+        if est_arret(phrase):
+            return {"quoi": "stop"}
+        return {"quoi": "ordre", "texte": phrase, "sur": False, "inconnu": self.voix is None} if phrase else {"quoi": "oui"}
 
     def phrase(self, x, duree):
         if self.inscription is not None:

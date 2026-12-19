@@ -35,7 +35,7 @@ echo "== Réseau privé intégré (Tailscale tsnet)"
 ( cd "$ICI/reseau" && CGO_ENABLED=0 GOOS=darwin GOARCH=$GA go build -trimpath -ldflags "-s -w" -o "$R/orso-reseau" . )
 
 echo "== App de barre des menus"
-swiftc -O -target "$PUCE-apple-macos$MINOS" -o "$APP/Contents/MacOS/Orso" "$ICI/mac/main.swift" "$ICI/mac/bienvenue.swift"
+swiftc -O -target "$PUCE-apple-macos$MINOS" -o "$APP/Contents/MacOS/Orso" "$ICI/mac/main.swift" "$ICI/mac/bienvenue.swift" "$ICI/mac/ecoute.swift"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__MINOS__/$MINOS/g" "$ICI/mac/Info.plist" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 

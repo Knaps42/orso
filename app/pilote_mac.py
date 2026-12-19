@@ -2074,12 +2074,18 @@ class Pilote:
                 await ws.send_json({"t": "voix", "quoi": "erreur", "texte": f"Voix indisponible : {e}"})
                 return
             for e in evts:
+                await self.evenement_voix(ws, e)
+
+    async def evenement_voix(self, ws, e):
+        """Un événement de l'oreille (téléphone, micro du Mac ou dictée d'Apple) : même traitement pour tous."""
+        if True:
+            if True:
                 await ws.send_json({"t": "voix", **e})
                 if e["quoi"] == "partiel":
                     self.parole_le = time.monotonic()
                     if self.cerveau and not self.actif():
                         asyncio.ensure_future(self.prechauffer())        # Claude est prêt quand tu finis
-                    continue
+                    return
                 if e["quoi"] in ("ordre", "stop"):
                     self.parole_le = 0.0
                 if e["quoi"] == "inscription" and e["fait"] == 4:
@@ -2105,6 +2111,20 @@ class Pilote:
                             await self.dire("systeme", "Je n'ai pas reconnu ta voix avec certitude : touche « Oui » pour autoriser.")
                     else:
                         await self.instruction(e["texte"])
+
+    async def suivre_session(self):
+        """Avec la dictée d'Apple : la pastille, le petit son et le volume suivent l'ouverture de la conversation."""
+        while True:
+            await asyncio.sleep(.3)
+            if not self.oreille:
+                continue
+            ouverte = self.oreille.attention.en_session()
+            if ouverte != getattr(self, "session_vue", False):
+                self.session_vue = ouverte
+                if not self.actif() and not self.accord:
+                    self.voyant.envoyer(etat="ecoute" if ouverte else "repos", texte="Je t'écoute…" if ouverte else "")
+                if ouverte:
+                    son("Tink")     # pas de baisse du son ici : l'annulation d'écho s'en charge, et « monte le son » doit rester juste
 
     async def micro_mac(self):
         """Le micro du Mac, en mains libres (« Orso, … », ta voix seulement). Se tait quand le téléphone écoute
@@ -2474,6 +2494,28 @@ async def session(req):
     return web.json_response({"session": a.en_session()})
 
 
+async def entendu(req):
+    """Dictée d'Apple faite par l'app Orso (micro avec annulation d'écho) : le texte arrive ici, déjà transcrit."""
+    pilote = req.app["pilote"]
+    recu = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if req.host.rsplit(":", 1)[0] != "127.0.0.1" or not hmac.compare_digest(recu.encode(), pilote.jeton.encode()):
+        raise web.HTTPUnauthorized()
+    d = await req.json()
+    texte = " ".join(str(d.get("texte") or "").split())[:2000]
+    if not texte or not pilote.oreille or (MAC and pilote.voyant.parle()):
+        return web.json_response({"ok": False})
+    sortie = getattr(pilote, "sortie_mac", None) or SortieMac(pilote)
+    pilote.sortie_mac = sortie
+    pilote.oreille.mac = True
+    if d.get("partiel"):
+        await pilote.evenement_voix(sortie, {"quoi": "partiel", "texte": texte})
+        return web.json_response({"ok": True})
+    e = pilote.oreille.phrase_texte(texte)
+    if e:
+        await pilote.evenement_voix(sortie, e)
+    return web.json_response({"ok": True, "quoi": e and e.get("quoi")})
+
+
 async def siri_voix(pilote, phrase):
     """« Dis Siri, Orso » : exécute la phrase, attend un peu la fin et renvoie une réponse courte que Siri lit."""
     if not phrase.strip():
@@ -2634,7 +2676,7 @@ async def page(_):
 def application(pilote, assistant=None):
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app["pilote"] = pilote
-    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/session", session), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
+    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/session", session), web.post("/entendu", entendu), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
 
     app.router.add_get("/icone.png", icone)
     if assistant:
@@ -2795,11 +2837,14 @@ def main():
         if not pilote.cerveau and not o.gratuit and e["claude_installe"] and (cle or e["claude_connecte"]):
             pilote.brancher(Cerveau(trouver_claude(), DOSSIER, o.port, o.modele, cle, o.budget))
             change = True
-        if not pilote.oreille and e["voix"]:
+        dictee_apple = os.environ.get("ORSO_ECOUTE") == "apple"      # l'app écoute elle-même (annulation d'écho)
+        if not pilote.oreille and (e["voix"] or dictee_apple):
             pilote.oreille = Oreille(DOSSIER / "modeles", DOSSIER, o.nom)
             change = True
-            if MAC and not o.sans_micro_mac:
+            if MAC and not o.sans_micro_mac and not dictee_apple:
                 lancer_fond(pilote.micro_mac(), "micro du Mac")
+            elif MAC and dictee_apple:
+                lancer_fond(pilote.suivre_session(), "conversation")
         if change:
             await pilote.publier_etat()
     assistant.au_changement = au_changement

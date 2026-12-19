@@ -13,6 +13,8 @@ final class Orso: NSObject, NSApplicationDelegate {
     var chutes: [Date] = []
     var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
+    let ecoute = Ecoute()
+    var minuterieEcoute: Timer?
     var moniteurs: [Any] = []
     var assertionEcran: IOPMAssertionID = 0
     var assertionActivite: IOPMAssertionID = 0
@@ -67,6 +69,11 @@ final class Orso: NSObject, NSApplicationDelegate {
         lancerMoteur()
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
         installerRaccourcis()
+        // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
+        minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let s = self, !s.quitte else { return }
+            if !s.ecoute.enMarche && s.moteur?.isRunning == true { s.ecoute.demarrer() }
+        }
         appliquerEveil()
         // tant qu'il manque une autorisation ou le compte Claude, la fenêtre de bienvenue s'ouvre au lancement
         bienvenue.etat.rafraichir()
@@ -155,6 +162,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     func environnement() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["ORSO_APP"] = "1"
+        env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho + dictée d'Apple)
         env["ORSO_RESEAU_ETAT"] = etatReseau.path
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PATH"] = "\(NSHomeDirectory())/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -332,6 +340,7 @@ final class Orso: NSObject, NSApplicationDelegate {
 
     @objc func quitter() {
         quitte = true
+        ecoute.arreter()
         moteur?.terminate()
         reseau?.terminate()
         NSApp.terminate(nil)

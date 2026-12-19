@@ -24,6 +24,7 @@
 			<key>localhost</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
 		</dict>
 	</dict>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Orso transcrit ce que tu lui dis avec la dictée d'Apple, directement sur ce Mac.</string>
 	<key>NSAppleEventsUsageDescription</key><string>Orso pilote tes applications quand tu le lui demandes.</string>
 </dict>
 </plist>
