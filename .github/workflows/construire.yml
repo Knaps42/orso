@@ -1,7 +1,7 @@
 name: Construire Orso
 on:
   push:
-    branches: [main, feature/multi-brain-core]
+    branches: [main]
     tags: ["v*"]
   pull_request:
     branches: [main]
