@@ -79,7 +79,9 @@ def prononciation(mot):
     m = re.sub(r"^h", "", m)        # h muet : « horseau »
     m = re.sub(r"(.)\1+", r"\1", m)  # lettres doublées : « orsaau » -> « orsau »
     m = re.sub(r"c(?=[eiy])", "s", m).replace("ss", "s").replace("eau", "o").replace("au", "o").replace("ao", "o")
-    m = re.sub(r"o(?:lts?|ts?|x|s)$", "o", m)
+    m = re.sub(r"o(?:lts?|ts?|ds?|x|s|h)$", "o", m)     # « Orsaud », « Orsot », « Orsos »
+    if re.fullmatch(r"ors[oaeiu]?", m):                 # « Orsa », « Orsu »… mais pas « Orsay » (le musée)
+        return "orso"
     return m
 
 
