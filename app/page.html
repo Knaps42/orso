@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10"><title>Orso</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Orso"><meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/icone.png"><link rel="icon" href="/icone.png">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+:root{--fond:#0b0d10;--texte:#eef1f4;--gris:#9aa4ae;--bleu:#5aa9ff;--ligne:#262c34}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{height:100dvh;display:flex;flex-direction:column;background:var(--fond);color:var(--texte);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input{font:inherit;color:inherit;border:0;background:#1b2027;border-radius:12px;min-height:44px;padding:0 14px}
+button{white-space:nowrap;touch-action:manipulation;cursor:pointer}button:active{filter:brightness(1.35)}button:disabled{opacity:.4}
+:focus-visible{outline:2px solid var(--bleu);outline-offset:2px}
+[aria-pressed=true]{background:#2a5d92}[hidden]{display:none!important}
+#vue{position:relative;flex:0 1 auto;aspect-ratio:var(--r,1.6);max-height:64dvh;min-height:0;margin:6px 8px 0;border-radius:18px;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#ecran{position:absolute;inset:0;width:100%;height:100%;display:block}
+.verre{background:#0b0d10b8;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.haut{position:absolute;z-index:2;left:10px;right:10px;top:10px;display:flex;gap:8px;align-items:center;pointer-events:none}.haut>*{pointer-events:auto}
+#info{min-width:0;padding:7px 12px;border-radius:999px;font-size:13px;color:#cfd6dd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.espace{flex:1}.pilule{min-height:34px;border-radius:999px;font-size:14px;padding:0 13px}
+#entier,#plein{position:absolute;z-index:2;bottom:10px}#entier{left:10px}#plein{right:10px}
+#nums button{position:absolute;transform:translate(-50%,-50%);min-height:0;padding:1px 5px;font-size:12px;font-weight:700;border-radius:6px;background:#ffd84d;color:#15181c}
+#bandeau{position:absolute;z-index:2;left:10px;right:10px;top:54px;padding:9px 12px;border-radius:12px;background:#2a2413ee;font-size:14px;pointer-events:none}
+#bas{flex:1 0 auto;display:flex;flex-direction:column;justify-content:flex-end;padding:6px 14px 8px}
+#sous{flex:1;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:4px 6px 6px;min-height:62px}
+#dit{font-size:15px;color:var(--gris);min-height:21px}#dit.final{color:var(--texte)}#dit.partiel{font-style:italic}
+#rep{font-size:17px;line-height:1.35;margin-top:3px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}#rep.petit{font-size:14px;color:var(--gris)}
+#act{font-size:12px;color:var(--gris);min-height:16px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stop{display:block;margin:0 auto 8px;background:#d63a30;font-weight:700;border-radius:999px;min-height:36px;padding:0 24px}
+#accord{margin:0 0 10px;padding:14px;border-radius:16px;background:#2a2413;border:1px solid #f0b42966}
+#accord strong{font-size:13px;color:#f0c75e;text-transform:uppercase;letter-spacing:.04em}
+#accord p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:20dvh;overflow:auto;margin:6px 0 12px;font-size:17px}
+#accord small{display:block;color:var(--gris);margin:-4px 0 10px}
+.rang{display:flex;gap:8px;align-items:center}#accord button{flex:1;min-height:48px;font-size:17px}#oui{background:#2f8f4e}
+#outils{overflow-x:auto;scrollbar-width:none;padding-bottom:8px}#outils button{flex:none}
+#f,#fCode{padding-bottom:8px}#f input,#fCode input{flex:1;min-width:0}
+#commande{display:flex;align-items:center;justify-content:space-between;padding:2px 10px}
+.rond{width:52px;height:52px;border-radius:50%;padding:0;font-size:22px;display:grid;place-items:center}
+@property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
+#orbe{touch-action:none;position:relative;width:82px;height:82px;border-radius:50%;padding:0;background:radial-gradient(circle at 35% 30%,#a9dcff,#3a6df0 48%,#5b2bd8);box-shadow:0 0 26px #3a6df077;transition:transform .2s,box-shadow .3s}
+#orbe::before,#orbe::after{content:'';position:absolute;inset:-5px;border-radius:50%;border:2px solid #7fe3ff;opacity:0;pointer-events:none}
+body[data-etat=ecoute] #orbe{background:radial-gradient(circle at 35% 30%,#d6fdff,#22c3e6 48%,#1a73d9);animation:respire 1.1s ease-in-out infinite;box-shadow:0 0 34px #22c3e699}
+body[data-etat=ecoute] #orbe::before{animation:onde 1.6s ease-out infinite}body[data-etat=ecoute] #orbe::after{animation:onde 1.6s ease-out .8s infinite}
+body[data-etat=reflechit] #orbe{background:conic-gradient(from var(--a),#5aa9ff,#a46bff,#5aa9ff);animation:tourne 1.2s linear infinite}
+body[data-etat=agit] #orbe{background:conic-gradient(from var(--a),#ffb547,#ff6a3d,#ffb547);animation:tourne 1.6s linear infinite;box-shadow:0 0 30px #ff8a3d88}
+body[data-etat=accord] #orbe{background:radial-gradient(circle at 35% 30%,#fff4bd,#f0b429 52%,#b7791f);box-shadow:0 0 30px #f0b42999}
+@keyframes tourne{to{--a:360deg}}@keyframes respire{50%{transform:scale(1.07)}}@keyframes onde{from{opacity:.8;transform:scale(1)}to{opacity:0;transform:scale(1.6)}}
+@media (prefers-reduced-motion:reduce){#orbe,#orbe::before,#orbe::after{animation:none!important}}
+#voile{position:fixed;inset:0;z-index:9;background:#0009}
+#tiroir{position:fixed;left:0;right:0;bottom:0;z-index:10;max-height:80dvh;overflow:auto;background:#12161b;border-radius:22px 22px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -10px 40px #000a}
+#tiroir h2{font-size:18px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.liste{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}.liste button{min-height:50px;text-align:left}
+#lc{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:#1b2027;margin-bottom:12px}#lc small{display:block;color:var(--gris);font-size:13px}
+input[type=checkbox]{width:24px;min-height:24px;accent-color:var(--bleu);flex:none}
+.panneau{padding-top:12px;border-top:1px solid var(--ligne);font-size:15px}.panneau .rang{margin-top:10px;flex-wrap:wrap}.panneau p{color:#cfd6dd}
+#memoire div{display:flex;gap:8px;align-items:center;margin-bottom:8px}#memoire span{flex:1;overflow-wrap:anywhere}#memoire .neuf{color:#ffd84d}
+#pTexte{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30dvh;overflow:auto}
+#journal{max-height:46dvh;overflow:auto;font-size:14px}#journal p{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere}.toi{color:#9fd3ff}.action,.systeme,.fin{color:var(--gris);font-size:13px}
+#phrases{font-size:18px;margin:8px 0}
+body.clavier:not(.plein){height:calc(100dvh - var(--clavier))}body.clavier #vue{flex:1 1 0;aspect-ratio:auto}body.clavier #sous{display:none}body.clavier.plein #bas{bottom:var(--clavier)}
+body.plein{padding:0}body.plein #vue{position:fixed;inset:0;margin:0;border-radius:0;max-height:none;aspect-ratio:auto}
+body.plein .haut{top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right))}
+body.plein #plein,body.plein #entier{bottom:auto;top:calc(54px + env(safe-area-inset-top))}
+body.plein #bas{position:fixed;z-index:3;left:env(safe-area-inset-left);right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);background:linear-gradient(transparent,#000c 45%);padding-top:28px}
+body.plein #sous{min-height:0}
+body.plein.replie #bas>:not(#commande):not(#stop):not(#accord){display:none}body.plein.replie #commande .rond{visibility:hidden}
+#replier{display:none}body.plein #replier{display:block}
+</style></head><body data-etat="repos">
+<div id="vue"><canvas id="ecran" role="img" aria-label="Écran du Mac en direct"></canvas><div id="nums"></div>
+<div class="haut"><span id="info" class="verre" role="status">Connexion…</span><span class="espace"></span><button id="replier" class="verre pilule">Masquer</button><button id="bPlus" class="verre pilule" aria-label="Réglages et plus">•••</button></div>
+<div id="bandeau" hidden></div><button id="entier" class="verre pilule" hidden>Tout voir</button><button id="plein" class="verre pilule">Agrandir</button></div>
+<div id="bas">
+<div id="sous" aria-live="polite"><p id="dit">Touche l'orbe et parle.</p><p id="rep"></p><p id="act"></p></div>
+<div id="accord" hidden><strong>À confirmer</strong><p id="quoi"></p><small>Ou touche l'orbe et dis « oui » ou « non ».</small>
+<div class="rang"><button id="non">Non</button><button id="oui">Oui, vas-y</button></div></div>
+<button id="stop" hidden>Stop</button>
+<div class="rang" id="outils" hidden>
+<button id="direct" aria-pressed="true">Frappe directe</button><button data-k="Return">Entrée</button><button data-k="BackSpace">Effacer</button><button data-k="Escape">Échap</button><button data-k="Tab">Tab</button>
+<button data-k="Left" aria-label="Flèche gauche">←</button><button data-k="Up" aria-label="Flèche haut">↑</button><button data-k="Down" aria-label="Flèche bas">↓</button><button data-k="Right" aria-label="Flèche droite">→</button>
+<button data-k="cmd+c">Copier</button><button data-k="cmd+v">Coller</button><button data-k="cmd+z">Annuler</button><button data-k="cmd+a">Tout</button><button data-k="cmd+space">Spotlight</button></div>
+<form class="rang" id="f" hidden><input type="text" id="txt" autocomplete="off" placeholder="Écris à Orso" aria-label="Texte"><button id="ok">OK</button></form>
+<form class="rang" id="fCode" hidden><input type="text" id="code" autocomplete="off" autocapitalize="off" placeholder="Code copié dans Safari" aria-label="Code"><button type="button" id="coller">Coller</button><button>Ouvrir</button></form>
+<div id="commande"><button id="mMain" class="rond" aria-pressed="false" aria-label="À la main : toucher l'image clique sur le Mac">✋</button>
+<button id="orbe" aria-label="Parler à Orso"></button>
+<button id="bClavier" class="rond" aria-pressed="false" aria-label="Écrire au clavier">⌨︎</button></div>
+</div>
+<div id="voile" hidden></div>
+<div id="tiroir" hidden role="dialog" aria-label="Réglages">
+<h2>Orso <button id="fermer" class="pilule" aria-label="Fermer">Fermer</button></h2>
+<label id="lc"><input type="checkbox" id="conf" checked><span><span id="cTxt">Je valide chaque action</span><small>Décoché : Orso va au bout seul, et demande seulement avant une action sensible.</small></span></label>
+<div class="liste"><button data-p="memoire" id="bMem">Mémoire</button><button data-p="journal">Historique</button><button id="bNum">Boutons numérotés</button><button id="bPresse">Copié sur le Mac</button>
+<button data-p="inscr">Mains libres</button><button id="bEcran" hidden>Autre écran</button><button data-p="accueil" id="bAcc">Écran d'accueil</button><button data-p="siri">Siri</button></div>
+<div id="memoire" class="panneau" hidden></div>
+<div id="journal" class="panneau" hidden></div>
+<div id="presse" class="panneau" hidden><p id="pTexte"></p><div class="rang"><button id="pCopier">Copier sur l'iPhone</button></div></div>
+<div id="inscr" class="panneau" hidden><p>Mains libres : dis « Orso, … » sans toucher l'iPhone. Il n'obéit alors qu'à ta voix, enregistrée sur le Mac.</p><p id="phrases" hidden></p>
+<div class="rang"><button id="bInscr">Enregistrer ma voix</button><button id="bLibre" aria-pressed="false" disabled>Écoute permanente</button><button id="bOubli" hidden>Effacer ma voix</button></div></div>
+<div id="accueil" class="panneau" hidden><p>1. Touche « Copier le code ». 2. Dans Safari, bouton Partager, puis « Sur l'écran d'accueil ». 3. Ouvre Orso depuis l'icône. S'il demande le code, colle-le.</p><div class="rang"><button id="cCode">Copier le code</button></div></div>
+<div id="siri" class="panneau" hidden><p>Pour le raccourci Siri (voir LISEZ-MOI). Le jeton donne le contrôle du Mac : ne le partage pas.</p><div class="rang"><button id="cAdr">Copier l'adresse</button><button id="cJet">Copier le jeton</button></div></div>
+</div>
+<script>
+const $=i=>document.getElementById(i);let ws,main=false,accord=null,actif=false,delai=1000,relance=null,agitLe=0;
+const installee=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+let jeton=location.hash.slice(1);
+try{if(jeton)localStorage.jeton=jeton;else jeton=localStorage.jeton||''}catch(e){}
+// dans Safari, on retire le jeton de l'adresse ; dans l'app installée on n'y touche pas (iOS redemanderait le micro)
+if(!installee)history.replaceState(null,'',location.pathname);
+const ouvert=()=>ws&&ws.readyState===1;
+const env=o=>{if(ouvert()){ws.send(JSON.stringify(o));return true}dire('systeme','Pas connecté : rien n\'a été envoyé.');return false};
+function dire(qui,t){const p=document.createElement('p');p.className=qui;p.textContent=(qui==='toi'?'Toi : ':qui==='claude'?'Orso : ':'')+t;
+ $('journal').append(p);while($('journal').children.length>200)$('journal').firstChild.remove();$('journal').scrollTop=1e9;
+ if(qui==='toi'){$('dit').textContent=t;$('dit').className='final';$('rep').textContent='';$('act').textContent=''}
+ else if(qui==='claude'){$('rep').textContent=t;$('rep').className='';if(aVoix)parler(t)}
+ else if(qui==='action'){$('act').textContent='→ '+t;agitLe=performance.now();etatOrbe();setTimeout(etatOrbe,2600)}
+ else if(qui==='fin')$('act').textContent=t;
+ else{$('rep').textContent=t;$('rep').className='petit'}}
+let finB;function annoncer(t,ms){$('bandeau').textContent=t;$('bandeau').hidden=!t;clearTimeout(finB);if(ms)finB=setTimeout(()=>annoncer(verrou?VERROU:''),ms)}
+const VERROU='Le Mac est verrouillé. Tape ton mot de passe avec ✋, sinon rien ne marchera.';let verrou=false;
+function etatOrbe(){const e=ecoute?'ecoute':accord?'accord':actif?(performance.now()-agitLe<2500?'agit':'reflechit'):'repos';document.body.dataset.etat=e;
+ $('orbe').setAttribute('aria-label',{ecoute:'J\'écoute : touche pour arrêter',accord:'Touche et dis oui ou non',agit:'Orso agit : touche pour le corriger',reflechit:'Orso réfléchit : touche pour le corriger',repos:'Parler à Orso'}[e]);$('stop').hidden=!actif}
+function etat(e){actif=e.actif;$('info').textContent=(e.actif?(e.accord?'Orso attend ton accord':'Orso travaille…'):'Connecté')+(e.suite?` · ${e.suite} ensuite`:'')+(e.ia?(e.cout!=null?` · ${e.cout.toFixed(2)} $`:''):' · sans IA');
+ inscrit=e.inscrit;voixOk=e.voix&&isSecureContext;$('bInscr').textContent=inscrit?'Refaire':'Enregistrer ma voix';$('bOubli').hidden=!inscrit;$('bLibre').disabled=!inscrit;
+ if(e.accord&&(!accord||accord.id!==e.accord.id))parler('J\'ai besoin de ton accord : '+e.accord.texte.split('\n')[0]);$('conf').checked=e.confirmer;$('cTxt').textContent=e.confirmer?'Je valide chaque action':'Autonome';
+ $('bMem').textContent='Mémoire'+(e.proposees?` (${e.proposees})`:'');$('bPlus').textContent=e.proposees?'••• '+e.proposees:'•••';accord=e.accord;if(!accord)cibles=[];redessiner();$('accord').hidden=!accord;$('quoi').textContent=accord?accord.texte:'';
+ points=e.points||900;$('bEcran').hidden=!(e.ecrans>1);if(verrou!==e.verrouille){verrou=e.verrouille;annoncer(verrou?VERROU:'')}etatOrbe()}
+function memoire(l){const b=(t,quoi,id)=>{const x=document.createElement('button');x.textContent=t;x.onclick=()=>env({t:'memoire',quoi,id});return x};
+ $('memoire').replaceChildren(...(l.length?[...l].sort((a,b)=>a.valide-b.valide).map(n=>{const d=document.createElement('div'),s=document.createElement('span');s.textContent=(n.valide?'':'Proposé : ')+n.texte;if(!n.valide)s.className='neuf';d.append(s);if(!n.valide)d.append(b('Garder','garder',n.id));d.append(b('Effacer','effacer',n.id));return d}):[Object.assign(document.createElement('p'),{textContent:'Rien en mémoire. Dis « retiens que… ».'})]))}
+function demanderCode(m){$('info').textContent=m;$('fCode').hidden=false;$('f').hidden=true}
+function connecter(){clearTimeout(relance);if(!jeton)return demanderCode('Scanne le code affiché sur le Mac, ou colle ton code.');
+ if(ws&&ws.readyState<2)return;const w=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');w.binaryType='arraybuffer';
+ w.onopen=()=>{delai=1000;w.send(JSON.stringify({jeton}));$('fCode').hidden=true;champ();finDecodeur();eveiller();demander()};
+ w.onmessage=m=>{if(typeof m.data!=='string')return image(m.data);
+  const d=JSON.parse(m.data);d.t==='etat'?etat(d):d.t==='souris'?(souris=d,redessiner()):d.t==='cible'?(d.nouveau&&(cibles=[]),cibles.push({...d,t:performance.now()}),agitLe=performance.now(),etatOrbe(),redessiner()):d.t==='presse'?montrerPresse(d.texte):d.t==='voix'?entendu(d):d.t==='elements'?numeros(d.liste):d.t==='memoire'?memoire(d.notes):d.t==='histoire'?($('journal').replaceChildren(),d.lignes.forEach(x=>dire(x.qui,x.texte)),$('dit').textContent='Touche l\'orbe et parle.',$('dit').className=''):dire(d.qui,d.texte)};
+ w.onclose=e=>{if(w!==ws)return;$('accord').hidden=true;ecoute=false;etatOrbe();if(e.code===4401){jeton='';try{localStorage.removeItem('jeton')}catch(x){}return demanderCode('Code refusé : reprends celui affiché sur le Mac.')}
+  $('info').textContent='Mac injoignable, nouvel essai…';relance=setTimeout(connecter,delai);delai=Math.min(delai*2,15000)}}
+$('fCode').onsubmit=e=>{e.preventDefault();jeton=$('code').value.trim().replace(/^.*#/,'').replace(/^Bearer /,'');try{localStorage.jeton=jeton}catch(x){}$('code').value='';connecter()};
+$('coller').onclick=async()=>{try{$('code').value=await navigator.clipboard.readText()}catch(e){$('code').focus()}};
+$('stop').onclick=()=>{arreterEcoute();env({t:'stop'})};
+$('oui').onclick=()=>accord&&env({t:'accord',id:accord.id,ok:true});$('non').onclick=()=>accord&&env({t:'accord',id:accord.id,ok:false});
+$('conf').onchange=e=>env({t:'confirmer',oui:e.target.checked});
+
+// ---------------------------------------------------------------- image : vidéo H.264, sinon JPEG
+const C=$('ecran'),X=C.getContext('2d');let points=900,vue={s:1,x:0,y:0},ratio=1.6,fond=null,detail=null,zoneD=null,souris=null,tap=null,trait=null,cibles=[];
+const CODEC='avc1.42E032';let h264=null,decodeur=null,attendCle=true;const zones=new Map();
+// iOS limite le nombre de décodeurs : on libère toujours l'ancien
+function finDecodeur(){const d=decodeur;decodeur=null;try{d&&d.state!=='closed'&&d.close()}catch(e){}}
+(async()=>{try{h264=!!window.VideoDecoder&&(await VideoDecoder.isConfigSupported({codec:CODEC,optimizeForLatency:true})).supported}catch(e){h264=false}demander()})();
+function creer(){attendCle=true;zones.clear();const d=new VideoDecoder({output:f=>{const z=zones.get(f.timestamp);zones.delete(f.timestamp);if(d===decodeur&&z)poser(f,f.displayWidth,f.displayHeight,z);f.close()},
+ error:()=>{if(d===decodeur){finDecodeur();if(ouvert())env({t:'cle'})}}});d.configure({codec:CODEC,optimizeForLatency:true});return d}
+function image(b){const v=new DataView(b),genre=v.getUint8(0),n=v.getUint32(1),z=[5,7,9,11].map(i=>v.getUint16(i)/65535),corps=new Uint8Array(b,13);
+ const vu=()=>ouvert()&&ws.send('{"t":"vu","n":'+n+'}');
+ if(genre===0){createImageBitmap(new Blob([corps],{type:'image/jpeg'})).then(i=>{poser(i,i.width,i.height,z);i.close();vu()},vu);return}
+ if(!decodeur||decodeur.state==='closed')decodeur=creer();
+ if(attendCle&&genre!==2){vu();return env({t:'cle'})}
+ attendCle=false;zones.set(n*1000,z);try{decodeur.decode(new EncodedVideoChunk({type:genre===2?'key':'delta',timestamp:n*1000,data:corps}))}catch(e){finDecodeur();env({t:'cle'})}vu()}
+function poser(src,l,h,z){const tout=z[2]-z[0]>.99&&z[3]-z[1]>.99;if(tout&&Math.abs(l/h-ratio)>.01){ratio=l/h;document.body.style.setProperty('--r',ratio);borner()}
+ let k=tout?fond:detail;if(!k||k.width!==l||k.height!==h){if(k)k.width=k.height=0;k=document.createElement('canvas');k.width=l;k.height=h}
+ k.getContext('2d').drawImage(src,0,0,l,h);if(tout){fond=k;if(vue.s<=1.01)detail=null}else{detail=k;zoneD=z}pret=true;redessiner()}
+let pret=false,prevu=false;function redessiner(){if(!prevu){prevu=true;requestAnimationFrame(dessiner)}}
+// rectangle, en pixels CSS, qu'occupe l'écran entier du Mac
+function cadre(){const L=C.clientWidth,H=C.clientHeight,l=Math.min(L,H*ratio)*vue.s,h=l/ratio;return{L,H,l,h,x:l<=L?(L-l)/2:-vue.x*l,y:h<=H?(H-h)/2:-vue.y*h}}
+function borner(){const L=C.clientWidth,H=C.clientHeight;vue.s=Math.min(Math.max(vue.s,1),12);const l=Math.min(L,H*ratio)*vue.s,h=l/ratio;vue.x=l<=L?0:Math.min(Math.max(vue.x,0),1-L/l);vue.y=h<=H?0:Math.min(Math.max(vue.y,0),1-H/h)}
+function dessiner(){prevu=false;const d=devicePixelRatio||1,c=cadre(),L=Math.round(c.L*d),H=Math.round(c.H*d);if(C.width!==L||C.height!==H){C.width=L;C.height=H}
+ X.setTransform(d,0,0,d,0,0);X.fillStyle='#000';X.fillRect(0,0,c.L,c.H);X.imageSmoothingQuality='high';
+ if(fond)X.drawImage(fond,c.x,c.y,c.l,c.h);
+ if(detail&&zoneD&&vue.s>1.01)X.drawImage(detail,c.x+zoneD[0]*c.l,c.y+zoneD[1]*c.h,(zoneD[2]-zoneD[0])*c.l,(zoneD[3]-zoneD[1])*c.h);
+ if(souris){const x=c.x+souris.x*c.l,y=c.y+souris.y*c.h;X.beginPath();[[0,0],[0,16],[4,12.5],[7,19],[9.6,18],[6.8,11.6],[12,11.6]].forEach(([a,b],i)=>i?X.lineTo(x+a,y+b):X.moveTo(x,y));X.closePath();X.fillStyle='#000';X.strokeStyle='#fff';X.lineWidth=1.5;X.fill();X.stroke()}
+ if(geste&&geste.type==='long'){X.beginPath();X.arc(c.x+geste.p.x*c.l,c.y+geste.p.y*c.h,26,0,7);X.strokeStyle='#ffd84d';X.lineWidth=3;X.stroke()}
+ if(trait){X.beginPath();X.moveTo(c.x+trait[0]*c.l,c.y+trait[1]*c.h);X.lineTo(c.x+trait[2]*c.l,c.y+trait[3]*c.h);X.strokeStyle='#ffd84d';X.lineWidth=3;X.stroke()}
+ // où Orso va cliquer : un repère qui s'efface, ou qui pulse tant qu'il attend ton accord
+ cibles=cibles.filter(k=>accord||performance.now()-k.t<900);cibles.forEach((k,i)=>{let a=(performance.now()-k.t)/900;if(accord)a%=1;const x=c.x+k.x*c.l,y=c.y+k.y*c.h;X.beginPath();X.arc(x,y,7+18*a,0,7);X.strokeStyle=`rgba(90,169,255,${1-a})`;X.lineWidth=3;X.stroke();X.beginPath();X.arc(x,y,5,0,7);X.fillStyle='#5aa9ff';X.fill();X.strokeStyle='#fff';X.lineWidth=1.5;X.stroke();if(cibles.length>1){X.fillStyle='#fff';X.font='600 11px system-ui';X.fillText(i+1,x+8,y-8)}});if(cibles.length)redessiner()
+ if(tap){const a=(performance.now()-tap.t)/350;if(a<1){X.beginPath();X.arc(c.x+tap.x*c.l,c.y+tap.y*c.h,8+22*a,0,7);X.strokeStyle=`rgba(255,216,77,${1-a})`;X.lineWidth=3;X.stroke();redessiner()}else tap=null}
+ for(const b of $('nums').children){b.style.left=c.x+b.px*c.l+'px';b.style.top=c.y+b.py*c.h+'px'}
+ $('entier').hidden=vue.s<=1.01}
+let minut;function demander(){if(h264===null||!ouvert())return;const c=cadre(),d=devicePixelRatio||1,bord=v=>Math.min(Math.max(v,0),1);
+ // un peu plus large que l'écran, pour que le bord soit déjà net quand on déplace la vue
+ const m=vue.s>1.01?.06:0,z=vue.s>1.01?[bord((-c.x-c.L*m)/c.l),bord((-c.y-c.H*m)/c.h),bord((c.L*(1+m)-c.x)/c.l),bord((c.H*(1+m)-c.y)/c.h)]:[0,0,1,1];
+ env({t:'vue',zone:z,px:[Math.round((z[2]-z[0])*c.l*d),Math.round((z[3]-z[1])*c.h*d)],h264})}
+function bouge(){borner();redessiner();clearTimeout(minut);minut=setTimeout(demander,120)}
+function zoomer(s,cx,cy){const c=cadre(),fx=(cx-c.x)/c.l,fy=(cy-c.y)/c.h;vue.s=Math.min(Math.max(s,1),12);const l=Math.min(c.L,c.H*ratio)*vue.s,h=l/ratio;vue.x=fx-cx/l;vue.y=fy-cy/h;bouge()}
+new ResizeObserver(bouge).observe($('vue'));
+$('entier').onclick=()=>{vue={s:1,x:0,y:0};bouge()};
+
+// ---------------------------------------------------------------- gestes
+// Deux doigts : zoom et déplacement. Un doigt : déplace la vue (Orso) ou agit sur le Mac (À la main).
+const P=new Map();let geste=null,pince=null,dernierTap=null,reste=0,resteX=0;
+const lieu=e=>{const r=C.getBoundingClientRect(),c=cadre(),x=e.clientX-r.left,y=e.clientY-r.top;return{cx:x,cy:y,x:Math.min(Math.max((x-c.x)/c.l,0),1),y:Math.min(Math.max((y-c.y)/c.h,0),1),dedans:x>=c.x&&x<=c.x+c.l&&y>=c.y&&y<=c.y+c.h}};
+C.onpointerdown=e=>{try{C.setPointerCapture(e.pointerId)}catch(x){}if(e.isPrimary){P.clear();pince=null}P.set(e.pointerId,lieu(e));
+ if(P.size===2){clearTimeout(geste&&geste.long);geste=null;trait=null;const[a,b]=[...P.values()];pince={d:Math.hypot(a.cx-b.cx,a.cy-b.cy),s:vue.s,mx:(a.cx+b.cx)/2,my:(a.cy+b.cy)/2};return}
+ const p=lieu(e);if(P.size>2||main&&!p.dedans)return;geste={p,d:p,type:null,t:performance.now()};if(main)geste.long=setTimeout(()=>{if(geste&&!geste.type){geste.type='long';tap={...p,t:performance.now()};redessiner()}},600)};
+C.onpointermove=e=>{if(!P.has(e.pointerId))return;const p=lieu(e),a0=P.get(e.pointerId);P.set(e.pointerId,p);
+ if(pince&&P.size===2){const[a,b]=[...P.values()],mx=(a.cx+b.cx)/2,my=(a.cy+b.cy)/2;zoomer(pince.s*Math.hypot(a.cx-b.cx,a.cy-b.cy)/Math.max(pince.d,20),mx,my);const c=cadre();vue.x-=(mx-pince.mx)/c.l;vue.y-=(my-pince.my)/c.h;pince.mx=mx;pince.my=my;bouge();return}
+ if(!geste)return;const dx=p.cx-geste.p.cx,dy=p.cy-geste.p.cy;
+ if(!geste.type&&Math.hypot(dx,dy)>9){clearTimeout(geste.long);geste.type=main?'defile':'vue'}
+ if(geste.type==='long'&&Math.hypot(dx,dy)>9)geste.type='glisse';
+ if(geste.type==='vue'){const c=cadre();vue.x-=(p.cx-a0.cx)/c.l;vue.y-=(p.cy-a0.cy)/c.h;bouge()}
+ else if(geste.type==='defile'){reste+=p.cy-a0.cy;resteX+=p.cx-a0.cx;const U=Math.max(cadre().h/points*10,.5),n=Math.trunc(reste/U),m=Math.trunc(resteX/U);if(n||m){reste-=n*U;resteX-=m*U;env({t:'defiler',n,m,x:geste.p.x,y:geste.p.y})}}
+ else if(geste.type==='glisse'){trait=[geste.p.x,geste.p.y,p.x,p.y];redessiner()}geste.d=p};
+C.onpointerup=C.onpointercancel=e=>{P.delete(e.pointerId);if(pince){if(!P.size)pince=null;return}
+ const g=geste;geste=null;reste=resteX=0;trait=null;redessiner();if(!g)return;clearTimeout(g.long);if(e.type==='pointercancel')return;
+ if(g.type==='glisse')return void env({t:'glisser',de:[g.p.x,g.p.y],a:[g.d.x,g.d.y]});
+ if(g.type==='long')return void env({t:'clic',type:'droit',x:g.p.x,y:g.p.y});
+ if(g.type||!g.p.dedans)return;const t=performance.now(),deux=dernierTap&&t-dernierTap.t<320&&Math.hypot(g.p.cx-dernierTap.cx,g.p.cy-dernierTap.cy)<24;dernierTap=deux?null:{...g.p,t};
+ if(!main){if(deux)vue.s>1.01?$('entier').onclick():zoomer(3,g.p.cx,g.p.cy);else annoncer('Pour cliquer toi-même, touche ✋. Deux doigts pour zoomer.',2500);return}
+ $('txt').value=main&&direct?ecrit='':$('txt').value;tap={...g.p,t};redessiner();env({t:'clic',type:deux?'second':'simple',x:g.p.x,y:g.p.y})};
+$('plein').onclick=()=>pleinEcran(!document.body.classList.contains('plein'));
+let force=null;function pleinEcran(o,auto){if(!auto)force=o;document.body.classList.toggle('plein',o);if(!o)document.body.classList.remove('replie');$('plein').textContent=o?'Réduire':'Agrandir';$('replier').textContent='Masquer';setTimeout(bouge,50)}
+$('replier').onclick=()=>{$('replier').textContent=document.body.classList.toggle('replie')?'Commandes':'Masquer'};
+// en paysage, l'image prend d'office tout l'écran
+const paysage=matchMedia('(orientation:landscape) and (max-height:520px)');const tourner=()=>{force=null;pleinEcran(paysage.matches,true)};paysage.addEventListener('change',tourner);if(paysage.matches)tourner();
+
+// ---------------------------------------------------------------- clavier et modes
+let clavierOn=false;function clavier(o){clavierOn=o;$('bClavier').setAttribute('aria-pressed',o);champ();if(o&&!main)setTimeout(()=>$('txt').focus(),50)}
+function mode(m){main=m;$('mMain').setAttribute('aria-pressed',m);$('outils').hidden=!m;$('txt').value=ecrit='';champ()}
+$('mMain').onclick=()=>mode(!main);$('bClavier').onclick=()=>clavier(!clavierOn);
+let direct=true,ecrit='';const frappe=()=>main&&direct;
+function champ(){$('f').hidden=!(main||clavierOn)||!$('fCode').hidden;const f=frappe(),t=$('txt');t.placeholder=!main?'Écris à Orso':f?'Tape : ça s\'écrit sur le Mac':'Texte à taper sur le Mac';t.autocapitalize=main?'off':'sentences';t.setAttribute('autocorrect',main?'off':'on');t.spellcheck=!main;$('ok').textContent=f?'Entrée':'OK'}
+$('direct').onclick=()=>{direct=!direct;$('direct').setAttribute('aria-pressed',direct);$('txt').value=ecrit='';champ()};
+// frappe directe : n'envoie que la différence, même quand iOS corrige un mot
+$('txt').addEventListener('input',e=>{if(!frappe()||e.isComposing)return;const t=$('txt').value;let i=0;const a=[...ecrit],b=[...t];while(i<a.length&&i<b.length&&a[i]===b[i])i++;
+ for(let k=a.length-i;k>0;k-=100)env({t:'touche',texte:'BackSpace',n:Math.min(k,100)});if(b.length>i)env({t:'ecrire',texte:b.slice(i).join('')});ecrit=t});
+$('txt').addEventListener('compositionend',()=>$('txt').dispatchEvent(new Event('input')));
+$('txt').addEventListener('keydown',e=>{if(frappe()&&e.key==='Backspace'&&!$('txt').value){e.preventDefault();env({t:'touche',texte:'BackSpace'})}});
+$('outils').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){$('txt').value=ecrit='';env({t:'touche',texte:b.dataset.k})}};
+$('f').onsubmit=e=>{e.preventDefault();const t=$('txt').value;if(frappe()){env({t:'touche',texte:'Return'});$('txt').value=ecrit='';return}if(t&&(main?env({t:'ecrire',texte:t}):(aVoix=false,ordre(t))))$('txt').value=''};
+function numeros(l){$('nums').replaceChildren(...l.map(e=>{const b=document.createElement('button');b.textContent=e.n;b.setAttribute('aria-label',e.nom);b.px=e.x;b.py=e.y;b.onclick=()=>ordre('clique '+e.n);return b}));redessiner()}
+function ordre(t){if(!/(boutons|numéros)\s*$/i.test(t))numeros([]);return env({t:'consigne',texte:t})}
+
+// ---------------------------------------------------------------- tiroir
+const PAN=['memoire','journal','presse','inscr','accueil','siri'];
+function tiroir(o){$('tiroir').hidden=$('voile').hidden=!o;if(!o)for(const x of PAN)$(x).hidden=true}
+function panneau(p){if(!p)return tiroir(false);tiroir(true);for(const x of PAN)$(x).hidden=x!==p;if(p==='journal')$('journal').scrollTop=1e9}
+$('bPlus').onclick=()=>tiroir($('tiroir').hidden);$('fermer').onclick=$('voile').onclick=()=>tiroir(false);
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>panneau($(b.dataset.p).hidden?b.dataset.p:null));
+$('bNum').onclick=()=>{tiroir(false);$('nums').children.length?numeros([]):ordre('montre les boutons')};
+$('bEcran').onclick=()=>env({t:'ecran_suivant'});$('bPresse').onclick=()=>env({t:'presse'});
+function montrerPresse(t){$('pTexte').textContent=t||'Rien de copié sur le Mac.';$('pCopier').hidden=!t;panneau('presse')}
+$('pCopier').onclick=e=>copier(e.target,$('pTexte').textContent);$('bAcc').hidden=installee;
+$('cCode').onclick=e=>{history.replaceState(null,'',location.pathname+'#'+jeton);copier(e.target,jeton)};
+
+// ---------------------------------------------------------------- voix
+// Le son part uniquement vers le Mac, qui transcrit sur place. Rien n'est envoyé hors écoute.
+let son=null,flux=null,inscrit=false,voixOk=false,ecoute=false,libre=false,inscr=false,muet=false,aVoix=false,finEcoute=null,voixFr=null;
+const PHRASES=["Orso, ouvre mon navigateur et montre-moi la page d'accueil.","Retiens que je préfère lire mes messages le matin.","Je voudrais écouter de la musique calme en travaillant.","Montre les boutons, puis descends jusqu'en bas de la page."];
+async function preparerMicro(){if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(' '));if(son){try{await son.resume()}catch(e){}if(son.state==='running'&&flux.getTracks()[0].readyState==='live')return true;couperMicro()}
+ try{son=new AudioContext();flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  await son.audioWorklet.addModule('/micro.js');const n=new AudioWorkletNode(son,'micro');n.port.onmessage=e=>{if((ecoute||libre||inscr)&&!muet&&ouvert()&&ws.bufferedAmount<200000)ws.send(e.data)};
+  son.createMediaStreamSource(flux).connect(n);const g=son.createGain();g.gain.value=0;n.connect(g).connect(son.destination);await son.resume();return true
+ }catch(e){couperMicro();$('dit').textContent=voixOk?'Micro indisponible : '+e.message:'La voix n\'est pas installée sur le Mac : utilise ⌨︎.';return false}}
+function couperMicro(){flux&&flux.getTracks().forEach(t=>t.stop());son&&son.close();son=flux=null;ecoute=libre=inscr=false;$('bLibre').setAttribute('aria-pressed',false);etatOrbe()}
+async function ecouter(){window.speechSynthesis&&speechSynthesis.cancel();muet=false;if(!voixOk){$('dit').textContent='La voix n\'est pas installée sur le Mac : utilise ⌨︎.';return}if(!await preparerMicro())return;
+ ecoute=true;$('dit').textContent=actif?'Je t\'écoute, j\'ai mis en pause…':'Je t\'écoute…';$('dit').className='partiel';env({t:'micro',oui:true,direct:true});etatOrbe();
+ clearTimeout(finEcoute);finEcoute=setTimeout(finSilence,12000)}
+function finSilence(){if(ecoute){arreterEcoute();$('dit').textContent='Je n\'ai rien entendu.';$('dit').className=''}}
+function arreterEcoute(){if(!ecoute)return;ecoute=false;clearTimeout(finEcoute);if(ouvert())env({t:'micro',oui:libre||inscr,direct:false});etatOrbe()}
+// toucher : parler (ou corriger Orso en cours de route). Appui long : tout arrêter.
+let appui=null;$('orbe').onpointerdown=e=>{e.preventDefault();appui=setTimeout(()=>{appui=null;navigator.vibrate&&navigator.vibrate(30);arreterEcoute();env({t:'stop'});$('dit').textContent='Stop.'},650)};
+$('orbe').onpointerup=e=>{if(!appui)return;clearTimeout(appui);appui=null;ecoute?arreterEcoute():ecouter()};
+$('orbe').onpointercancel=()=>{clearTimeout(appui);appui=null};$('orbe').oncontextmenu=e=>e.preventDefault();
+$('orbe').onclick=e=>{if(e.detail===0){ecoute?arreterEcoute():ecouter()}};// VoiceOver
+$('orbe').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();ecoute?arreterEcoute():ecouter()}};
+function entendu(d){const x=$('dit');
+ if(d.quoi==='partiel'){if(ecoute){x.textContent=d.texte;x.className='partiel';clearTimeout(finEcoute);finEcoute=setTimeout(finSilence,6000)}return}
+ if(d.quoi==='ordre'){aVoix=true;if(!libre)ecoute=false;clearTimeout(finEcoute);x.className='final';numeros([]);etatOrbe();return}
+ if(d.quoi==='stop'){ecoute=false;x.textContent='Stop.';x.className='';etatOrbe();return}
+ if(d.quoi==='inscription'){$('phrases').hidden=d.fait===4;$('phrases').textContent=d.fait<4?'À lire : '+PHRASES[d.fait]:'';$('act').textContent=d.texte;if(d.fait===4){inscr=false;if(!libre&&!ecoute)env({t:'micro',oui:false})}return}
+ if(d.quoi==='erreur'){couperMicro();x.textContent=d.texte;return}
+ if(!libre)return;$('act').textContent=d.quoi==='autre'?'Une autre voix : ignorée.':d.quoi==='ignore'?'Pas pour moi : '+d.texte:d.quoi==='inconnu'?'Enregistre ta voix pour les mains libres.':d.quoi==='oui'?'Oui ?':'';if(d.quoi==='oui')parler('Oui ?')}
+function choisirVoix(){const v=(window.speechSynthesis?speechSynthesis.getVoices():[]).filter(v=>/^fr/i.test(v.lang));voixFr=v.find(x=>/premium|enhanced|améliorée|siri/i.test(x.name)&&/fr-FR/i.test(x.lang))||v.find(x=>/premium|enhanced|améliorée/i.test(x.name))||v.find(x=>x.lang==='fr-FR')||v[0]||null}
+if(window.speechSynthesis){choisirVoix();speechSynthesis.onvoiceschanged=choisirVoix}
+function parler(t){if(!son||!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(t.slice(0,400));u.lang='fr-FR';if(voixFr)u.voice=voixFr;u.rate=1.05;
+ // pendant qu'il parle, on n'écoute pas : il ne doit pas s'entendre lui-même
+ u.onstart=()=>{muet=true};u.onend=u.onerror=()=>{muet=false};speechSynthesis.speak(u)}
+$('bInscr').onclick=async()=>{if(!await preparerMicro())return;inscr=true;env({t:'micro',oui:true});env({t:'inscrire'})};
+$('bLibre').onclick=async()=>{if(!libre&&!await preparerMicro())return;libre=!libre;$('bLibre').setAttribute('aria-pressed',libre);env({t:'micro',oui:libre})};
+$('bOubli').onclick=()=>{libre=false;$('bLibre').setAttribute('aria-pressed',false);env({t:'oublier_voix'})};
+async function copier(b,t){const a=b.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copié'}catch(e){b.textContent='Copie impossible'}setTimeout(()=>b.textContent=a,1500)}
+$('cAdr').onclick=e=>copier(e.target,location.origin+'/siri');$('cJet').onclick=e=>copier(e.target,'Bearer '+jeton);
+// écran du téléphone allumé ; au retour dans l'app, reconnexion immédiate
+let veille=null;async function eveiller(){try{veille=await navigator.wakeLock.request('screen')}catch(e){}}
+// le clavier d'iOS recouvre la page : on remonte les commandes au-dessus
+if(window.visualViewport){const k=()=>{const v=visualViewport,h=Math.max(0,innerHeight-v.height-v.offsetTop),o=v.scale<1.05&&h>80;document.body.style.setProperty('--clavier',(o?h:0)+'px');document.body.classList.toggle('clavier',o);if(o)scrollTo(0,0)};visualViewport.addEventListener('resize',k);visualViewport.addEventListener('scroll',k)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(ouvert())env({t:'cache'});if(son){arreterEcoute();couperMicro()}}else{eveiller();P.clear();pince=geste=null;delai=1000;finDecodeur();if(ouvert()){env({t:'cle'});demander()}else connecter()}});
+addEventListener('online',()=>{delai=1000;connecter()});addEventListener('pointerdown',eveiller,{once:true});
+champ();etatOrbe();connecter();
+</script></body></html>

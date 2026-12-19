@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Orso</string>
+	<key>CFBundleDisplayName</key><string>Orso</string>
+	<key>CFBundleIdentifier</key><string>app.orso.mac</string>
+	<key>CFBundleExecutable</key><string>Orso</string>
+	<key>CFBundleIconFile</key><string>Orso</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__VERSION__</string>
+	<key>CFBundleDevelopmentRegion</key><string>fr</string>
+	<key>LSMinimumSystemVersion</key><string>__MINOS__</string>
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>Orso t'écoute quand tu l'appelles par son nom. Ta voix est reconnue sur ce Mac et n'en sort jamais.</string>
+	<key>NSAppleEventsUsageDescription</key><string>Orso pilote tes applications quand tu le lui demandes.</string>
+</dict>
+</plist>

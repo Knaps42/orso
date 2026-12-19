@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Installer Orso</title>
+<style>
+*{box-sizing:border-box;margin:0}body{background:#15181c;color:#eceff2;font:17px/1.5 system-ui,sans-serif;padding:40px 24px}
+main{max-width:760px;margin:auto}h1{font-size:30px;margin-bottom:6px}h2{font-size:21px;margin:34px 0 10px}p{color:#aab3bd}
+ol{list-style:none;padding:0}li{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:14px 0;border-bottom:1px solid #2c333b}
+.rond{width:26px;height:26px;border-radius:50%;border:2px solid #56606b;display:grid;place-items:center;font-size:15px;font-weight:700}
+.fait .rond{background:#2d7d46;border-color:#2d7d46}.fait p{display:none}li p{font-size:15px}
+button{font:inherit;color:inherit;background:#2b5f8f;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;white-space:nowrap}button:hover{background:#34709f}
+button:focus-visible{outline:2px solid #7cc4ff;outline-offset:2px}.fait button:not(.reste){visibility:hidden}
+#tel{display:grid;grid-template-columns:1fr 1fr;gap:20px}.carte{background:#1e2329;border-radius:14px;padding:20px}.carte svg{width:210px;max-width:100%;height:auto;border-radius:8px;display:block;margin:12px 0}
+#souci{color:#ffd84d;margin-top:10px}@media(max-width:640px){#tel{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Installer Orso</h1><p id="resume" role="status">Vérification…</p>
+<h2>1. Sur ce Mac</h2><ol id="liste"></ol><p id="souci"></p>
+<h2>2. Sur l'iPhone</h2>
+<div id="tel"><div class="carte"><strong>Installe Tailscale</strong><p>Scanne, installe, puis connecte-toi avec le même compte que sur ce Mac.</p><div id="q1"></div></div>
+<div class="carte"><strong>Ouvre Orso</strong><p id="t2">Le code apparaîtra quand Tailscale sera connecté sur ce Mac.</p><div id="q2"></div></div></div>
+</main><script>
+const $=i=>document.getElementById(i);let jeton=location.hash.slice(1);
+try{if(jeton)sessionStorage.j=jeton;else jeton=sessionStorage.j||''}catch(e){}history.replaceState(null,'',location.pathname);
+const H={Authorization:'Bearer '+jeton,'Content-Type':'application/json'};
+// [clé, titre, aide, bouton, action, facultatif]
+const E=e=>[
+ [e.ecran&&!e.relancer,'Voir l\'écran',e.relancer?'Autorisation reçue : relance l\'outil. Si l\'iPhone ne montre ensuite que le fond d\'écran, quitte Orso et rouvre-le.':(e.app?'Dans la liste, active Orso. Si macOS propose « Quitter et rouvrir », accepte.':'Dans la liste, active Terminal. Si macOS propose « Quitter et rouvrir », accepte, puis rouvre Orso.'),e.relancer?'Relancer':'Ouvrir le réglage',e.relancer?'relancer':'ecran'],
+ [e.accessibilite,'Cliquer et taper',e.app?'Dans la liste, active Orso.':'Dans la liste, active Terminal.','Ouvrir le réglage','accessibilite'],
+ ...(e.app?[[e.tailscale,'Réseau privé (Tailscale)',e.connexion?'Connecte Orso à ton compte Tailscale, le même que dans l\'app iPhone.':e.https?(e.souci||'Active MagicDNS et HTTPS sur ton compte, une seule fois.'):(e.souci||'Démarrage…'),e.connexion?'Se connecter':e.https?'Ouvrir le réglage':'…',e.connexion?'tailscale':'https']]:[]),
+ ...(e.app?[]:[[e.tailscale,'Réseau privé Tailscale',e.https?'Une autorisation à donner, une seule fois.':e.tailscale_installe?'Ouvre Tailscale et connecte-toi.':'Télécharge, installe, connecte-toi.',e.https?'Autoriser HTTPS':e.tailscale_installe?'Ouvrir Tailscale':'Télécharger',e.https?'https':'tailscale']]),
+ ...(e.ia?[[e.claude_connecte,'Claude, avec ton abonnement',e.claude_installe?'Connecte-toi avec ton propre compte dans la page qui s\'ouvre.':(e.claude_avance||(e.app?'Claude Code, l\'outil officiel d\'Anthropic, s\'installe en un clic.':'Claude Code manque : relance l\'installation.')),e.claude_installe?'Se connecter':'Installer','claude']]:[]),
+ [e.voix,'Reconnaissance vocale sur le Mac (facultatif)',e.voix_avance||'520 Mo, une seule fois. Ensuite, ta voix ne quitte jamais le Mac.',e.voix_avance&&!e.voix_avance.startsWith('Échec')?'En cours':'Installer','voix',1],
+ ...(e.lanceur?[[e.demarrage,'Ouvrir à chaque démarrage (facultatif)','Orso s\x27ouvrira quand tu ouvres ta session.',e.demarrage?'Désactiver':'Activer','demarrage',1]]:[])];
+let avant='';
+async function lire(){let e;try{const r=await fetch('/mac/etat',{headers:H});if(r.status===401){$('resume').textContent='Rouvre cette page depuis Orso.';return}e=await r.json()}catch(x){$('resume').textContent='Pilote Mac est arrêté ou redémarre…';return setTimeout(lire,2000)}
+ const cle=JSON.stringify(e);if(cle!==avant&&'ecran' in e){avant=cle;const l=E(e);
+  $('liste').replaceChildren(...l.map(([ok,titre,aide,bouton,quoi],i)=>{const li=document.createElement('li');if(ok)li.className='fait';
+   const r=document.createElement('span');r.className='rond';r.textContent=ok?'✓':i+1;const d=document.createElement('div'),s=document.createElement('strong'),p=document.createElement('p');s.textContent=titre;p.textContent=aide;d.append(s,p);
+   const b=document.createElement('button');b.textContent=bouton;if(quoi==='demarrage')b.className='reste';b.onclick=async()=>{b.disabled=true;await fetch('/mac/action',{method:'POST',headers:H,body:JSON.stringify({quoi})}).catch(()=>{});setTimeout(lire,700)};li.append(r,d,b);return li}));
+  const n=l.filter(x=>!x[0]&&!x[5]).length;$('resume').textContent=n?`Encore ${n} étape${n>1?'s':''} sur ce Mac.`:e.telephones?'Tout est prêt. Ton iPhone est connecté.':'Ce Mac est prêt. Passe à l\'iPhone.';
+  $('souci').textContent=e.tailscale?'':e.souci||'';$('q1').innerHTML=e.qr_appli;$('q2').innerHTML=e.qr||'';
+  $('t2').textContent=e.qr?'Scanne avec l\'appareil photo. Ce code donne le contrôle de ce Mac : ne le montre à personne.':'Le code apparaîtra quand Tailscale sera connecté sur ce Mac.'}
+ setTimeout(lire,2000)}
+lire();
+</script></body></html>

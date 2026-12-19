@@ -1,0 +1,325 @@
+"""Oreille de Pilote Mac : tout se passe sur le Mac, aucun son ne part sur Internet.
+
+1. Un détecteur repère la parole. 2. L'empreinte vocale vérifie que c'est l'utilisateur : la parole
+des autres est jetée sans être transcrite. 3. La phrase est transcrite. 4. On décide si elle
+s'adresse à l'outil (nom d'appel, ou suite immédiate d'un échange).
+"""
+import hashlib, json, logging, os, re, tarfile, time, urllib.request
+from pathlib import Path
+
+from cerveau import simple
+
+log = logging.getLogger("pilote")
+BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+PARAKEET = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+CAMPP = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+MODELES = {     # fichier : (adresse, empreinte SHA-256 du fichier vérifié lors de la création de l'outil)
+    "silero_vad.onnx": ("asr-models/silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
+    CAMPP: ("speaker-recongition-models/" + CAMPP, "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"),
+    PARAKEET + ".tar.bz2": ("asr-models/" + PARAKEET + ".tar.bz2", "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"),
+}
+SEUIL = .48             # ressemblance minimale avec la voix enregistrée (phrases d'au moins 1,2 s)
+SEUIL_COURT = .42       # phrases plus courtes, et seulement dans un échange déjà ouvert
+# « stop » seul est si court qu'il est souvent mal transcrit : arrêter pour rien est sans danger
+ARRETS = {"stop", "top", "sto", "сто", "стоп", "stoppe", "stopp", "stock", "stops", "c'est tout", "arrete", "arretes", "arrete tout", "arrete toi",
+          "arrete-toi", "stop stop", "claude stop"}
+FENETRE = 10.0          # secondes pendant lesquelles on peut enchaîner sans redire le nom
+
+
+def installes(dossier):
+    d = Path(dossier)
+    return all((d / f).exists() for f in ("silero_vad.onnx", CAMPP, PARAKEET + "/tokens.txt"))
+
+
+def installer(dossier, dire=lambda t: print(t, flush=True)):
+    """Télécharge les modèles une seule fois (environ 520 Mo), puis tout marche hors ligne."""
+    d = Path(dossier)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for nom, (adresse, attendu) in MODELES.items():
+        final = d / (PARAKEET + "/tokens.txt" if nom.endswith(".bz2") else nom)
+        if final.exists():
+            continue
+        fait = 0
+        tmp, h = d / (nom + ".part"), hashlib.sha256()
+        with urllib.request.urlopen(BASE + adresse, timeout=60) as r, open(tmp, "wb") as s:
+            while bout := r.read(1 << 20):
+                h.update(bout)
+                fait += len(bout)
+                if fait % (25 << 20) < len(bout):
+                    dire(f"Téléchargement : {fait >> 20} Mo")
+                s.write(bout)
+        if h.hexdigest() != attendu:
+            tmp.unlink()
+            raise SystemExit(f"{nom} : fichier différent de celui attendu, installation annulée.")
+        if nom.endswith(".bz2"):
+            dire("Décompression…")
+            with tarfile.open(tmp) as t:
+                t.extractall(d, filter="data")
+            tmp.unlink()
+        else:
+            tmp.replace(final)
+    dire("Voix installée. Elle fonctionne maintenant sans Internet.")
+
+
+# ------------------------------------------------------------------ à qui parle-t-on ?
+# Sans redire le nom, seuls passent des ordres d'ordinateur sans ambiguïté : « passe-moi le sel » n'en est pas un
+ORDRE = re.compile(r"^(?:et |puis |ensuite |maintenant )*(?:ouvre (?!la porte|la bouche|les yeux|le frigo)|lance l'appli|va sur |clique|"
+                   r"montre (?:les |moi les )?(?:boutons|numeros|l'ecran)|ferme (?:la|cette) fenetre|nouvel onglet|descends$|monte$|"
+                   r"volume \d|retiens que|oublie que|copie$|colle$|annule$|entree$|efface$|echap$|stop|ensuite |ecris |"
+                   r"ou en es-tu|autorise$|refuse$|je refuse$|je confirme$|j'autorise$)")
+# « Orso il est parti », « Orso est là » : on parle DE quelqu'un, pas À l'outil
+TIERS = re.compile(r"^(il|elle|ils|on|est|etait|sera|a|avait|aura|m'a|t'a|lui|et (?:moi|toi|lui|elle|sa|son)|"
+                   r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'|s'|ne |n'|c'est|son|sa|ses|aussi)\b")
+
+
+def prononciation(mot):
+    """Squelette sonore d'un mot français : « Orsault », « or saut », « Orceau », « Orseau » -> « orso »."""
+    m = re.sub(r"[^a-z]", "", simple(mot))
+    m = re.sub(r"^h", "", m)        # h muet : « horseau »
+    m = re.sub(r"c(?=[eiy])", "s", m).replace("ss", "s").replace("eau", "o").replace("au", "o")
+    m = re.sub(r"o(?:lts?|ts?|x|s)$", "o", m)
+    return m
+
+
+AMORCES = {"dis", "dit", "dire", "dites", "di", "d", "dine", "ok", "okay", "he", "eh", "hey", "bon", "salut", "bonjour",
+           "alors", "euh", "allez", "vas-y"}
+
+
+class Attention:
+    """Décide si une phrase s'adresse à l'outil. Dans le doute, elle ne compte pas.
+    Le nom est reconnu à sa prononciation : la transcription l'écrit souvent de travers (« Or saut, … »)."""
+
+    def __init__(self, nom="Orso"):
+        n = simple(nom)
+        self.cible = prononciation(n)
+        self.variantes = {n} | ({"claudes", "clode", "claud", "clot", "cloud"} if n == "claude" else set())
+        # gardé pour l'orbe (« Orso, … » dit par habitude) : une expression qui reconnaît l'amorce et le nom écrits tels quels
+        self.debut = re.compile(r"^(?:(?:%s)[ ,]+)*(?:%s)\b[ ,.:!?]*" % (
+            "|".join(map(re.escape, AMORCES)), "|".join(map(re.escape, self.variantes))))
+        self.jusqua = 0.0
+
+    def prolonger(self, secondes=FENETRE):
+        self.jusqua = max(self.jusqua, time.monotonic() + secondes)
+
+    def est_nom(self, mots):
+        return bool(mots) and (prononciation(mots[0]) == self.cible or simple(mots[0]) in self.variantes or (
+            len(mots) > 1 and prononciation(mots[0] + mots[1]) == self.cible))
+
+    def longueur_nom(self, mots):
+        """Nombre de mots qui forment le nom en tête de `mots` (0 si ce n'est pas le nom)."""
+        if not mots:
+            return 0
+        if prononciation(mots[0]) == self.cible or simple(mots[0]) in self.variantes:
+            return 1
+        if len(mots) > 1 and prononciation(mots[0] + mots[1]) == self.cible:
+            return 2
+        return 0
+
+    def couper(self, texte):
+        """(nombre de mots du début à retirer, reste simplifié) si la phrase commence par le nom, sinon None."""
+        mots = [re.sub(r"[ ,.:!?]+$", "", m) for m in simple(texte).split()]
+        k = 0
+        while k < len(mots) and mots[k] in AMORCES:
+            k += 1
+        n = self.longueur_nom(mots[k:])
+        if not n and k and k < len(mots) and mots[k][:1] in ("r", "t", "z") and \
+                prononciation(mots[k][1:]) == self.cible:
+            n = 1               # liaison après l'amorce : « dit Rorso », « dis Zorso »
+        if not n:
+            return None
+        return k + n, " ".join(mots[k + n:]).strip(" ,.:!?")
+
+    def analyser(self, texte):
+        """(adressé ?, phrase sans le nom d'appel)"""
+        brut = texte.strip()
+        s = simple(brut)
+        c = self.couper(brut)
+        if c:
+            k, reste = c
+            if not reste or TIERS.match(reste):
+                return False, ""
+            return True, " ".join(brut.split()[k:]).strip(" ,.:!?")
+        mots = [re.sub(r"[ ,.:!?]+$", "", m) for m in s.split()]
+        for n in (1, 2):        # « …, Orso » ou « …, or saut » en fin de phrase
+            if len(mots) > n and self.longueur_nom(mots[-n:]) == n:
+                avant = " ".join(mots[:-n]).strip(" ,.!?")
+                if ORDRE.match(avant):
+                    return True, " ".join(brut.split()[:-n]).strip(" ,.!?")
+        if time.monotonic() < self.jusqua and ORDRE.match(s):
+            return True, brut.strip(" .!?")
+        return False, ""
+
+
+# ------------------------------------------------------------------ audio
+class Oreille:
+    """À utiliser depuis un seul fil d'exécution. Les modèles ne se chargent qu'au premier usage."""
+
+    def __init__(self, modeles, dossier, nom="Orso"):
+        self.modeles, self.f = Path(modeles), Path(dossier) / "voix.json"
+        self.attention = Attention(nom)
+        self.pret = False
+        self.voix = None
+        self.inscription = None
+        self.direct = False         # orbe touchée : la phrase suivante est un ordre, sans nom ni contrôle de voix
+        self.parle_depuis, self.partiel_le = None, 0.0
+        self.en_retard, self.cout_partiel = False, .3      # le Mac traîne : les provisoires passent après la phrase
+        if self.f.exists():
+            try:
+                self.voix = json.loads(self.f.read_text())["empreinte"]
+            except (ValueError, KeyError):
+                pass
+
+    def charger(self):
+        if self.pret:
+            return
+        import numpy as np
+        import sherpa_onnx as so
+        self.np, self.so = np, so
+        n, d = min(4, os.cpu_count() or 2), str(self.modeles / PARAKEET) + "/"
+        self.asr = so.OfflineRecognizer.from_transducer(
+            encoder=d + "encoder.int8.onnx", decoder=d + "decoder.int8.onnx", joiner=d + "joiner.int8.onnx",
+            tokens=d + "tokens.txt", num_threads=n, model_type="nemo_transducer")
+        self.locuteur = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(
+            model=str(self.modeles / CAMPP), num_threads=n))
+        self.nouveau_vad()
+        self.pret = True
+
+    def nouveau_vad(self):
+        c = self.so.VadModelConfig()
+        c.silero_vad.model = str(self.modeles / "silero_vad.onnx")
+        c.silero_vad.threshold = .4
+        c.silero_vad.min_silence_duration = .55
+        c.silero_vad.min_speech_duration = .1
+        c.silero_vad.max_speech_duration = 20
+        c.sample_rate = 16000
+        self.vad = self.so.VoiceActivityDetector(c, buffer_size_in_seconds=40)
+        self.reste = self.np.zeros(0, self.np.float32)
+        self.passe, self.base = self.reste, 0       # son récent, pour récupérer le début des mots
+
+    def empreinte(self, x):
+        s = self.locuteur.create_stream()
+        s.accept_waveform(16000, x)
+        s.input_finished()
+        v = self.np.array(self.locuteur.compute(s), dtype=self.np.float32)
+        return v / (self.np.linalg.norm(v) or 1)
+
+    def transcrire(self, x):
+        s = self.asr.create_stream()
+        # un peu de silence autour évite de perdre la première et la dernière syllabe
+        blanc = self.np.zeros(3200, self.np.float32)
+        s.accept_waveform(16000, self.np.concatenate([blanc, x, blanc]))
+        self.asr.decode_stream(s)
+        return s.result.text.strip()
+
+    def entendre(self, octets):
+        """Reçoit du son (16 kHz, mono, 16 bits). Renvoie la liste des événements."""
+        self.charger()
+        np = self.np
+        self.reste = np.concatenate([self.reste, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
+        self.passe = np.concatenate([self.passe, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
+        while len(self.reste) >= 512:
+            self.vad.accept_waveform(self.reste[:512])
+            self.reste = self.reste[512:]
+        evts = []
+        while not self.vad.empty():
+            seg = self.vad.front
+            debut, n = seg.start - self.base, len(seg.samples)
+            self.vad.pop()
+            # le détecteur réagit avec retard : on reprend 0,35 s avant et 0,2 s après
+            self.parle_depuis = None
+            e = self.phrase(self.passe[max(0, debut - 5600):debut + n + 3200], n / 16000)
+            if e:
+                evts.append(e)
+        # pendant que tu parles : transcription provisoire, affichée et utilisée pour se préparer
+        if self.direct and not self.en_retard and self.vad.is_speech_detected():
+            if self.parle_depuis is None:
+                self.parle_depuis = max(self.base, self.base + len(self.passe) - 16000)
+            elif time.monotonic() - self.partiel_le > max(.8, 4 * self.cout_partiel):
+                x = self.passe[self.parle_depuis - self.base:][-16000 * 6:]
+                debut = time.monotonic()
+                t = self.transcrire(x) if len(x) > 8000 else ""
+                self.partiel_le = time.monotonic()
+                self.cout_partiel = self.partiel_le - debut
+                if t:
+                    evts.append({"quoi": "partiel", "texte": t})
+        trop = len(self.passe) - 45 * 16000
+        if trop > 0:
+            self.passe, self.base = self.passe[trop:].copy(), self.base + trop
+        return evts
+
+    def phrase(self, x, duree):
+        if self.inscription is not None:
+            return self.inscrire(x, duree)
+        if self.direct:
+            return self.ordre_direct(x, duree)
+        sur = False
+        if self.voix is None:
+            # personne d'enregistré : impossible de savoir qui parle, donc seul « stop » est obéi
+            if duree < 1.2 and simple(self.transcrire(x)) in ARRETS:
+                return {"quoi": "stop"}
+            return {"quoi": "inconnu"}
+        else:
+            note = float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32))
+            if duree >= 1.2:
+                if note < SEUIL:
+                    return {"quoi": "autre"}                # quelqu'un d'autre : jamais transcrit
+                sur = True
+            elif note < SEUIL_COURT or time.monotonic() > self.attention.jusqua:
+                # trop court pour reconnaître la voix : seul « stop » passe, il est sans danger
+                arret = simple(self.transcrire(x)) in ARRETS
+                return {"quoi": "stop"} if arret else {"quoi": "autre"}
+        texte = self.transcrire(x)
+        if not texte:
+            return None
+        if simple(texte) in ARRETS:
+            return {"quoi": "stop"}
+        pour_moi, phrase = self.attention.analyser(texte)
+        if not pour_moi:
+            return {"quoi": "ignore", "texte": texte}       # montré un instant à l'écran, jamais gardé
+        self.attention.prolonger()
+        if simple(phrase) in ARRETS:
+            return {"quoi": "stop"}
+        return {"quoi": "ordre", "texte": phrase, "sur": sur} if phrase else {"quoi": "oui"}
+
+    def ordre_direct(self, x, duree):
+        texte = self.transcrire(x)
+        s = simple(texte)
+        if s in ARRETS:
+            self.direct = False
+            return {"quoi": "stop"}
+        if duree < .35 or not s:
+            return None             # un bruit : on continue d'écouter
+        c = self.attention.couper(texte)        # « Orso, … » dit par habitude, même transcrit « Or saut, … »
+        phrase = " ".join(texte.split()[c[0]:]) if c else texte
+        self.direct = False
+        # l'orbe permet de donner un ordre, pas d'autoriser : pour un « oui » parlé, la voix doit être la tienne
+        sur = self.voix is not None and float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32)) >= (
+            SEUIL if duree >= 1.2 else SEUIL_COURT)
+        return {"quoi": "ordre", "texte": phrase.strip(" ,.:!?") or texte, "sur": sur}
+
+    # ---------------------------------------------------------- enregistrement de la voix
+    def commencer_inscription(self):
+        self.charger()
+        self.nouveau_vad()
+        self.inscription = []
+
+    def inscrire(self, x, duree):
+        if duree < 1.5:
+            return {"quoi": "inscription", "fait": len(self.inscription), "texte": "Trop court : dis une phrase entière."}
+        e = self.empreinte(x)
+        if self.inscription and max(float(e @ v) for v in self.inscription) < SEUIL:
+            return {"quoi": "inscription", "fait": len(self.inscription), "texte": "Voix différente ou trop de bruit : recommence cette phrase."}
+        self.inscription.append(e)
+        if len(self.inscription) < 4:
+            return {"quoi": "inscription", "fait": len(self.inscription), "texte": f"Phrase {len(self.inscription)} sur 4 enregistrée."}
+        v = sum(self.inscription)
+        self.voix = [float(a) for a in v / self.np.linalg.norm(v)]
+        self.inscription = None
+        fd = os.open(self.f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as s:
+            json.dump({"empreinte": self.voix}, s)
+        return {"quoi": "inscription", "fait": 4, "texte": "Voix enregistrée sur le Mac. Je n'écoute plus que toi."}
+
+    def oublier_voix(self):
+        self.voix = self.inscription = None
+        self.f.unlink(missing_ok=True)
