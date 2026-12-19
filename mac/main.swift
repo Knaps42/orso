@@ -47,6 +47,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         reste.arguments = ["-f", res.appendingPathComponent("python/bin/python3").path + " .*pilote_mac.py --discret"]
         try? reste.run()
         reste.waitUntilExit()
+        oublierAnciennesAutorisations()
         lancerReseau()
         lancerMoteur()
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
@@ -74,6 +75,25 @@ final class Orso: NSObject, NSApplicationDelegate {
         m.addItem(NSMenuItem(title: "Quitter Orso", action: #selector(quitter), keyEquivalent: "q"))
         for i in m.items { i.target = self }
         item.menu = m
+    }
+
+    // macOS reconnaît une app non signée par Apple à son empreinte exacte : après une mise à jour, l'interrupteur
+    // « Orso » des Réglages pointe encore vers l'ancienne version et ne sert plus à rien, même activé.
+    // On efface ces entrées périmées pour que la pop-up revienne et vise la bonne version.
+    func oublierAnciennesAutorisations() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let avant = UserDefaults.standard.string(forKey: "versionAutorisations")
+        guard avant != version else { return }
+        if avant != nil || FileManager.default.fileExists(atPath: support.appendingPathComponent("jeton").path) {
+            for service in ["Accessibility", "ScreenCapture", "Microphone"] {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                p.arguments = ["reset", service, "app.orso.mac"]
+                try? p.run()
+                p.waitUntilExit()
+            }
+        }
+        UserDefaults.standard.set(version, forKey: "versionAutorisations")
     }
 
     func environnement() -> [String: String] {

@@ -27,7 +27,7 @@ final class EtatOrso: ObservableObject {
     var relancerApp: (() -> Void)?
 
     var ecranDemande = false
-    var essentiel: Bool { moteur && micro && accessibilite && ecran && claudeConnecte && voix }
+    var essentiel: Bool { moteur && micro && accessibilite && claudeConnecte && voix }      // l'écran est un plus
 
     func demarrer() {
         rafraichir()
@@ -202,7 +202,7 @@ struct Bienvenue: View {
                   detail: "macOS ouvre ses Réglages : Orso est déjà dans la liste, active juste son interrupteur. C'est Apple qui impose ce geste, pour toutes les apps de ce genre.",
                   bouton: "Autoriser", action: etat.demanderAccessibilite)
             Divider()
-            Etape(fait: etat.ecran, titre: "Voir l'écran",
+            Etape(fait: etat.ecran, titre: "Voir l'écran (pour le suivre en direct sur l'iPhone)",
                   detail: etat.relancer ? "Reçu. Je me relance tout seul…"
                                         : "Même principe : active l'interrupteur d'Orso. Je me relance tout seul ensuite.",
                   bouton: "Autoriser", action: etat.demanderEcran)
