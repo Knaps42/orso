@@ -151,6 +151,12 @@ class Attention:
 
 
 # ------------------------------------------------------------------ audio
+def est_arret(t):
+    """« stop », « stop now », « stop stop »… : un arrêt, même mal transcrit."""
+    s = simple(t)
+    return s in ARRETS or (len(s.split()) <= 3 and s.split()[:1] == ["stop"])
+
+
 class Oreille:
     """À utiliser depuis un seul fil d'exécution. Les modèles ne se chargent qu'au premier usage."""
 
@@ -254,10 +260,20 @@ class Oreille:
             return self.ordre_direct(x, duree)
         sur = False
         if self.voix is None:
-            # personne d'enregistré : impossible de savoir qui parle, donc seul « stop » est obéi
-            if duree < 1.2 and simple(self.transcrire(x)) in ARRETS:
+            # voix pas encore apprise : on obéit quand même à qui l'appelle par son nom, mais rien n'est « sûr » :
+            # un « oui » parlé ne vaut jamais accord, celui-ci se donne à l'écran ou sur l'iPhone
+            texte = self.transcrire(x)
+            if not texte:
+                return None
+            if simple(texte) in ARRETS:
                 return {"quoi": "stop"}
-            return {"quoi": "inconnu"}
+            pour_moi, phrase = self.attention.analyser(texte)
+            if not pour_moi:
+                return {"quoi": "ignore", "texte": texte}
+            self.attention.prolonger()
+            if est_arret(phrase):
+                return {"quoi": "stop"}
+            return {"quoi": "ordre", "texte": phrase, "sur": False, "inconnu": True} if phrase else {"quoi": "oui"}
         else:
             note = float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32))
             if duree >= 1.2:
@@ -277,7 +293,7 @@ class Oreille:
         if not pour_moi:
             return {"quoi": "ignore", "texte": texte}       # montré un instant à l'écran, jamais gardé
         self.attention.prolonger()
-        if simple(phrase) in ARRETS:
+        if est_arret(phrase):
             return {"quoi": "stop"}
         return {"quoi": "ordre", "texte": phrase, "sur": sur} if phrase else {"quoi": "oui"}
 

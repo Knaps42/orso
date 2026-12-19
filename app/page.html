@@ -98,7 +98,7 @@ body.plein.replie #bas>:not(#commande):not(#stop):not(#accord){display:none}body
 <div id="inscr" class="panneau" hidden><p>Mains libres : dis « Orso, … » sans toucher l'iPhone. Il n'obéit alors qu'à ta voix, enregistrée sur le Mac.</p><p id="phrases" hidden></p>
 <div class="rang"><button id="bInscr">Enregistrer ma voix</button><button id="bLibre" aria-pressed="false" disabled>Écoute permanente</button><button id="bOubli" hidden>Effacer ma voix</button></div></div>
 <div id="accueil" class="panneau" hidden><p>1. Touche « Copier le code ». 2. Dans Safari, bouton Partager, puis « Sur l'écran d'accueil ». 3. Ouvre Orso depuis l'icône. S'il demande le code, colle-le.</p><div class="rang"><button id="cCode">Copier le code</button></div></div>
-<div id="siri" class="panneau" hidden><p>Pour le raccourci Siri (voir LISEZ-MOI). Le jeton donne le contrôle du Mac : ne le partage pas.</p><div class="rang"><button id="cAdr">Copier l'adresse</button><button id="cJet">Copier le jeton</button></div></div>
+<div id="siri" class="panneau" hidden><p>Un seul bouton, puis « Ajouter le raccourci ». Ensuite, dis simplement <b>« Dis Siri, Orso »</b>, puis ta demande : Siri te lit la réponse.</p><div class="rang"><button id="bSiri">Ajouter Orso à Siri</button></div><p id="siriMsg" class="petit"></p><details><summary>Faire le raccourci à la main</summary><p>Le jeton donne le contrôle du Mac : ne le partage pas.</p><div class="rang"><button id="cAdr">Copier l'adresse</button><button id="cJet">Copier le jeton</button></div></details></div>
 </div>
 <script>
 const $=i=>document.getElementById(i);let ws,main=false,accord=null,actif=false,delai=1000,relance=null,agitLe=0;
@@ -277,7 +277,11 @@ $('bInscr').onclick=async()=>{if(!await preparerMicro())return;inscr=true;env({t
 $('bLibre').onclick=async()=>{if(!libre&&!await preparerMicro())return;libre=!libre;$('bLibre').setAttribute('aria-pressed',libre);env({t:'micro',oui:libre})};
 $('bOubli').onclick=()=>{libre=false;$('bLibre').setAttribute('aria-pressed',false);env({t:'oublier_voix'})};
 async function copier(b,t){const a=b.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copié'}catch(e){b.textContent='Copie impossible'}setTimeout(()=>b.textContent=a,1500)}
-$('cAdr').onclick=e=>copier(e.target,location.origin+'/siri');$('cJet').onclick=e=>copier(e.target,'Bearer '+jeton);
+$('cAdr').onclick=e=>copier(e.target,location.origin+'/siri?voix=1');
+$('bSiri').onclick=async e=>{const b=e.target,m=$('siriMsg');b.disabled=true;m.textContent='Le Mac prépare et signe ton raccourci…';
+ try{const r=await fetch('/raccourci',{method:'POST',headers:{Authorization:'Bearer '+jeton}});const j=await r.json();
+  if(j.lien){m.textContent='Dans l\'app Raccourcis, touche « Ajouter le raccourci ».';location.href=j.lien}else m.textContent=j.erreur||'Échec.'}
+ catch(x){m.textContent='Le Mac ne répond pas.'}b.disabled=false};$('cJet').onclick=e=>copier(e.target,'Bearer '+jeton);
 // écran du téléphone allumé ; au retour dans l'app, reconnexion immédiate
 let veille=null;async function eveiller(){try{veille=await navigator.wakeLock.request('screen')}catch(e){}}
 // le clavier d'iOS recouvre la page : on remonte les commandes au-dessus

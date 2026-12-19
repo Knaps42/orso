@@ -395,10 +395,15 @@ class SortieMac:
         elif q == "ordre":
             p.canal_voix = "mac"
             p.voyant.envoyer(etat="reflechit", texte="« " + m["texte"][:56] + " »")
-        elif q == "inconnu" and not self.prevenu:
-            self.prevenu = True
-            p.voyant.envoyer(bulle="Pour me parler ici, enregistre d'abord ta voix une fois : sur l'iPhone, ••• → Mains libres.",
-                             qui="systeme")
+            if m.get("inconnu") and not self.prevenu:
+                self.prevenu = True
+                p.voyant.envoyer(bulle="Astuce : dis « Orso, apprends ma voix » pour que je n'obéisse qu'à toi.", qui="systeme")
+        elif q == "oui":
+            p.voyant.envoyer(etat="ecoute", texte="Oui ? Je t'écoute.")
+        elif q == "inscription":
+            p.voyant.envoyer(etat="ecoute", bulle=m.get("texte", ""), qui="systeme")
+            if m.get("fait") == 4:
+                p.voyant.dire("C'est bon, je reconnais ta voix. Je n'obéirai plus qu'à toi.")
         elif q == "erreur":
             p.voyant.envoyer(bulle=m.get("texte", "Micro du Mac indisponible."), qui="systeme")
 
@@ -1180,6 +1185,7 @@ class Pilote:
                 asyncio.ensure_future(ws.close())
 
     async def dire(self, qui, texte):
+        self.dits = getattr(self, "dits", 0) + 1       # compteur : la réponse vocale de Siri prend ce qui suit sa phrase
         self.histoire.append({"qui": qui, "texte": texte})
         if self.test_en_cours:
             self.journal_essai.append({"t": round(time.monotonic() - self.essai_debut, 1), "qui": qui, "texte": texte})
@@ -1280,6 +1286,10 @@ class Pilote:
                 return "Aucune voix française installée."
             self.voyant.dire("Voilà ma nouvelle voix. Dis « change de voix » pour en essayer une autre.")
             return f"Voix : {nom}."
+        if self.oreille and re.match(r"^(?:apprends|retiens|enregistre|reconnais)(?: bien)? ma voix$", s):
+            self.oreille.commencer_inscription()
+            return ("D'accord. Dis-moi 4 phrases, une à la fois, avec ta voix normale. "
+                    "Par exemple : « Ouvre mes mails », « Quel temps fait-il demain », « Mets de la musique », « Éteins l'écran ».")
         if s in ("ferme le canal d'essai", "coupe le canal d'essai", "arrete les essais"):
             (DOSSIER / "canal").unlink(missing_ok=True)
             self.canal_ferme = True
@@ -2159,6 +2169,8 @@ async def siri(req):
         phrase = str((await req.json()).get("texte") or "")[:2000]
     except Exception:
         raise web.HTTPBadRequest(text="Il manque le champ texte.")
+    if req.query.get("voix") == "1":
+        return web.json_response({"dire": await siri_voix(pilote, phrase)})
     m = pilote.m
     if simplifier(phrase) in ("stop", "arrete", "arrete tout"):
         pilote.vider_main()
@@ -2197,6 +2209,127 @@ async def siri(req):
         return bandeau(numeroter(img, m) if montre or "numéro (" in message else img, message)
     img = await pilote.dans(pilote.capture, capture)
     return web.Response(body=jpeg(img, 80), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def siri_voix(pilote, phrase):
+    """« Dis Siri, Orso » : exécute la phrase, attend un peu la fin et renvoie une réponse courte que Siri lit."""
+    if not phrase.strip():
+        return "Je n'ai rien entendu."
+    if simplifier(phrase) in ("stop", "arrete", "arrete tout"):
+        pilote.vider_main()
+        await pilote.arreter()
+        return "Arrêté."
+    info = pilote.commande_interne(phrase)
+    if info:
+        return info
+    depart = getattr(pilote, "dits", 0)
+    pilote.canal_voix = "siri"
+    if pilote.cerveau:
+        await pilote.instruction(phrase)
+    else:
+        ordres, _ = pilote.lire_ordres(phrase)
+        if not ordres:
+            return f"Pas compris. Essaie : {AIDE}"
+        async with pilote.verrou:
+            pilote.m.stop.clear()
+            await pilote.ordonner(ordres, False)
+        return "Fait."
+    fin = time.monotonic() + 22          # Siri abandonne au-delà d'une trentaine de secondes
+    await asyncio.sleep(.5)
+    while time.monotonic() < fin and (pilote.actif() or not pilote.file_main.empty()) and not pilote.accord:
+        await asyncio.sleep(.3)
+    neufs = list(pilote.histoire)[-max(0, getattr(pilote, "dits", 0) - depart):] if getattr(pilote, "dits", 0) > depart else []
+    paroles = [h["texte"] for h in neufs if h["qui"] in ("claude", "systeme")]
+    if pilote.accord:
+        return "J'attends ton feu vert, sur l'écran du Mac ou dans la page Orso : " + pilote.accord[1][:160]
+    if pilote.actif():
+        return (paroles[-1][:200] + " … " if paroles else "") + "Je continue, je te tiens au courant à l'écran."
+    return paroles[-1][:400] if paroles else "C'est fait."
+
+
+def fabriquer_raccourci(adresse, jeton):
+    """Raccourci iPhone « Orso » tout prêt, signé par le Mac (outil `shortcuts` d'Apple). None si la signature échoue."""
+    import plistlib
+    import uuid
+    u1, u2, u3 = (str(uuid.uuid4()).upper() for _ in range(3))
+
+    def jeton_texte(uid, nom):
+        return {"Value": {"string": "\ufffc", "attachmentsByRange": {"{0, 1}": {"OutputUUID": uid, "Type": "ActionOutput",
+                "OutputName": nom}}}, "WFSerializationType": "WFTextTokenString"}
+
+    def texte(t):
+        return {"Value": {"string": t, "attachmentsByRange": {}}, "WFSerializationType": "WFTextTokenString"}
+
+    def champ(cle, valeur):
+        return {"WFItemType": 0, "WFKey": texte(cle), "WFValue": valeur}
+    actions = [
+        {"WFWorkflowActionIdentifier": "is.workflow.actions.ask",
+         "WFWorkflowActionParameters": {"UUID": u1, "WFAskActionPrompt": "Oui ?", "WFInputType": "Text"}},
+        {"WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+         "WFWorkflowActionParameters": {
+             "UUID": u2, "WFURL": adresse.rstrip("/") + "/siri?voix=1", "WFHTTPMethod": "POST", "ShowHeaders": True,
+             "WFHTTPBodyType": "JSON",
+             "WFHTTPHeaders": {"Value": {"WFDictionaryFieldValueItems": [champ("Authorization", texte("Bearer " + jeton))]},
+                               "WFSerializationType": "WFDictionaryFieldValue"},
+             "WFJSONValues": {"Value": {"WFDictionaryFieldValueItems": [champ("texte", jeton_texte(u1, "Texte demandé"))]},
+                              "WFSerializationType": "WFDictionaryFieldValue"}}},
+        {"WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
+         "WFWorkflowActionParameters": {"UUID": u3, "WFDictionaryKey": "dire", "WFInput": {
+             "Value": {"OutputUUID": u2, "Type": "ActionOutput", "OutputName": "Contenu de l'URL"},
+             "WFSerializationType": "WFTextTokenAttachment"}}},
+        {"WFWorkflowActionIdentifier": "is.workflow.actions.showresult",
+         "WFWorkflowActionParameters": {"Text": jeton_texte(u3, "Valeur du dictionnaire")}},
+    ]
+    racc = {"WFWorkflowClientVersion": "2302.0.4", "WFWorkflowMinimumClientVersion": 900,
+            "WFWorkflowMinimumClientVersionString": "900", "WFWorkflowHasShortcutInputVariables": False,
+            "WFWorkflowIcon": {"WFWorkflowIconStartColor": 463140863, "WFWorkflowIconGlyphNumber": 59511},
+            "WFWorkflowImportQuestions": [], "WFWorkflowInputContentItemClasses": [], "WFWorkflowTypes": [],
+            "WFWorkflowOutputContentItemClasses": [], "WFQuickActionSurfaces": [], "WFWorkflowActions": actions}
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        brut, signe = Path(d) / "Orso.shortcut", Path(d) / "Orso-signe.shortcut"
+        brut.write_bytes(plistlib.dumps(racc, fmt=plistlib.FMT_BINARY))
+        for mode in ("anyone", "people-who-know-me"):
+            try:
+                p = subprocess.run(["shortcuts", "sign", "--mode", mode, "--input", str(brut), "--output", str(signe)],
+                                   capture_output=True, text=True, timeout=90)
+                if p.returncode == 0 and signe.exists() and signe.stat().st_size > 0:
+                    return signe.read_bytes()
+                log.warning("signature du raccourci (%s) : %s", mode, (p.stderr or p.stdout)[-300:])
+            except (OSError, subprocess.SubprocessError) as e:
+                log.warning("signature du raccourci : %s", e)
+    return None
+
+
+RACCOURCIS_PRETS = {}       # code à usage unique -> (contenu, expiration)
+
+
+async def raccourci_demande(req):
+    """La page Orso (authentifiée) demande le raccourci Siri : il est fabriqué, signé, et servi une fois par un lien court."""
+    pilote = req.app["pilote"]
+    recu = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if len(pilote.jeton) < 32 or not hmac.compare_digest(recu.encode(), pilote.jeton.encode()):
+        await asyncio.sleep(1)
+        raise web.HTTPUnauthorized()
+    base = getattr(getattr(pilote, "assistant", None), "base", None)
+    if not base:
+        return web.json_response({"erreur": "Le réseau privé n'est pas encore prêt : termine les réglages sur le Mac."})
+    contenu = await asyncio.get_running_loop().run_in_executor(None, fabriquer_raccourci, base, pilote.jeton)
+    if not contenu:
+        return web.json_response({"erreur": "Le Mac n'a pas pu signer le raccourci (il faut être connecté à iCloud sur le Mac)."})
+    for k in [k for k, (_, t) in RACCOURCIS_PRETS.items() if t < time.time()]:
+        RACCOURCIS_PRETS.pop(k, None)
+    code = secrets.token_urlsafe(24)
+    RACCOURCIS_PRETS[code] = (contenu, time.time() + 300)
+    return web.json_response({"lien": f"/raccourci/{code}/Orso.shortcut"})
+
+
+async def raccourci_fichier(req):
+    contenu, fin = RACCOURCIS_PRETS.pop(req.match_info["code"], (None, 0))
+    if not contenu or fin < time.time():
+        raise web.HTTPNotFound(text="Lien expiré : redemande-le depuis la page Orso.")
+    return web.Response(body=contenu, content_type="application/octet-stream",
+                        headers={"Content-Disposition": 'attachment; filename="Orso.shortcut"', "Cache-Control": "no-store"})
 
 
 def presse_papiers():
@@ -2238,7 +2371,7 @@ async def page(_):
 def application(pilote, assistant=None):
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app["pilote"] = pilote
-    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.route("*", "/mcp", mcp)])
+    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
 
     app.router.add_get("/icone.png", icone)
     if assistant:
@@ -2374,7 +2507,7 @@ def main():
         if not (ax and ecran):
             manque = " et ".join(n for n, ok in (("Accessibilité", ax), ("Enregistrement de l'écran", ecran)) if not ok)
             pilote.voyant.envoyer(bulle=f"Pour que je puisse agir : Réglages Système → Confidentialité et sécurité → {manque} → "
-                                        ("active Orso. Si macOS propose « Quitter et rouvrir », accepte." if os.environ.get("ORSO_APP") else
+                                        + ("active Orso. Si macOS propose « Quitter et rouvrir », accepte." if os.environ.get("ORSO_APP") else
                                         "active Terminal, puis quitte Terminal (Cmd+Q). Je redémarre tout seul."), qui="systeme")
             subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_"
                             + ("Accessibility" if not ax else "ScreenCapture")], check=False)

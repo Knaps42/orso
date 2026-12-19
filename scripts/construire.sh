@@ -9,7 +9,8 @@ R="$APP/Contents/Resources"
 
 echo "== Python autonome (python-build-standalone)"
 [ "$PUCE" = arm64 ] && TRIPLE=aarch64-apple-darwin || TRIPLE=x86_64-apple-darwin
-URL=$(gh api --paginate "repos/astral-sh/python-build-standalone/releases/latest/assets?per_page=100" \
+ID=$(gh api repos/astral-sh/python-build-standalone/releases/latest --jq .id)
+URL=$(gh api --paginate "repos/astral-sh/python-build-standalone/releases/$ID/assets?per_page=100" \
       --jq '.[] | select(.name | test("^cpython-3\\.12\\.[0-9]+\\+[0-9]+-'"$TRIPLE"'-install_only\\.tar\\.gz$")) | .browser_download_url' | head -1)
 [ -n "$URL" ] || { echo "Python 3.12 introuvable"; exit 1; }
 echo "$URL"
@@ -26,7 +27,8 @@ rm -rf "$R/python/lib/python3.12/test" "$R/python/lib/python3.12/idlelib" "$R/py
 
 echo "== Moteur Orso"
 cp -R "$ICI/app" "$R/app"
-"$PY" -m compileall -q "$R/app" "$SITE" || true
+"$PY" -W error::SyntaxWarning -m compileall -q "$R/app"
+"$PY" -m compileall -q "$SITE" || true
 
 echo "== Réseau privé intégré (Tailscale tsnet)"
 [ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
