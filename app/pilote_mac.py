@@ -27,10 +27,12 @@ DOSSIER = Path.home() / ".pilote-mac"
 LARGEUR_MAX = 1280          # grand côté des images envoyées à l'IA
 SANS_EFFET = {"wait", "mouse_move"}
 # Boutons dont le nom impose une confirmation, même sur ordre direct
-SENSIBLE = re.compile(r"\b(supprim|effac|envo[iy]|pay|achet|command|publi|post|vir|erase|delet|send|buy|"
-                      r"submit|soumet|desinstall|uninstall|install|reinitialis|reset|confirm|valid|vider|empty|trash|corbeille|"
-                      r"sign|accept|deconnect|log ?out|quitt|quit|autoris|allow|remplac|replace|ecras|retir|remov|"
-                      r"partag|share|resili|format|transfer|continu|discard|don't save|ne pas enregistrer)|^(ok|oui|yes)$")
+# actions qui engagent (envoyer, payer, supprimer…) : mots entiers, pas « Continuer », « Pays » ou « Virtuel »
+SENSIBLE = re.compile(r"\b(supprim\w*|effac\w*|envo[iy]\w*|pay(?:er|ez|e|ment|ments)|achet\w*|acheter|achat|paiement|commander|passer (?:la )?commande|"
+                      r"publi(?:er|ez|cation)|virement\w*|erase|delete\w*|send|buy|purchase|order|pay|submit|soumettre|"
+                      r"desinstall\w*|uninstall|installer|reinitialis\w*|reset|vider|empty|trash|corbeille|signer|deconnect\w*|log ?out|quitter|quit|"
+                      r"autoriser|allow|remplacer|replace|ecraser|retirer|remove|partager|share|resili\w*|formater|format|"
+                      r"transf[eé]rer|transfer|discard|don't save|ne pas enregistrer)\b")
 NEGATION = re.compile(r"\b(ne|pas|non|sans|not|no|don't|dont|never|jamais)\b")
 log = logging.getLogger("pilote")
 
@@ -1434,7 +1436,8 @@ class Pilote:
             self.voyant.dire(f"Je peux {texte} ?")
         self.accord = (secrets.token_hex(4), texte, asyncio.get_running_loop().create_future())
         if self.oreille:
-            self.oreille.attention.prolonger(20)        # le temps de répondre « autorise » ou « refuse »
+            self.oreille.attention.ouvrir_session(30)   # « oui » ou « non » tout court suffit, sans redire son nom
+            self.oreille.attend_accord = True
         await self.publier_etat()
         try:
             try:
@@ -1446,6 +1449,8 @@ class Pilote:
             return ok
         finally:
             self.accord = None
+            if self.oreille:
+                self.oreille.attend_accord = False
             await self.publier_etat()
 
     async def lancer(self):
@@ -1614,7 +1619,7 @@ class Pilote:
                     u = urlsplit(ordre[1])
                     queue = (u.query + u.fragment)
                     longue = len(queue) > 100 and simplifier(queue[:60]) not in simplifier(" ".join(self.dites))
-                    await self.sortie_controlee("ouvrir cette adresse", u.path + " " + queue,
+                    await self.sortie_controlee("ouvrir cette adresse", queue,
                                                 "une longue adresse chargée de données" if longue else None)
             else:
                 ordre = ("clic", str(a["nom"]))
@@ -2010,9 +2015,10 @@ class Pilote:
                 elif e["quoi"] == "ordre":
                     s = simplifier(e["texte"])
                     # réponse à une demande d'accord : « oui, vas-y », « non attends »…
-                    non = re.match(r"(non|refuse|je refuse|annule|surtout pas|pas ca|attends|attendez|stop)\b", s)
-                    mot = r"(oui|ok|okay|vas-y|vas y|d'accord|c'est bon|go|autorise|j'autorise|je confirme|valide|allez|merci)"
-                    oui = re.fullmatch(rf"{mot}(?:[ ,]+{mot})*", s)
+                    # la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
+                    non = re.match(r"(non|nan|no|nope|refuse|je refuse|annule|surtout pas|pas ca|attends|attendez|stop)\b", s)
+                    mot = r"(oui|ouais|ouai|wi|we|yes|yeah|ok|okay|vas-y|vas y|d'accord|c'est bon|go|autorise|j'autorise|je confirme|valide|allez|merci)"
+                    oui = re.match(rf"{mot}\b", s) and len(s.split()) <= 5
                     if self.accord and non:
                         self.repondre(self.accord[0], False)
                     elif self.accord and oui:

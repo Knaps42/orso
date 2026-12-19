@@ -196,6 +196,7 @@ class Oreille:
         self.attention = Attention(nom)
         self.pret = False
         self.voix = None
+        self.attend_accord = False      # une question « oui ou non ? » attend sa réponse
         self.inscription = None
         self.direct = False         # orbe touchée : la phrase suivante est un ordre, sans nom ni contrôle de voix
         self.parle_depuis, self.partiel_le = None, 0.0
@@ -303,6 +304,8 @@ class Oreille:
             pour_moi, phrase = self.attention.analyser(texte)
             if not pour_moi:
                 return {"quoi": "ignore", "texte": texte}
+            if not self.attention.couper(texte) and len(phrase.split()) > 12 and not self.attend_accord:
+                return {"quoi": "ignore", "texte": texte}       # longue phrase sans son nom : la télé, une conversation…
             self.attention.prolonger()
             if est_arret(phrase):
                 return {"quoi": "stop"}
@@ -313,6 +316,8 @@ class Oreille:
                 if note < SEUIL:
                     return {"quoi": "autre"}                # quelqu'un d'autre : jamais transcrit
                 sur = True
+            elif self.attend_accord and note >= SEUIL_COURT:
+                sur = True          # « oui » court, ta voix, en réponse à une question : ça compte
             elif note < SEUIL_COURT or time.monotonic() > self.attention.jusqua:
                 # trop court pour reconnaître la voix : seul « stop » passe, il est sans danger
                 arret = simple(self.transcrire(x)) in ARRETS
@@ -338,7 +343,7 @@ class Oreille:
         if s in ARRETS:
             self.direct = False
             return {"quoi": "stop"}
-        if duree < .35 or not s:
+        if duree < (.2 if self.attend_accord else .35) or not s:
             return None             # un bruit : on continue d'écouter
         c = self.attention.couper(texte)        # « Orso, … » dit par habitude, même transcrit « Or saut, … »
         phrase = " ".join(texte.split()[c[0]:]) if c else texte
