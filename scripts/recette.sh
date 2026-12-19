@@ -29,7 +29,11 @@ pgrep -f "voyant.py" >/dev/null || echc "pastille absente"
 
 echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
 J=$(cat "$HOME/.pilote-mac/jeton")
-curl -s -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat | grep -q '"voix": *true' || echc "reconnaissance vocale absente"
+ok=""; for i in $(seq 1 30); do
+  curl -s -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat | grep -q '"voix": *true' && { ok=1; echo "reconnaissance prête en ${i} s"; break; }
+  sleep 1
+done
+[ -n "$ok" ] || echc "reconnaissance vocale absente"
 PYA=/Applications/Orso.app/Contents/Resources/python/bin/python3
 "$PYA" - "$J" "$ICI/sortie/essai-fr.wav" <<'PYEOF' || echc "le moteur refuse le son de l'app"
 import asyncio, sys, wave, aiohttp
