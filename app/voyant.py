@@ -92,7 +92,7 @@ class Voyant:
         self.mot = etiquette(NSMakeRect(34, 9, 254, 20), 13, gras=True)
         vp.addSubview_(self.mot)
         # bulle de réponse
-        self.bulle, vbu = panneau(NSMakeRect(0, 0, 540, 80))
+        self.bulle, vbu = panneau(NSMakeRect(0, 0, 400, 80))
         lb = vbu.layer()
         lb.setBackgroundColor_(couleur((.08, .09, .12, .92)))
         lb.setCornerRadius_(14)
@@ -165,8 +165,8 @@ class Voyant:
         lignes = min(6, max(1, len(texte) // 62 + 1))
         hauteur = 24 + lignes * 19
         self.texte.setFrame_(NSMakeRect(18, 12, 504, hauteur - 24))
-        self.vbulle.setFrame_(NSMakeRect(0, 0, 540, hauteur))
-        self.placer(self.bulle, 540, hauteur, self.y0 - 46)
+        self.vbulle.setFrame_(NSMakeRect(0, 0, 400, hauteur))
+        self.placer(self.bulle, 400, hauteur, self.y0 - 46)
         self.bulle.orderFrontRegardless()
         if self.cacher_bulle:
             self.cacher_bulle.cancel()

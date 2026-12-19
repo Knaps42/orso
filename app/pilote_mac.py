@@ -897,7 +897,22 @@ class Machine:
         elif sorte == "media":
             self.clavier.tap(getattr(self.K.Key, v))
         elif sorte == "volume":
-            subprocess.run(["osascript", "-e", f"set volume output volume {int(v)}"], check=True, timeout=10)
+            if v in ("+", "-"):
+                cmd = f"set volume output volume ((output volume of (get volume settings)) {v} 12)"
+            else:
+                cmd = f"set volume output volume {int(v)}"
+            subprocess.run(["osascript", "-e", cmd], check=True, timeout=10)
+        elif sorte == "quitter":
+            from AppKit import NSWorkspace
+            cible = simplifier(v)
+            for app in NSWorkspace.sharedWorkspace().runningApplications():
+                nom = simplifier(str(app.localizedName() or ""))
+                if nom and (nom == cible or nom.startswith(cible)) and app.activationPolicy() == 0 \
+                        and str(app.bundleIdentifier() or "") not in ("com.apple.finder", "app.orso.mac"):
+                    app.terminate()         # comme cmd+Q : l'appli demande elle-même s'il faut enregistrer
+                    break
+            else:
+                raise ValueError(f"{v} n'est pas ouvert")
         elif sorte == "url":
             self.ouvrir(v)
         elif sorte == "appli":
@@ -1015,9 +1030,35 @@ def simplifier(t):
     return "".join(c for c in t if unicodedata.category(c) != "Mn").strip(" .!?\n\t")
 
 
+POLITESSE = re.compile(r"(?i)^(?:(?:oui|ouais|ok|bon|alors|euh|vas-y|allez|et)[ ,]+)*(?:est-ce que tu peux |est-ce que tu pourrais |tu peux |tu pourrais |"
+                       r"peux-tu |pourrais-tu |je veux que tu |j'aimerais que tu |il faut |merci de )?")
+
+
+def nettoyer(phrase):
+    """« Oui, tu peux ouvrir Firefox s'il te plaît » -> « ouvrir Firefox » : la voie rapide comprend la façon de parler."""
+    p = POLITESSE.sub("", phrase.strip()).strip(" ,")
+    p = re.sub(r"(?i)[ ,]*(?:s'il te pla[iî]t|stp|merci)[ .!?]*$", "", p)
+    p = re.sub(r"(?i)^(ouvre|lance|ferme|mets|baisse|monte)-moi\b", r"\1", p)
+    return p.strip(" .!?") or phrase
+
+
+QUESTION_ORALE = re.compile(r"\?$|^(?:est-ce|quel|quelle|quels|quelles|combien|qu'est|c'est quoi|quoi|ou |quand|comment|pourquoi|qui )"
+                            r"|\b(?:dis-moi|dis moi|lis-moi|lis moi|explique|raconte|resume|a voix haute)\b")
+
+
+def phrase_courte(texte, limite=90):
+    """La première phrase, coupée proprement : ce qu'on lit d'un coup d'œil."""
+    t = " ".join(str(texte).split())
+    m = re.match(r"(.+?[.!?])(?:\s|$)", t)
+    t = m[1] if m and len(m[1]) >= 8 else t
+    if len(t) > limite:
+        t = t[:limite].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return t
+
+
 def comprendre(phrase):
     """Traduit une phrase en (sorte, valeur), ou None. Aucune commande système libre."""
-    brut = phrase.strip().replace("\u2019", "'")
+    brut = nettoyer(phrase).replace("\u2019", "'")
     m = re.match(r"(?is)^(?:écris|ecris|écrire|ecrire|(?:tape|taper)(?!\s+sur\b))\s+(.+)$", brut)
     if m:
         return "texte", m[1]
@@ -1028,8 +1069,22 @@ def comprendre(phrase):
         return "touche", RACCOURCIS[t]
     if t in ("descends", "descendre", "monte", "monter"):
         return "defiler", "down" if t.startswith("d") else "up"
-    if t in ("pause", "lecture", "play"):
+    if t in ("pause", "lecture", "play", "mets pause", "reprends", "remets la musique", "mets la musique", "lance la musique"):
         return "media", "media_play_pause"
+    if t in ("suivant", "chanson suivante", "morceau suivant", "piste suivante", "passe", "next"):
+        return "media", "media_next"
+    if t in ("precedent", "chanson precedente", "morceau precedent", "piste precedente"):
+        return "media", "media_previous"
+    if re.fullmatch(r"(?:monte|augmente|plus fort)(?: le son| le volume)?", t):
+        return "volume", "+"
+    if re.fullmatch(r"(?:baisse|diminue|moins fort)(?: le son| le volume)?", t):
+        return "volume", "-"
+    if t in ("ferme l'onglet", "ferme cet onglet", "ferme l'onglet actuel"):
+        return "touche", "cmd+w"
+    m = re.match(r"^(?:ferme|quitte)\s+(?:l'appli(?:cation)? |l')?(?!la fenetre|l'onglet|cette fenetre)([a-z0-9][a-z0-9 .'+-]*)$", t)
+    if m and m[1] not in ("tout", "toi", "la", "le", "ca"):
+        return "quitter", APPLIS.get(m[1], m[1])
+
     if t in ("muet", "coupe le son"):
         return "volume", 0
     m = re.match(r"^(?:mets le )?(?:volume|son)(?: a)? (\d{1,3})(?: ?%| pour ?cents?)?$", t)
@@ -1225,7 +1280,8 @@ class Pilote:
         self.verrouille, self.eveil, self.films = False, 0.0, set()
         self.oreille, self.son, self.micro = oreille, ThreadPoolExecutor(1), None
         self.clients, self.tache, self.accord = set(), None, None
-        self.confirmer, self.messages = False, []        # autonome : seuls l'envoi, le paiement et la suppression demandent
+        self.confirmer, self.messages = False, []
+        self.voix_demandee, self.voix_toujours, self.derniere_reponse = False, False, ""        # autonome : seuls l'envoi, le paiement et la suppression demandent
         self.parole_le, self.en_outil = 0.0, 0         # dernière parole entendue ; outils en cours
         self.refus_le, self.en_cours = 0.0, {}          # outils en attente d'un accord, voir cerveau.mcp
         self.capture = ThreadPoolExecutor(1)
@@ -1270,11 +1326,21 @@ class Pilote:
             v.envoyer(etat="agit", texte=texte)
             asyncio.get_running_loop().call_later(2.6, self.signaler)
         elif qui == "claude":
-            v.envoyer(bulle=texte, qui="claude")
-            if self.canal_voix == "mac" or not self.clients:        # le téléphone a sa propre voix
-                v.dire(texte)
-        elif qui == "systeme" or qui == "fin":
-            v.envoyer(bulle=texte, qui="systeme")
+            # comme Skydive : une petite ligne écrite, la voix seulement si tu as posé une question ou demandé qu'il parle
+            self.derniere_reponse = texte
+            court = phrase_courte(texte)
+            if self.actif():
+                v.envoyer(etat="reflechit", texte=court)     # en cours : juste la pastille
+            else:
+                v.envoyer(bulle=court, qui="claude")
+            if (self.canal_voix == "mac" or not self.clients) and (self.voix_demandee or self.voix_toujours):
+                v.dire(court)
+        elif qui == "fin":
+            # une seule bulle finale : le résultat, pas « Terminé en 9 s »
+            v.envoyer(bulle=phrase_courte(getattr(self, "derniere_reponse", "") or "C'est fait."), qui="claude")
+            self.derniere_reponse = ""
+        elif qui == "systeme":
+            v.envoyer(bulle=phrase_courte(texte, 140), qui="systeme")
         elif qui == "toi":
             v.envoyer(etat="reflechit", texte="« " + texte[:56] + " »")
 
@@ -1321,6 +1387,15 @@ class Pilote:
         texte = texte.strip()[:8000]
         if not texte:
             return
+        s = simplifier(texte)
+        if re.fullmatch(r"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)", s):
+            self.voix_toujours = True
+            return await self.dire("systeme", "D'accord, je te réponds à voix haute.")
+        if re.fullmatch(r"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)", s):
+            self.voix_toujours = False
+            self.voyant.taire() if hasattr(self.voyant, "taire") else None
+            return await self.dire("systeme", "D'accord, je réponds par écrit.")
+        self.voix_demandee = bool(QUESTION_ORALE.search(s))
         await self.dire("toi", texte)
         info = self.commande_interne(texte)
         if info:
