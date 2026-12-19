@@ -24,6 +24,7 @@ SEUIL_COURT = .42       # phrases plus courtes, et seulement dans un échange d�
 ARRETS = {"stop", "top", "sto", "сто", "стоп", "stoppe", "stopp", "stock", "stops", "c'est tout", "arrete", "arretes", "arrete tout", "arrete toi",
           "arrete-toi", "stop stop", "claude stop"}
 FENETRE = 10.0          # secondes pendant lesquelles on peut enchaîner sans redire le nom
+SESSION = 40          # secondes de silence avant que la conversation se referme
 
 
 def installes(dossier):
@@ -100,6 +101,21 @@ class Attention:
 
     def prolonger(self, secondes=FENETRE):
         self.jusqua = max(self.jusqua, time.monotonic() + secondes)
+        if self.en_session():
+            self.ouvrir_session()
+
+    # Conversation ouverte (raccourci, ou après « Orso, … ») : comme Skydive, tout ce que tu dis est pour lui,
+    # sans répéter son nom, jusqu'à SESSION secondes de silence.
+    def ouvrir_session(self, secondes=None):
+        self.session = time.monotonic() + (secondes or SESSION)
+        self.jusqua = max(self.jusqua, self.session)
+
+    def fermer_session(self):
+        self.session = 0.0
+        self.jusqua = 0.0
+
+    def en_session(self):
+        return time.monotonic() < getattr(self, "session", 0.0)
 
     def est_nom(self, mots):
         return bool(mots) and (prononciation(mots[0]) == self.cible or simple(mots[0]) in self.variantes or (
@@ -138,6 +154,7 @@ class Attention:
             k, reste = c
             if not reste or TIERS.match(reste):
                 return False, ""
+            self.ouvrir_session()
             return True, " ".join(brut.split()[k:]).strip(" ,.:!?")
         mots = [re.sub(r"[ ,.:!?]+$", "", m) for m in s.split()]
         for n in (1, 2):        # « …, Orso » ou « …, or saut » en fin de phrase
@@ -145,6 +162,9 @@ class Attention:
                 avant = " ".join(mots[:-n]).strip(" ,.!?")
                 if ORDRE.match(avant):
                     return True, " ".join(brut.split()[:-n]).strip(" ,.!?")
+        if self.en_session() and len(s.split()) >= 1:
+            self.ouvrir_session()
+            return True, brut.strip(" .!?")
         if time.monotonic() < self.jusqua and ORDRE.match(s):
             return True, brut.strip(" .!?")
         return False, ""

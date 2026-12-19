@@ -11,6 +11,9 @@ final class Orso: NSObject, NSApplicationDelegate {
     var chutes: [Date] = []
     var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
+    var moniteurs: [Any] = []
+    var dernierOption = Date.distantPast
+    var dernierEchap = Date.distantPast
     let res = Bundle.main.resourceURL!
     let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")
     var etatReseau: URL { support.appendingPathComponent("reseau/etat.json") }
@@ -47,6 +50,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         lancerReseau()
         lancerMoteur()
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
+        installerRaccourcis()
         // tant qu'il manque une autorisation ou le compte Claude, la fenêtre de bienvenue s'ouvre au lancement
         bienvenue.etat.rafraichir()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
@@ -63,6 +67,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         titre.isEnabled = false
         m.addItem(titre)
         m.addItem(.separator())
+        m.addItem(NSMenuItem(title: "Parler à Orso   (⌥ droite deux fois)", action: #selector(parler), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Réglages et iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
@@ -147,6 +152,51 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Comme Skydive : ⌥ droite deux fois ouvre (ou ferme) la conversation, sans dire « Orso ».
+    // Échap deux fois arrête tout. Rien n'est intercepté : on observe seulement les touches.
+    func installerRaccourcis() {
+        let gerer: (NSEvent) -> Void = { [weak self] e in
+            guard let s = self else { return }
+            if e.type == .flagsChanged && e.keyCode == 61 && e.modifierFlags.contains(.option) {
+                if Date().timeIntervalSince(s.dernierOption) < 0.4 {
+                    s.dernierOption = .distantPast
+                    s.envoyerSession("basculer")
+                } else {
+                    s.dernierOption = Date()
+                }
+            } else if e.type == .keyDown && e.keyCode == 53 {
+                if Date().timeIntervalSince(s.dernierEchap) < 1.0 {
+                    s.dernierEchap = .distantPast
+                    s.envoyerSession("stop")
+                } else {
+                    s.dernierEchap = Date()
+                }
+            } else if e.type == .keyDown {
+                s.dernierOption = .distantPast
+            }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: gerer) {
+            moniteurs.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { e in gerer(e); return e }) {
+            moniteurs.append(l)
+        }
+    }
+
+    @objc func parler() {
+        envoyerSession("ouvrir")
+    }
+
+    func envoyerSession(_ quoi: String) {
+        guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/session") else { return }
+        var r = URLRequest(url: url, timeoutInterval: 10)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["quoi": quoi])
+        URLSession.shared.dataTask(with: r).resume()
+    }
+
     @objc func ouvrirAssistant() {
         bienvenue.montrer()
     }
@@ -163,6 +213,11 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     func relancerApp() {
+        guard !quitte else { return }
+        let marque = support.appendingPathComponent("relance")       // jamais deux relances en 2 minutes
+        if let d = (try? FileManager.default.attributesOfItem(atPath: marque.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(d) < 120 { return }
+        FileManager.default.createFile(atPath: marque.path, contents: nil)
         quitte = true
         moteur?.terminate()
         reseau?.terminate()

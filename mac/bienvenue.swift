@@ -26,7 +26,8 @@ final class EtatOrso: ObservableObject {
     var voixDemandee = false
     var relancerApp: (() -> Void)?
 
-    var essentiel: Bool { micro && accessibilite && ecran && claudeConnecte }
+    var ecranDemande = false
+    var essentiel: Bool { moteur && micro && accessibilite && ecran && claudeConnecte && voix }
 
     func demarrer() {
         rafraichir()
@@ -47,7 +48,7 @@ final class EtatOrso: ObservableObject {
     func rafraichir() {
         micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         accessibilite = AXIsProcessTrusted()
-        guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { moteur = false; return }
+        guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { appliquer(nil); return }
         var r = URLRequest(url: url, timeoutInterval: 5)
         r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
         URLSession.shared.dataTask(with: r) { [weak self] data, _, _ in
@@ -57,7 +58,10 @@ final class EtatOrso: ObservableObject {
     }
 
     func appliquer(_ e: [String: Any]?) {
-        guard let e = e else { moteur = false; return }
+        guard let e = e else {
+            moteur = false; ecran = false; voix = false; claudeConnecte = false
+            return
+        }
         moteur = true
         ecran = e["ecran"] as? Bool ?? false
         relancer = e["relancer"] as? Bool ?? false
@@ -90,12 +94,23 @@ final class EtatOrso: ObservableObject {
         r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["quoi": quoi])
-        URLSession.shared.dataTask(with: r) { [weak self] _, _, _ in
-            DispatchQueue.main.async { self?.rafraichir() }
+        URLSession.shared.dataTask(with: r) { [weak self] _, rep, err in
+            let ok = err == nil && (rep as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async {
+                if !ok && quoi == "voix" { self?.voixDemandee = false }     // on retentera
+                self?.rafraichir()
+            }
         }.resume()
     }
 
     func demanderMicro() {
+        let st = AVCaptureDevice.authorizationStatus(for: .audio)
+        if st == .denied || st == .restricted {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
+            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(u)
+            }
+            return
+        }
         AVCaptureDevice.requestAccess(for: .audio) { _ in
             DispatchQueue.main.async { self.rafraichir() }
         }
@@ -107,8 +122,13 @@ final class EtatOrso: ObservableObject {
     }
 
     func demanderEcran() {
-        if !CGRequestScreenCaptureAccess() {
-            // déjà refusé une fois : macOS ne repropose plus sa pop-up, on ouvre directement le bon réglage
+        if !ecranDemande {
+            ecranDemande = true
+            _ = CGRequestScreenCaptureAccess()      // pop-up de macOS
+            return
+        }
+        do {
+            // pop-up déjà vue : on ouvre directement le bon réglage
             if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                 NSWorkspace.shared.open(u)
             }
@@ -168,6 +188,7 @@ struct Bienvenue: View {
                 }
             }
             .padding(.bottom, 14)
+            Group {
             if !etat.moteur {
                 HStack { ProgressView().controlSize(.small); Text("Je démarre…").foregroundColor(.secondary) }
                     .padding(.bottom, 8)
@@ -186,6 +207,8 @@ struct Bienvenue: View {
                                         : "Même principe : active l'interrupteur d'Orso. Je me relance tout seul ensuite.",
                   bouton: "Autoriser", action: etat.demanderEcran)
             Divider()
+            }
+            Group {
             Etape(fait: etat.claudeConnecte, titre: "Mon cerveau : ton compte Claude",
                   detail: etat.claudeAvance ?? (etat.claudeInstalle
                       ? "Connecte-toi avec ton propre compte Claude dans la page officielle d'Anthropic."
@@ -207,6 +230,7 @@ struct Bienvenue: View {
                     HStack { Spacer(); Image(nsImage: img).interpolation(.none).resizable().frame(width: 170, height: 170); Spacer() }
                         .padding(.bottom, 6)
                 }
+            }
             }
             Spacer(minLength: 10)
             HStack {
@@ -232,7 +256,9 @@ final class FenetreBienvenue: NSObject, NSWindowDelegate {
             w.title = "Orso"
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentView = NSHostingView(rootView: Bienvenue(etat: etat, fermer: { [weak w] in w?.close() }))
+            let h = NSHostingView(rootView: Bienvenue(etat: etat, fermer: { [weak w] in w?.close() }))
+            w.contentView = h
+            w.setContentSize(h.fittingSize)
             w.center()
             fenetre = w
         }

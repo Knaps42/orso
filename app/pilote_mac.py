@@ -1947,6 +1947,14 @@ class Pilote:
                 if ecoute.done():   # l'oreille s'est arrêtée sur une erreur : on la relance un peu plus tard
                     await asyncio.sleep(5)
                     ecoute = asyncio.ensure_future(self.ecouter(sortie, propre))
+                if self.oreille:
+                    ouverte = self.oreille.attention.en_session()
+                    if ouverte != getattr(self, "session_vue", False):     # la pastille suit la conversation
+                        self.session_vue = ouverte
+                        if not self.actif() and not self.accord:
+                            self.voyant.envoyer(etat="ecoute" if ouverte else "repos",
+                                                texte="Je t'écoute…" if ouverte else "")
+                        son("Tink" if ouverte else "Pop")
                 if self.micro or self.voyant.parle() or not self.oreille:
                     continue
                 if self.oreille.direct:
@@ -2216,6 +2224,37 @@ async def siri(req):
     return web.Response(body=jpeg(img, 80), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+def son(nom):
+    """Petit son système, comme quand on appelle Siri."""
+    if MAC:
+        subprocess.Popen(["afplay", "-v", "0.4", f"/System/Library/Sounds/{nom}.aiff"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+async def session(req):
+    """Raccourci clavier de l'app Orso : ouvre ou ferme la conversation, ou arrête tout (Échap deux fois)."""
+    pilote = req.app["pilote"]
+    recu = req.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if req.host.rsplit(":", 1)[0] != "127.0.0.1" or not hmac.compare_digest(recu.encode(), pilote.jeton.encode()):
+        raise web.HTTPUnauthorized()
+    quoi = str((await req.json()).get("quoi"))
+    a = pilote.oreille.attention if pilote.oreille else None
+    if quoi == "stop":
+        pilote.vider_main()
+        await pilote.arreter()
+        if a:
+            a.fermer_session()
+        return web.json_response({"session": False})
+    if not a:
+        await pilote.dire("systeme", "La reconnaissance vocale n'est pas encore prête.")
+        return web.json_response({"session": False})
+    if quoi == "fermer" or (quoi == "basculer" and a.en_session()):
+        a.fermer_session()
+    else:
+        a.ouvrir_session()
+    return web.json_response({"session": a.en_session()})
+
+
 async def siri_voix(pilote, phrase):
     """« Dis Siri, Orso » : exécute la phrase, attend un peu la fin et renvoie une réponse courte que Siri lit."""
     if not phrase.strip():
@@ -2376,7 +2415,7 @@ async def page(_):
 def application(pilote, assistant=None):
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app["pilote"] = pilote
-    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
+    app.add_routes([web.get("/", page), web.get("/micro.js", micro_js), web.get("/ws", pilote.websocket), web.post("/siri", siri), web.post("/session", session), web.post("/raccourci", raccourci_demande), web.get("/raccourci/{code}/Orso.shortcut", raccourci_fichier), web.route("*", "/mcp", mcp)])
 
     app.router.add_get("/icone.png", icone)
     if assistant:
