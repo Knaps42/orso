@@ -152,8 +152,11 @@ class Attention:
         c = self.couper(brut)
         if c:
             k, reste = c
-            if not reste or TIERS.match(reste):
-                return False, ""
+            if not reste:               # « Orso ? » tout seul : il répond présent et la conversation s'ouvre
+                self.ouvrir_session()
+                return True, ""
+            if TIERS.match(reste) and not reste.rstrip().endswith("?") and not reste.startswith(("tu ", "t'", "est-ce")):
+                return False, ""        # « Orso est sympa » : on parle de lui, pas à lui
             self.ouvrir_session()
             return True, " ".join(brut.split()[k:]).strip(" ,.:!?")
         mots = [re.sub(r"[ ,.:!?]+$", "", m) for m in s.split()]

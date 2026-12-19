@@ -1050,6 +1050,49 @@ def pids_terminal():
             if str(w.get("kCGWindowOwnerName", "")) in ("Terminal", "iTerm2")}
 
 
+def applis_ouvertes():
+    """{identifiant: nom} des applis au premier plan possible, lu à chaque fois (lsappinfo, jamais figé)."""
+    if not MAC:
+        return {}
+    p = subprocess.run(["lsappinfo", "list"], capture_output=True, text=True, timeout=10)
+    return analyser_lsappinfo(p.stdout)
+
+
+def analyser_lsappinfo(texte):
+    apps = {}
+    for bloc in re.split(r'(?m)^\s*\d+\) (?=")', texte)[1:]:
+        nom = re.match(r'"(.+?)" ASN', bloc)
+        bid = re.search(r'bundleID="([^"]+)"', bloc)
+        if nom and bid and 'type="Foreground"' in bloc:
+            apps[bid[1]] = nom[1]
+    return apps
+
+
+def quitter_appli(bid):
+    """Quitte proprement une appli (comme cmd+Q) : elle demande elle-même s'il y a quelque chose à enregistrer."""
+    if not MAC or bid in ("com.apple.finder", "com.apple.Terminal") or bid.startswith("app.orso"):
+        return False
+    from AppKit import NSRunningApplication
+    ok = False
+    for r in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bid):
+        ok = bool(r.terminate()) or ok
+    return ok
+
+
+def chercher_spotlight(quoi, sorte="nom"):
+    """Recherche Spotlight dans le dossier personnel, comme cmd+espace : jamais de navigation dans les dossiers."""
+    quoi = re.sub(r'["\\*]', " ", quoi).strip()[:80]
+    if not quoi or not MAC:
+        return []
+    req = (f'kMDItemTextContent == "{quoi}"cd' if sorte == "contenu" else f'kMDItemDisplayName == "*{quoi}*"cd')
+    p = subprocess.run(["mdfind", "-onlyin", str(Path.home()), req], capture_output=True, text=True, timeout=15)
+    maison = str(Path.home())
+    bons = [c for c in p.stdout.splitlines()
+            if "/." not in c[len(maison):] and "/Library/" not in c and "/node_modules/" not in c]
+    bons.sort(key=lambda c: (c.count("/"), len(c)))
+    return [c.replace(maison, "~", 1) for c in bons[:12]]
+
+
 def appli_par_nom_affiche(nom):
     """Chemin d'une appli d'après le nom affiché dans la langue du Mac (Spotlight), ou None."""
     nom = re.sub(r'["\\*]', "", nom).strip()
@@ -1387,6 +1430,7 @@ class Pilote:
         self.vue.oublier()
         self.dites = [consigne, *[n["texte"] for n in self.memoire.d["notes"] if n.get("valide")]]
         self.trace, self.rejouable, reussi, corrige = [], True, False, False
+        self.lancees = {}           # applis ouvertes par Orso pendant cette tâche : `ranger` peut les refermer
         try:
             demande = consigne
             recette = self.recettes.trouver(consigne) if "\n" not in consigne else None
@@ -1503,13 +1547,36 @@ class Pilote:
             await self.publier_memoire()
             await self.publier_etat()
             return [{"type": "text", "text": "Proposé. L'utilisateur décidera."}]
+        if nom == "chercher":
+            trouves = await self.dans(self.gestes, chercher_spotlight, str(a["quoi"]), str(a.get("sorte") or "nom"))
+            return [{"type": "text", "text": "\n".join(trouves) if trouves else "Rien trouvé. Essaie un autre mot."}]
+        if nom == "ranger":
+            garder = simplifier(str(a.get("garder") or ""))
+            fermees = []
+            for bid, nomapp in list(getattr(self, "lancees", {}).items()):
+                if garder and simplifier(nomapp) in garder:
+                    continue
+                if await self.dans(self.gestes, quitter_appli, bid):
+                    fermees.append(nomapp)
+                self.lancees.pop(bid, None)
+            if fermees:
+                await self.dire("action", "ranger : " + ", ".join(fermees))
+            return [{"type": "text", "text": ("Fermé : " + ", ".join(fermees)) if fermees else "Rien à ranger."}]
         if nom == "agir_sur":
             return await self.agir_sur(a["etapes"])
         async with self.mains:
             if nom == "agir":
                 self.rejouable = False          # des coordonnées ne se rejouent pas de façon sûre
                 return await self.agir(a["actions"])
-            if nom == "ouvrir":
+            avant_apps = await self.dans(self.gestes, applis_ouvertes) if nom == "ouvrir" else {}
+            if nom == "ouvrir" and str(a["cible"]).startswith(("/", "~/")):
+                chemin = Path(os.path.expanduser(str(a["cible"]))).resolve()
+                maison = Path.home().resolve()
+                if not chemin.exists() or maison not in chemin.parents or any(p.startswith(".") for p in chemin.relative_to(maison).parts) \
+                        or chemin.suffix.lower() in (".command", ".sh", ".app", ".pkg", ".terminal", ".webloc", ".mobileconfig"):
+                    raise ValueError("chemin refusé : seulement un document ou un dossier existant de ton dossier personnel")
+                ordre = ("fichier", str(chemin))
+            elif nom == "ouvrir":
                 ordre = comprendre("ouvre " + str(a["cible"]))
                 if not ordre or ordre[0] not in ("url", "appli"):
                     raise ValueError("donne un nom d'application ou une adresse de site")
@@ -1526,7 +1593,10 @@ class Pilote:
             await self.dire("action", libelle)
             accorde = self.confirmer        # déjà validé à la main : ne pas redemander
             try:
-                await self.dans(self.gestes, self.m.obeir, *ordre)
+                if ordre[0] == "fichier":
+                    await self.dans(self.gestes, self.m.ouvrir, ordre[1])
+                else:
+                    await self.dans(self.gestes, self.m.obeir, *ordre)
             except AConfirmer as e:
                 if not accorde and not await self.demander(f"cliquer sur « {e} »"):
                     raise ValueError("Refusé par l'utilisateur. Ne le refais pas.") from None
@@ -1535,7 +1605,14 @@ class Pilote:
             if ordre[0] == "clic":
                 self.rejouable = False
                 return await self.apres_action()
-            self.trace.append({"action": "ouvrir", "cible": str(a["cible"])[:300]})
+            if ordre[0] == "fichier":
+                self.rejouable = False
+            else:
+                self.trace.append({"action": "ouvrir", "cible": str(a["cible"])[:300]})
+            await asyncio.sleep(.8)
+            for bid, n in (await self.dans(self.gestes, applis_ouvertes)).items():
+                if bid not in avant_apps:
+                    self.lancees[bid] = n
             return await self.apres_vue()
 
     async def lire_vue(self):
