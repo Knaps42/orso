@@ -4,6 +4,11 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      leger:
+        description: "Version d'essai sans modèles (pour le Mac du développeur)"
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -30,10 +35,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ORSO_CERT_P12: ${{ secrets.ORSO_CERT_P12 }}
           ORSO_CERT_MDP: ${{ secrets.ORSO_CERT_MDP }}
+          ORSO_LEGER: ${{ inputs.leger && '1' || '' }}
         run: |
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/* ]] || V="0.$GITHUB_RUN_NUMBER"
           bash scripts/construire.sh ${{ matrix.puce }} "$V" ${{ matrix.minos }}
       - name: Recette (lancement, moteur, fermeture sans orphelins)
+        env:
+          ORSO_LEGER: ${{ inputs.leger && '1' || '' }}
         run: bash scripts/recette.sh
       - uses: actions/upload-artifact@v4
         with:

@@ -25,11 +25,21 @@ final class Ecoute {
     private(set) var mode = ""
     private(set) var probleme: String?
     private var envois = 0
+    private var erreurs = 0
+    private var dernierTexte = ""
+    private static let dossier = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")
+    /// Réglages d'essai (canal de test) : forcer un mode, couper l'annulation d'écho pour tester avec les haut-parleurs.
+    private static func essai(_ nom: String) -> String? {
+        (try? String(contentsOf: dossier.appendingPathComponent(nom), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     static var autorisee: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
 
     /// La dictée d'Apple ne sert que si elle reste sur le Mac ; sinon on n'a besoin que du micro.
-    static var dicteeLocaleApple: Bool { SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))?.supportsOnDeviceRecognition == true }
+    /// (seulement si on l'a choisie : par défaut Orso n'en a pas besoin, et ne demande donc pas cette autorisation)
+    static var dicteeLocaleApple: Bool {
+        essai("ecoute_mode") == "apple" && SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))?.supportsOnDeviceRecognition == true
+    }
 
     static func demanderAutorisation(_ fini: @escaping (Bool) -> Void) {
         SFSpeechRecognizer.requestAuthorization { st in
@@ -39,10 +49,16 @@ final class Ecoute {
 
     func demarrer() {
         guard !enMarche, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
-        let apple = Ecoute.autorisee && reconnaisseur?.supportsOnDeviceRecognition == true
+        // Par défaut : la reconnaissance d'Orso (celle qui a marché en 0.13 : Netflix, film lancé à la voix).
+        // La dictée d'Apple reste à l'essai tant qu'elle n'a pas été validée avec ta vraie voix.
+        var apple = false
+        if let force = Ecoute.essai("ecoute_mode") {
+            apple = force == "apple" && Ecoute.autorisee && reconnaisseur?.supportsOnDeviceRecognition == true
+        }
         mode = apple ? "apple" : "locale"
         let entree = moteur.inputNode
-        do { try entree.setVoiceProcessingEnabled(true) } catch { NSLog("Orso : traitement vocal indisponible : \(error)") }
+        let echo = Ecoute.essai("essai_sans_echo") == nil      // l'essai par haut-parleurs a besoin de couper l'annulation d'écho
+        do { try entree.setVoiceProcessingEnabled(echo) } catch { NSLog("Orso : traitement vocal indisponible : \(error)") }
         if #available(macOS 14.0, *) {
             entree.voiceProcessingOtherAudioDuckingConfiguration =
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
@@ -193,8 +209,10 @@ final class Ecoute {
                             s.finir(s.dernierPartiel, generation: ma)
                         }
                     }
-                } else if erreur != nil {
+                } else if let e = erreur {
                     s.minuterieFin?.invalidate()
+                    s.erreurs += 1
+                    if s.erreurs % 20 == 1 { s.noter("Dictée d'Apple : \(e.localizedDescription)") }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                         if s.generation == ma { s.nouvelleTache() }
                     }
@@ -207,7 +225,7 @@ final class Ecoute {
         guard ma == generation else { return }
         minuterieFin?.invalidate()
         let t = texte.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { envoyer(t, partiel: false) }
+        if !t.isEmpty { envoyer(t, partiel: false); dernierTexte = t; noter(nil) }
         verrou.lock(); demande?.endAudio(); verrou.unlock()
         nouvelleTache()
     }
@@ -233,8 +251,9 @@ final class Ecoute {
 
     private func noter(_ souci: String?) {
         probleme = souci
-        let f = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac/ecoute.json")
-        var d: [String: Any] = ["mode": mode, "en_marche": enMarche, "envois": envois,
+        let f = Ecoute.dossier.appendingPathComponent("ecoute.json")
+        var d: [String: Any] = ["mode": mode, "en_marche": enMarche, "envois": envois, "erreurs": erreurs,
+                                "dernier_texte": dernierTexte, "echo_retire": Ecoute.essai("essai_sans_echo") == nil,
                                 "dictee_apple_locale": reconnaisseur?.supportsOnDeviceRecognition == true,
                                 "heure": ISO8601DateFormatter().string(from: Date())]
         if let p = souci { d["probleme"] = p }

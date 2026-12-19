@@ -30,6 +30,7 @@ cp -R "$ICI/app" "$R/app"
 "$PY" -W error::SyntaxWarning -m compileall -q "$R/app"
 "$PY" -m compileall -q "$SITE" || true
 
+if [ "${ORSO_LEGER:-}" = 1 ]; then echo "== Version d'essai légère : sans modèles (ceux du Mac servent)"; else
 echo "== Reconnaissance vocale livrée dans l'app (rien à télécharger chez l'utilisateur)"
 M="$R/modeles"; CACHE="${ORSO_CACHE_MODELES:-$HOME/orso-modeles}"; mkdir -p "$CACHE"
 "$PY" - "$CACHE" "$ICI/app" <<'PYEOF'
@@ -55,6 +56,7 @@ assert len(t.split()) >= 4, "reconnaissance vocale muette"
 PYEOF
 rm -rf "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs "$M"/sherpa-onnx-nemo-parakeet-*/README.md "$M"/*.part "$M"/*.bz2
 du -sh "$M"
+fi
 
 echo "== Réseau privé intégré (Tailscale tsnet)"
 [ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64

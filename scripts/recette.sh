@@ -27,6 +27,7 @@ pgrep -f "Orso.app/Contents/Resources/python" >/dev/null || echc "moteur Python 
 pgrep -x orso-reseau >/dev/null || echc "réseau privé absent"
 pgrep -f "voyant.py" >/dev/null || echc "pastille absente"
 
+if [ "${ORSO_LEGER:-}" != 1 ]; then
 echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
 J=$(cat "$HOME/.pilote-mac/jeton")
 ok=""; for i in $(seq 1 30); do
@@ -49,6 +50,8 @@ PYEOF
 sleep 2
 grep -q "son de l'app" "$HOME/.pilote-mac/journal.log" || { tail -20 "$HOME/.pilote-mac/journal.log"; echc "le moteur n'a pas ouvert le micro de l'app"; }
 grep -B2 -A12 "Traceback" "$HOME/.pilote-mac/journal.log" | tail -40 || true
+
+fi
 
 echo "== 2. Fermeture normale"
 osascript -e 'quit app id "app.orso.mac"' || true
