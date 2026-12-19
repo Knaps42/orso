@@ -80,5 +80,5 @@ codesign --verify --deep --strict "$APP" && echo "signature ok"
 echo "== DMG"
 D="$SORTIE/dmg"; mkdir -p "$D"; cp -R "$APP" "$D/"; ln -s /Applications "$D/Applications"
 NOM=$([ "$PUCE" = arm64 ] && echo "Apple-Silicon" || echo "Intel")
-hdiutil create -quiet -volname "Orso" -srcfolder "$D" -ov -format UDZO "$SORTIE/Orso-$VERSION-$NOM.dmg"
+for essai in 1 2 3 4; do hdiutil create -quiet -volname "Orso" -srcfolder "$D" -ov -format UDZO "$SORTIE/Orso-$VERSION-$NOM.dmg" && break; sleep 10; done; [ -f "$SORTIE/Orso-$VERSION-$NOM.dmg" ]
 rm -rf "$D"; ls -lh "$SORTIE"
