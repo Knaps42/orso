@@ -1,6 +1,8 @@
 // Orso : l'app de barre des menus. Elle lance le moteur (Python embarqué) et le réseau privé (Tailscale intégré),
 // les relance s'ils s'arrêtent, et s'ouvre à chaque ouverture de session. Tout le reste vit dans le moteur.
 import AppKit
+import AVFoundation
+import Speech
 import IOKit.pwr_mgt
 import Security
 import ServiceManagement
@@ -69,6 +71,14 @@ final class Orso: NSObject, NSApplicationDelegate {
         lancerMoteur()
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
         installerRaccourcis()
+        // les pop-ups de macOS s'affichent d'elles-mêmes au premier lancement : il n'y a qu'à cliquer « OK »
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { _ in
+                DispatchQueue.main.async { if !Ecoute.autorisee { Ecoute.demanderAutorisation { _ in } } }
+            }
+        } else if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+            Ecoute.demanderAutorisation { _ in }
+        }
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let s = self, !s.quitte else { return }
