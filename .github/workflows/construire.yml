@@ -3,6 +3,8 @@ on:
   push:
     branches: [main, feature/multi-brain-core]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
