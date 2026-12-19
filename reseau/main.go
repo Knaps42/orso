@@ -102,6 +102,11 @@ func main() {
 		ctx, fin := context.WithTimeout(r.Context(), 5*time.Second)
 		qui, err := lc.WhoIs(ctx, r.RemoteAddr)
 		fin()
+		if moi == 0 {
+			if st, e := lc.StatusWithoutPeers(r.Context()); e == nil && st.Self != nil {
+				moi = st.Self.UserID
+			}
+		}
 		if err != nil || qui.UserProfile == nil || qui.Node == nil || moi == 0 || qui.UserProfile.ID != moi || qui.Node.IsTagged() {
 			http.Error(w, "Accès réservé aux appareils de ton compte.", http.StatusForbidden)
 			return
@@ -123,6 +128,21 @@ func main() {
 		}
 		if st, err := lc.StatusWithoutPeers(context.Background()); err == nil && st.Self != nil {
 			moi = st.Self.UserID
+			// le certificat se demande d'habitude à la première visite et prend parfois plus d'une minute :
+			// l'iPhone abandonne avant. On le demande tout de suite, et on n'annonce le lien qu'une fois prêt.
+			if dom := strings.TrimSuffix(st.Self.DNSName, "."); dom != "" {
+				ecrire(func(e *etat) { e.HTTPS, e.Souci = false, "Préparation du certificat HTTPS (jusqu'à une minute)…" })
+				for essai := 0; essai < 10; essai++ {
+					ctx, fin := context.WithTimeout(context.Background(), 3*time.Minute)
+					_, _, err := lc.CertPair(ctx, dom)
+					fin()
+					if err == nil {
+						break
+					}
+					log.Printf("certificat : %v", err)
+					time.Sleep(10 * time.Second)
+				}
+			}
 		}
 		ecrire(func(e *etat) { e.HTTPS, e.Souci, e.Reglage = true, "", "" })
 		srv := &http.Server{Handler: garde, ReadHeaderTimeout: 10 * time.Second}
