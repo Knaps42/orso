@@ -164,7 +164,7 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Objectif : étendre la demande de passation au projet ORSO entier, et pas seulement à l'application iPhone.
 - Documents créés : `AGENTS.md` (règles globales) et `docs/ETAT_PROJET_ET_PASSATION_LLM.md` (mémoire commune et tableau des chantiers).
 - Commit de création de `AGENTS.md` : `b08056de9b0d0d1721cc6a14cee54fe6e3c3a0d4`.
-- Le document global doit être vérifié et son commit ajouté ici après sa création.
+- Commit de création de la mémoire globale : `f89363b4711ba497d7c6ea3bcdea072af649d500`.
 - Tests : aucun test logiciel exécuté ; modification documentaire uniquement.
 - Prochaine action : auditer la CI en échec et cartographier le flux agent complet, puis consigner les preuves.
 
