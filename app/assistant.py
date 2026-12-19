@@ -247,6 +247,7 @@ async def etat(req):
     e = dict(a.etapes)
     if e.get("tailscale"):
         e["qr"] = qr(a.lien())
+        e["lien_iphone"] = a.lien()         # l'app Orso dessine le code elle-même
     e["qr_appli"] = qr(APPLI_IPHONE)
     e["telephones"] = len(req.app["pilote"].clients)
     return web.json_response(e, headers={"Cache-Control": "no-store"})

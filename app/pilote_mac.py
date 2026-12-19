@@ -400,6 +400,10 @@ class SortieMac:
                 p.voyant.envoyer(bulle="Astuce : dis « Orso, apprends ma voix » pour que je n'obéisse qu'à toi.", qui="systeme")
         elif q == "oui":
             p.voyant.envoyer(etat="ecoute", texte="Oui ? Je t'écoute.")
+        elif q == "ignore":     # 5 dernières, en mémoire : seul « !etat » du canal d'essai les montre, pour le diagnostic
+            if not hasattr(p, "entendus"):
+                p.entendus = collections.deque(maxlen=5)
+            p.entendus.append(m.get("texte", "")[:60])
         elif q == "inscription":
             p.voyant.envoyer(etat="ecoute", bulle=m.get("texte", ""), qui="systeme")
             if m.get("fait") == 4:
@@ -2002,6 +2006,7 @@ class Pilote:
             ax, ecran = autorisations_mac(False)
             r.update(ia=bool(self.cerveau), claude_connecte=await self.dans(self.capture, claude_connecte), voix=bool(self.oreille),
                      voix_inscrite=bool(self.oreille and self.oreille.voix), accessibilite=ax, ecran=ecran,
+                     entendu_sans_nom=list(getattr(self, "entendus", [])),
                      macos=platform.mac_ver()[0], voix_mac=self.voyant.voix, voyant=bool(self.voyant.p and self.voyant.p.poll() is None),
                      procedures=list(self.recettes.d), journal=list(self.histoire)[-15:])
             return r
@@ -2503,8 +2508,9 @@ def main():
     if MAC:
         pilote.voyant = VoyantMac()
         atexit.register(pilote.voyant.fermer)
-        ax, ecran = autorisations_mac(True)
-        if not (ax and ecran):
+        app_orso = bool(os.environ.get("ORSO_APP"))     # dans l'app, c'est sa fenêtre de bienvenue qui demande
+        ax, ecran = autorisations_mac(not app_orso)
+        if not (ax and ecran) and not app_orso:
             manque = " et ".join(n for n, ok in (("Accessibilité", ax), ("Enregistrement de l'écran", ecran)) if not ok)
             pilote.voyant.envoyer(bulle=f"Pour que je puisse agir : Réglages Système → Confidentialité et sécurité → {manque} → "
                                         + ("active Orso. Si macOS propose « Quitter et rouvrir », accepte." if os.environ.get("ORSO_APP") else
@@ -2541,7 +2547,7 @@ def main():
     print("\nOrso est ouvert. Garde cette fenêtre ouverte, tu peux la réduire.")
     print("L'assistant et le code pour l'iPhone sont dans ton navigateur.")
     print("Arrêt : ctrl+C ici. Arrêt d'urgence d'Orso : souris dans le coin supérieur gauche.")
-    if not o.discret and not relance:
+    if not o.discret and not relance and not os.environ.get("ORSO_APP"):
         threading.Timer(1.5, ouvrir_navigateur, (accueil,)).start()
     app = application(pilote, assistant)
 

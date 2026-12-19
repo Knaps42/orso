@@ -10,6 +10,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     var quitte = false
     var chutes: [Date] = []
     var chutesReseau: [Date] = []
+    let bienvenue = FenetreBienvenue()
     let res = Bundle.main.resourceURL!
     let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")
     var etatReseau: URL { support.appendingPathComponent("reseau/etat.json") }
@@ -45,9 +46,14 @@ final class Orso: NSObject, NSApplicationDelegate {
         reste.waitUntilExit()
         lancerReseau()
         lancerMoteur()
-        if !UserDefaults.standard.bool(forKey: "dejaOuvert") {   // premier lancement : l'assistant de réglage
-            UserDefaults.standard.set(true, forKey: "dejaOuvert")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.ouvrirAssistant() }
+        bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
+        // tant qu'il manque une autorisation ou le compte Claude, la fenêtre de bienvenue s'ouvre au lancement
+        bienvenue.etat.rafraichir()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            self.bienvenue.etat.rafraichir()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !self.bienvenue.etat.essentiel { self.bienvenue.montrer() }
+            }
         }
     }
 
@@ -57,7 +63,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         titre.isEnabled = false
         m.addItem(titre)
         m.addItem(.separator())
-        m.addItem(NSMenuItem(title: "Réglages et lien iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
+        m.addItem(NSMenuItem(title: "Réglages et iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quitter Orso", action: #selector(quitter), keyEquivalent: "q"))
@@ -141,15 +147,8 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Un second lancement du moteur trouve le premier, et ouvre l'assistant dans le navigateur (avec sa clé).
     @objc func ouvrirAssistant() {
-        let app = res.appendingPathComponent("app")
-        let p = Process()
-        p.executableURL = res.appendingPathComponent("python/bin/python3")
-        p.arguments = [app.appendingPathComponent("pilote_mac.py").path, "--ouvrir-assistant"]
-        p.currentDirectoryURL = app
-        p.environment = environnement()
-        try? p.run()
+        bienvenue.montrer()
     }
 
     @objc func redemarrer() {
