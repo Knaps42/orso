@@ -57,36 +57,56 @@ final class Ecoute {
         }
         mode = apple ? "apple" : "locale"
         let entree = moteur.inputNode
-        let echo = Ecoute.essai("essai_sans_echo") == nil      // l'essai par haut-parleurs a besoin de couper l'annulation d'écho
+        let echo = Ecoute.essai("essai_sans_echo") == nil && !sansTraitement   // l'essai par haut-parleurs coupe l'annulation d'écho
         do { try entree.setVoiceProcessingEnabled(echo) } catch { NSLog("Orso : traitement vocal indisponible : \(error)") }
         if #available(macOS 14.0, *) {
             entree.voiceProcessingOtherAudioDuckingConfiguration =
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
         }
         let natif = entree.outputFormat(forBus: 0)
-        // dictée d'Apple : mono à la fréquence du micro ; moteur local : 16 kHz mono 16 bits
-        let cible = apple
-            ? AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: natif.sampleRate, channels: 1, interleaved: false)
-            : AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)
-        guard let sortie = cible, let convertisseur = AVAudioConverter(from: natif, to: sortie) else {
-            noter("Format du micro inattendu.")
+        // On prend nous-mêmes la 1re voie du micro (le traitement vocal en ajoute d'autres) : l'AVAudioConverter
+        // donnait un son nul sur Mac Intel (« macOS me bloque le micro » alors que tout était autorisé).
+        guard natif.commonFormat == .pcmFormatFloat32, natif.sampleRate > 0,
+              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: natif.sampleRate, channels: 1, interleaved: false)
+        else {
+            noter("Format du micro inattendu (\(natif)).")
             return
         }
+        let pas = natif.sampleRate / 16000
+        let ecart = natif.isInterleaved ? Int(natif.channelCount) : 1     // voies entrelacées : 1 échantillon sur `ecart`
+        silenceTotal = 0
+        position = 0
         if !apple { ouvrirTuyau() }
         entree.installTap(onBus: 0, bufferSize: 1024, format: natif) { [weak self] brut, _ in
-            guard let s = self else { return }
-            let capacite = AVAudioFrameCount(Double(brut.frameLength) * sortie.sampleRate / natif.sampleRate) + 32
-            guard let tampon = AVAudioPCMBuffer(pcmFormat: sortie, frameCapacity: capacite) else { return }
-            var donne = false
-            var err: NSError?
-            convertisseur.convert(to: tampon, error: &err) { _, statut in
-                if donne { statut.pointee = .noDataNow; return nil }
-                donne = true
-                statut.pointee = .haveData
-                return brut
+            guard let s = self, let voies = brut.floatChannelData else { return }
+            let n = Int(brut.frameLength)
+            if n == 0 { return }
+            let src = voies[0]
+            var crete: Float = 0
+            for i in 0..<n { crete = max(crete, abs(src[i * ecart])) }
+            s.mesurer(crete)
+            if apple {
+                guard let t = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(n)) else { return }
+                t.frameLength = AVAudioFrameCount(n)
+                let dst = t.floatChannelData![0]
+                for i in 0..<n { dst[i] = src[i * ecart] }
+                s.recevoirApple(t)
+            } else {
+                // 16 kHz, 16 bits, par moyenne sur chaque pas (anti-repliement simple), position gardée d'un bloc à l'autre
+                var sortie = [Int16]()
+                sortie.reserveCapacity(Int(Double(n) / pas) + 2)
+                var x = s.position
+                while x + pas <= Double(n) {
+                    let debut = max(0, Int(x)), fin = min(n, Int(x + pas))
+                    var somme: Float = 0
+                    for k in debut..<max(fin, debut + 1) { somme += src[min(k, n - 1) * ecart] }
+                    let v = somme / Float(max(fin - debut, 1))
+                    sortie.append(Int16(max(-1, min(1, v)) * 32767))
+                    x += pas
+                }
+                s.position = x - Double(n)
+                s.recevoirLocale(sortie)
             }
-            if err != nil || tampon.frameLength == 0 { return }
-            if apple { s.recevoirApple(tampon) } else { s.recevoirLocale(tampon) }
         }
         moteur.prepare()
         do { try moteur.start() } catch {
@@ -96,7 +116,7 @@ final class Ecoute {
             return
         }
         enMarche = true
-        noter(nil)
+        noter(sansTraitement ? probleme : nil)
         // casque, AirPods, autre micro : macOS arrête le moteur sans prévenir ; on repart proprement
         observateur = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: moteur,
                                                              queue: .main) { [weak self] _ in
@@ -154,15 +174,34 @@ final class Ecoute {
         tuyau = nil
     }
 
-    private func recevoirLocale(_ tampon: AVAudioPCMBuffer) {
-        guard let p = tampon.int16ChannelData else { return }
-        enAttente.append(Data(bytes: p[0], count: Int(tampon.frameLength) * 2))
+    private var position = 0.0                  // fil audio uniquement
+    private var silenceTotal = 0                // blocs de son strictement nul d'affilée (fil audio)
+    private var niveau: Float = 0               // crête de la dernière seconde, pour le diagnostic
+    private var sansTraitement = false          // repli : micro sans traitement vocal s'il ne rend que du silence
+
+    /// Un micro autorisé rend toujours un peu de bruit. Du zéro absolu pendant 3 s = traitement vocal en panne :
+    /// on repart sans lui plutôt que de rester sourd.
+    private func mesurer(_ crete: Float) {
+        niveau = max(niveau * 0.98, crete)
+        silenceTotal = crete == 0 ? silenceTotal + 1 : 0
+        if silenceTotal == 140 && !sansTraitement {           // ~3 s de blocs de 1024 à 48 kHz
+            DispatchQueue.main.async {
+                self.sansTraitement = true
+                self.probleme = "Le traitement vocal d'Apple ne rendait que du silence : micro utilisé sans lui."
+                self.arreter()
+                self.demarrer()
+            }
+        }
+    }
+
+    private func recevoirLocale(_ echantillons: [Int16]) {
+        echantillons.withUnsafeBytes { enAttente.append(contentsOf: $0) }
         while enAttente.count >= 3200 {          // 1600 échantillons = 0,1 s
             let bout = Data(enAttente.prefix(3200))
             enAttente = Data(enAttente.dropFirst(3200))
             tuyau?.send(.data(bout)) { _ in }
             envois += 1
-            if envois % 600 == 1 { DispatchQueue.main.async { self.noter(self.probleme) } }      // toutes les minutes
+            if envois % 100 == 1 { DispatchQueue.main.async { self.noter(self.probleme) } }      // toutes les 10 s
         }
     }
 
@@ -253,6 +292,7 @@ final class Ecoute {
         probleme = souci
         let f = Ecoute.dossier.appendingPathComponent("ecoute.json")
         var d: [String: Any] = ["mode": mode, "en_marche": enMarche, "envois": envois, "erreurs": erreurs,
+                                "niveau": Double(niveau), "sans_traitement_vocal": sansTraitement,
                                 "dernier_texte": dernierTexte, "echo_retire": Ecoute.essai("essai_sans_echo") == nil,
                                 "dictee_apple_locale": reconnaisseur?.supportsOnDeviceRecognition == true,
                                 "heure": ISO8601DateFormatter().string(from: Date())]
