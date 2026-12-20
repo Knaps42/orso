@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-21 — mise à jour automatique vérifiée de bout en bout
+- Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
+- 0.45 posée sans fenêtre (archive tar), mais la relance par le moteur a échoué (l'ancienne app 0.39 s'est fermée) : l'utilisateur l'a rouverte lui-même. Leçon : ne pas recréer ce montage ; désormais les mises à jour passent par `mac/miseajour.swift`.
+- Preuve : essai-0.46 publiée (même commit que 0.45, recette OK) → `maj_maintenant` déposé → Orso 0.45 a téléchargé, vérifié la signature, remplacé l'app et s'est relancé en 0.46 (`maj.json` : version 0.46, à jour ; moteur relancé à 00:26 ; accessibilité, écran, IA, écoute : OK, `micro_bloque=false`). Aucune fenêtre ni changement d'écran.
+- Premières mesures réelles (journal) : « tu m'entends » transcrit une fois « you m'entrap », une fois juste ; réponse de Claude en 2,8 à 4,5 s pour une simple question.
+- Prochaine action : niveau rapide sans grand modèle pour les phrases simples, branchement du routeur multi-cerveaux, puis qualité de transcription.
+- Règle ajoutée : ne pas lancer de construction sans relecture préalable du changement (l'utilisateur reçoit un email à chaque échec de GitHub Actions).
+
 ### 2026-12-20 — mise à jour automatique d'Orso
 - Agent/LLM : Claude (Opus).
 - Objectif : installer les nouvelles versions sur le Mac de l'utilisateur sans lui ni son écran (il n'est presque jamais devant ; un glisser-déposer en arrière-plan est ignoré par macOS).
