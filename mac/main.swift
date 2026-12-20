@@ -26,9 +26,9 @@ final class Orso: NSObject, NSApplicationDelegate {
     var assertionActivite: IOPMAssertionID = 0
     var minuterieEveil: Timer?
     var eveilActif: Bool {
-        // par défaut, seulement si l'accès depuis l'iPhone est en place : chez un ami qui ne s'en sert pas,
-        // le Mac continue de se verrouiller normalement
-        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? reseauConnecte() }
+        // par défaut : écran jamais éteint, donc jamais verrouillé tout seul (macOS bloque tout clic sur un Mac
+        // verrouillé, Orso compris). Se désactive dans le menu d'Orso.
+        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "eveil") }
     }
     var dernierOption = Date.distantPast
