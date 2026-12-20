@@ -20,6 +20,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
     let ecoute = Ecoute()
+    let bulle = Bulle()
     var minuterieEcoute: Timer?
     var moniteurs: [Any] = []
     var assertionEcran: IOPMAssertionID = 0
@@ -85,6 +86,9 @@ final class Orso: NSObject, NSApplicationDelegate {
         } else if SFSpeechRecognizer.authorizationStatus() == .notDetermined && Ecoute.dicteeLocaleApple {
             Ecoute.demanderAutorisation { _ in }
         }
+        // la bulle d'Orso à l'écran (déplaçable), animée par la voix captée
+        bulle.niveauMicro = { [weak self] in CGFloat(self?.ecoute.niveauInstant ?? 0) }
+        bulle.demarrer()
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let s = self, !s.quitte else { return }
@@ -179,6 +183,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         var env = ProcessInfo.processInfo.environment
         env["ORSO_APP"] = "1"
         env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho), voir ecoute.swift
+        env["ORSO_VOYANT"] = "app:\(Bulle.port)"   // c'est l'app qui dessine la bulle, voir bulle.swift
         if let r = Bundle.main.resourceURL { env["ORSO_MODELES"] = r.appendingPathComponent("modeles").path }
         env["ORSO_RESEAU_ETAT"] = etatReseau.path
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -370,6 +375,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     @objc func quitter() {
         quitte = true
         ecoute.arreter()
+        bulle.arreter()
         moteur?.terminate()
         reseau?.terminate()
         NSApp.terminate(nil)

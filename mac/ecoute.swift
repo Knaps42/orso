@@ -76,6 +76,7 @@ final class Ecoute {
         let ecart = natif.isInterleaved ? Int(natif.channelCount) : 1     // voies entrelacées : 1 échantillon sur `ecart`
         silenceTotal = 0
         position = 0
+        noyau = []
         if !apple { ouvrirTuyau() }
         entree.installTap(onBus: 0, bufferSize: 1024, format: natif) { [weak self] brut, _ in
             guard let s = self, let voies = brut.floatChannelData else { return }
@@ -92,15 +93,15 @@ final class Ecoute {
                 for i in 0..<n { dst[i] = src[i * ecart] }
                 s.recevoirApple(t)
             } else {
-                // 16 kHz, 16 bits, par moyenne sur chaque pas (anti-repliement simple), position gardée d'un bloc à l'autre
+                // 16 kHz, 16 bits : vrai filtre passe-bas (sinon les aigus se replient et la transcription se trompe),
+                // puis rééchantillonnage, position gardée d'un bloc à l'autre
+                let filtre = s.filtrer(src, n: n, ecart: ecart, frequence: natif.sampleRate)
                 var sortie = [Int16]()
                 sortie.reserveCapacity(Int(Double(n) / pas) + 2)
                 var x = s.position
-                while x + pas <= Double(n) {
-                    let debut = max(0, Int(x)), fin = min(n, Int(x + pas))
-                    var somme: Float = 0
-                    for k in debut..<max(fin, debut + 1) { somme += src[min(k, n - 1) * ecart] }
-                    let v = somme / Float(max(fin - debut, 1))
+                while x < Double(n - 1) {
+                    let i = Int(x), f = Float(x - Double(i))
+                    let v = filtre[i] * (1 - f) + filtre[i + 1] * f
                     sortie.append(Int16(max(-1, min(1, v)) * 32767))
                     x += pas
                 }
@@ -138,6 +139,7 @@ final class Ecoute {
         verrou.lock(); demande = nil; recents = []; verrou.unlock()
         moteur.inputNode.removeTap(onBus: 0)
         moteur.stop()
+        niveauInstant = 0
         fermerTuyau()
         noter(probleme)
     }
@@ -181,7 +183,45 @@ final class Ecoute {
 
     /// Un micro autorisé rend toujours un peu de bruit. Du zéro absolu pendant 3 s = traitement vocal en panne :
     /// on repart sans lui plutôt que de rester sourd.
+    private var noyau: [Float] = []           // filtre passe-bas (sinus cardinal fenêtré), calculé une fois
+    private var historique: [Float] = []      // fin du bloc précédent, pour un filtrage sans couture
+
+    /// Passe-bas à 7,2 kHz (sous la moitié de 16 kHz) avant de descendre à 16 kHz.
+    fileprivate func filtrer(_ src: UnsafeMutablePointer<Float>, n: Int, ecart: Int, frequence: Double) -> [Float] {
+        if noyau.isEmpty {
+            let taps = 63, fc = 7200 / frequence
+            noyau = (0..<taps).map { k in
+                let m = Double(k - taps / 2)
+                let sinc = m == 0 ? 2 * fc : sin(2 * .pi * fc * m) / (.pi * m)
+                let fenetre = 0.54 - 0.46 * cos(2 * .pi * Double(k) / Double(taps - 1))
+                return Float(sinc * fenetre)
+            }
+            let somme = noyau.reduce(0, +)
+            noyau = noyau.map { $0 / somme }
+            historique = [Float](repeating: 0, count: taps - 1)
+        }
+        var entree = historique
+        entree.reserveCapacity(historique.count + n)
+        for i in 0..<n { entree.append(src[i * ecart]) }
+        var sortie = [Float](repeating: 0, count: n)
+        let k = noyau.count
+        entree.withUnsafeBufferPointer { e in
+            noyau.withUnsafeBufferPointer { h in
+                for i in 0..<n {
+                    var acc: Float = 0
+                    for j in 0..<k { acc += e[i + j] * h[k - 1 - j] }
+                    sortie[i] = acc
+                }
+            }
+        }
+        historique = Array(entree.suffix(k - 1))
+        return sortie
+    }
+
+    /// Voix captée à l'instant (0…1), pour animer la bulle.
+    private(set) var niveauInstant: Float = 0
     private func mesurer(_ crete: Float) {
+        niveauInstant = crete
         niveau = max(niveau * 0.98, crete)
         silenceTotal = crete == 0 ? silenceTotal + 1 : 0
         if silenceTotal == 140 && !sansTraitement {           // ~3 s de blocs de 1024 à 48 kHz

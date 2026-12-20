@@ -21,6 +21,14 @@ Factuelle et courte : ce qui est prouvé, ce qui ne l'est pas, la prochaine acti
 - Diagnostic : l'app écrit `~/.pilote-mac/ecoute.json` (mode, marche, envois, erreurs, dernier texte) ; `!etat` le renvoie dans `ecoute_app`.
 - Modèles livrés dans l'app (`Contents/Resources/modeles`, variable `ORSO_MODELES`), vérifiés par SHA-256 au build ; la construction échoue si Parakeet ne transcrit pas l'échantillon français. Construction « légère » sans modèles (`workflow_dispatch`, `leger=true`) pour les essais sur le Mac de l'utilisateur, qui a déjà les modèles.
 
+## 20/12 — retours de l'utilisateur sur 0.39 et correctifs (branche `fix/ecoute-0.13`)
+
+- Cause du « micro bloqué » alors que tout était autorisé : l'`AVAudioConverter` rendait du silence absolu à partir des voies du traitement vocal d'Apple (Mac Intel). Corrigé : 1re voie prise directement, passe-bas 7,2 kHz (sinus cardinal fenêtré, 63 coefficients) puis 16 kHz ; repli sans traitement vocal si silence absolu 3 s. Vérifié sur son Mac : niveau micro non nul, `micro_bloque=false`.
+- Retours 0.39 : bulle parfois trop petite pour le texte (bug voyant.py : texte de 504 px dans une bulle de 400 px), erreurs de transcription, lenteur, bulle impossible à déplacer, pas assez moderne.
+- Correctifs : bulle redessinée par l'app (`mac/bulle.swift`, SwiftUI, verre dépoli, orbe animée par la voix, taille exacte du texte, déplaçable à la souris avec position gardée, double-clic = retour en haut). Le moteur lui envoie les mêmes messages qu'à voyant.py, en UDP local (`ORSO_VOYANT=app:8766`). voyant.py reste pour le mode sans app.
+- Journal local `journal.log` : chaque ordre compris (texte) et le délai de la première réaction, pour mesurer erreurs de transcription et lenteur avec des chiffres.
+- Lenteur : cause principale attendue = cerveau via Claude Code CLI (à mesurer avec le journal). Chantier suivant : brancher le routeur multi-cerveaux (`feature/multi-brain-core`) avec appels directs en flux et niveau rapide local.
+
 ## Non vérifié à ce jour
 
 - Écoute de la vraie voix avec la chaîne ci-dessus depuis l'app Swift (à valider par l'utilisateur, puis banc vocal).

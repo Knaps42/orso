@@ -307,12 +307,20 @@ class VoyantMac:
     """Le voyant à l'écran du Mac (voyant.py) et la voix du Mac (say). Sans effet hors Mac."""
 
     def __init__(self):
-        self.p, self.voix, self.parole = None, None, None
+        self.p, self.voix, self.parole, self.udp = None, None, None, None
         if not MAC:
             return
+        app = os.environ.get("ORSO_VOYANT", "")
+        if app.startswith("app:"):         # l'app Orso dessine la bulle elle-même (déplaçable, animée)
+            import socket
+            self.udp = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM), ("127.0.0.1", int(app[4:])))
         try:
+            if self.udp:
+                raise StopIteration
             self.p = subprocess.Popen([sys.executable, str(Path(__file__).with_name("voyant.py"))], stdin=subprocess.PIPE,
                                       stdout=subprocess.DEVNULL, stderr=open(DOSSIER / "voyant.log", "ab"), text=True)
+        except StopIteration:
+            pass
         except Exception:
             log.exception("voyant")
         self.voix_fr = []
@@ -346,6 +354,12 @@ class VoyantMac:
         return self.voix
 
     def envoyer(self, **m):
+        if getattr(self, "udp", None):
+            try:
+                self.udp[0].sendto(json.dumps(m, ensure_ascii=False).encode()[:60000], self.udp[1])
+            except OSError:
+                pass
+            return
         if not self.p or self.p.poll() is not None:
             return
         try:
@@ -1317,6 +1331,11 @@ class Pilote:
     async def dire(self, qui, texte):
         self.dits = getattr(self, "dits", 0) + 1       # compteur : la réponse vocale de Siri prend ce qui suit sa phrase
         self.histoire.append({"qui": qui, "texte": texte})
+        depuis = getattr(self, "ordre_le", 0)
+        if depuis and qui in ("claude", "action", "systeme", "fin"):
+            log.info("%s après %.1f s : %r", qui, time.monotonic() - depuis, texte[:160])
+            if qui in ("claude", "action"):
+                self.ordre_le = 0           # première réaction mesurée
         if self.test_en_cours:
             self.journal_essai.append({"t": round(time.monotonic() - self.essai_debut, 1), "qui": qui, "texte": texte})
         await self.diffuser(t="log", qui=qui, texte=texte)
@@ -2098,6 +2117,10 @@ class Pilote:
                     self.vider_main()
                     await self.arreter()
                 elif e["quoi"] == "ordre":
+                    # journal local (sur ce Mac uniquement) : ce qui a été compris et quand, pour corriger les erreurs
+                    # de transcription et mesurer la lenteur ; la réponse est chronométrée dans tache_finie
+                    log.info("ordre entendu : %r", e["texte"][:200])
+                    self.ordre_le = time.monotonic()
                     s = simplifier(e["texte"])
                     # réponse à une demande d'accord : « oui, vas-y », « non attends »…
                     # la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
