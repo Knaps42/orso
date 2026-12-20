@@ -136,9 +136,10 @@ final class MiseAJour {
 
     /// La nouvelle app doit satisfaire l'exigence de signature d'Orso lui-même (même certificat, même identifiant).
     private func memeSignature(_ app: URL) -> Bool {
-        var moi: SecCode?, exigence: SecRequirement?, nouvelle: SecStaticCode?
+        var moi: SecCode?, moiStatique: SecStaticCode?, exigence: SecRequirement?, nouvelle: SecStaticCode?
         guard SecCodeCopySelf([], &moi) == errSecSuccess, let m = moi,
-              SecCodeCopyDesignatedRequirement(m, [], &exigence) == errSecSuccess, let e = exigence,
+              SecCodeCopyStaticCode(m, [], &moiStatique) == errSecSuccess, let ms = moiStatique,
+              SecCodeCopyDesignatedRequirement(ms, [], &exigence) == errSecSuccess, let e = exigence,
               SecStaticCodeCreateWithPath(app as CFURL, [], &nouvelle) == errSecSuccess, let n = nouvelle
         else { return false }
         let drapeaux = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
