@@ -21,6 +21,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     let bienvenue = FenetreBienvenue()
     let ecoute = Ecoute()
     let bulle = Bulle()
+    let maj = MiseAJour()
     var minuterieEcoute: Timer?
     var moniteurs: [Any] = []
     var assertionEcran: IOPMAssertionID = 0
@@ -89,6 +90,18 @@ final class Orso: NSObject, NSApplicationDelegate {
         // la bulle d'Orso à l'écran (déplaçable), animée par la voix captée
         bulle.niveauMicro = { [weak self] in CGFloat(self?.ecoute.niveauInstant ?? 0) }
         bulle.demarrer()
+        // mise à jour automatique (versions signées par le même certificat seulement), jamais au milieu d'une tâche
+        maj.auRepos = { [weak self] in self?.bulle.e.etat == "repos" }
+        maj.annoncer = { [weak self] t in self?.bulle.recevoir(["bulle": t, "qui": "systeme"]) }
+        maj.avantDeQuitter = { [weak self] in
+            guard let s = self else { return }
+            s.quitte = true
+            s.ecoute.arreter()
+            s.bulle.arreter()
+            s.moteur?.terminate()
+            s.reseau?.terminate()
+        }
+        maj.demarrer()
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let s = self, !s.quitte else { return }
@@ -116,6 +129,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
         eveil.state = eveilActif ? .on : .off
         m.addItem(eveil)
+        m.addItem(NSMenuItem(title: "Rechercher une mise à jour (version \(maj.versionActuelle))", action: #selector(chercherMaj), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quitter Orso", action: #selector(quitter), keyEquivalent: "q"))
@@ -371,6 +385,8 @@ final class Orso: NSObject, NSApplicationDelegate {
             }
         }
     }
+
+    @objc func chercherMaj() { maj.verifier() }
 
     @objc func quitter() {
         quitte = true

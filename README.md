@@ -53,6 +53,13 @@ gh workflow run construire.yml --ref <branch> -f leger=false   # full build to d
 
 The unit tests (`tests/`, the multi-brain router and capability detection) run first, with `python -m unittest discover -s tests`.
 
+## Automatic updates
+
+Orso updates itself (`mac/miseajour.swift`). It checks GitHub every 30 minutes, at launch and from its menu, and installs a new version only if it is signed with Orso's own certificate, and only while Orso is idle.
+- Test versions: `gh workflow run construire.yml --ref <branch> -f publier=true` publishes a `essai-0.N` pre-release. It reaches a Mac only if `~/.pilote-mac/canal_maj` contains `essai`.
+- To trigger an immediate check, create `~/.pilote-mac/maj_maintenant`.
+- Current state: `~/.pilote-mac/maj.json`.
+
 ## Testing on the user's Mac
 
 - **Test channel:** the file `~/.pilote-mac/canal` contains the path of a folder of instructions (`~/Desktop/claude/pilote/consignes`). The engine reads it at startup and it expires after 48 h. Each `.txt` file in that folder is executed as if spoken, and the result goes to `consignes/resultats/`. The command `!etat` gives the full state.

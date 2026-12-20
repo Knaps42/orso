@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      publier:
+        description: "Publier comme version d'essai (Orso de l'utilisateur se met à jour tout seul, canal essai)"
+        type: boolean
+        default: false
       leger:
         description: "Version d'essai sans modèles (pour le Mac du développeur)"
         type: boolean
@@ -61,6 +65,14 @@ jobs:
         with:
           name: Orso-${{ matrix.puce }}
           path: sortie/*.dmg
+      - name: Publier la version d'essai
+        if: inputs.publier && !startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T="essai-0.$GITHUB_RUN_NUMBER"
+          gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --target "$GITHUB_SHA" --prerelease --title "Orso $T (essai)" --notes "Version d'essai construite depuis $GITHUB_REF_NAME ($GITHUB_SHA). Recette passée." || true
+          for i in 1 2 3; do gh release upload "$T" sortie/*.dmg --clobber && break; sleep 10; done
       - name: Publier la version
         if: startsWith(github.ref, 'refs/tags/')
         env:
