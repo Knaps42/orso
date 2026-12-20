@@ -25,7 +25,7 @@ echo "== 1. Lancement"
 lancer
 pgrep -f "Orso.app/Contents/Resources/python" >/dev/null || echc "moteur Python absent"
 pgrep -x orso-reseau >/dev/null || echc "réseau privé absent"
-pgrep -f "voyant.py" >/dev/null || echc "pastille absente"
+lsof -nP -iUDP:8766 2>/dev/null | grep -q Orso || echc "bulle absente (l app n écoute pas le port 8766)"
 
 if [ "${ORSO_LEGER:-}" != 1 ]; then
 echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
