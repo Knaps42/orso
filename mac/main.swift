@@ -196,6 +196,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     func environnement() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["ORSO_APP"] = "1"
+        env["ORSO_VERSION_APP"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho), voir ecoute.swift
         env["ORSO_VOYANT"] = "app:\(Bulle.port)"   // c'est l'app qui dessine la bulle, voir bulle.swift
         if let r = Bundle.main.resourceURL { env["ORSO_MODELES"] = r.appendingPathComponent("modeles").path }

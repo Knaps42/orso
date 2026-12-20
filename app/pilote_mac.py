@@ -2834,7 +2834,29 @@ def diagnostic():
             print(f"ECHEC {nom} : {type(e).__name__} : {e}")
 
 
+def app_remplacee():
+    """L'app Orso a été remplacée sur le disque (mise à jour posée sans toucher à l'écran) alors que l'ancienne
+    tourne encore : on le voit à la version du fichier Info.plist, différente de celle de l'app en mémoire
+    (ORSO_VERSION_APP, absente avant 0.45). Le moteur sort alors avec le code 76 : l'app se relance entière,
+    dans sa nouvelle version, sans fenêtre ni changement d'écran."""
+    if os.environ.get("ORSO_APP") != "1":
+        return False
+    try:
+        import plistlib
+        plist = Path(sys.executable).resolve()
+        while plist.name != "Contents" and plist != plist.parent:
+            plist = plist.parent
+        sur_disque = plistlib.loads((plist / "Info.plist").read_bytes()).get("CFBundleShortVersionString")
+    except Exception:
+        return False
+    en_memoire = os.environ.get("ORSO_VERSION_APP")
+    return bool(sur_disque) and sur_disque != en_memoire
+
+
 def main():
+    if app_remplacee():
+        log.info("nouvelle version d'Orso sur le disque : relance complète de l'app")
+        os._exit(76)
     a = argparse.ArgumentParser(description="Voir et piloter ce Mac depuis son téléphone")
     a.add_argument("--port", type=int, default=8765)
     a.add_argument("--modele", choices=("sonnet", "opus"), default="sonnet")

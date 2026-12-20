@@ -70,6 +70,11 @@ osascript -e 'quit app id "app.orso.mac"' || true
 sleep 6
 [ -z "$(restes)" ] || { restes; echc "processus restés à la fin"; }
 
+echo "== 4b. Version posée sur le disque pendant que l'ancienne tourne : le moteur demande la relance (code 76)"
+ORSO_APP=1 ORSO_VERSION_APP=0.0-ancienne /Applications/Orso.app/Contents/Resources/python/bin/python3 \
+  /Applications/Orso.app/Contents/Resources/app/pilote_mac.py --discret >/dev/null 2>&1; c=$?
+[ "$c" = 76 ] || echc "le moteur n'a pas demandé la relance (code $c au lieu de 76)"
+
 echo "== 5. Aucun reste de l'ancienne version"
 [ ! -e "$HOME/Library/LaunchAgents/com.pilote-mac.gardien.plist" ] || echc "ancien lanceur présent"
 echo "RECETTE OK"

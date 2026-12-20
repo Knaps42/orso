@@ -184,7 +184,7 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Fonctionnement : Orso lit les versions publiées sur GitHub (dépôt public), télécharge le .dmg de sa puce, le monte en lecture seule, copie l'app dans `/Applications/.Orso-maj.app`, **refuse toute app qui ne satisfait pas l'exigence de signature d'Orso lui-même** (même certificat, même identifiant → autorisations macOS conservées), attend que la bulle soit au repos, puis un script remplace l'app et la rouvre. État dans `~/.pilote-mac/maj.json`.
 - Canaux : stable (versions `v*`) par défaut ; essai (pré-versions `essai-0.N`, publiées par `workflow_dispatch` avec `publier=true`) si `~/.pilote-mac/canal_maj` contient `essai`. Vérification immédiate : créer `~/.pilote-mac/maj_maintenant`.
 - Tests : voir l'entrée suivante une fois la mise à jour vérifiée de bout en bout sur le Mac de l'utilisateur (version A installée à la main, version B publiée, remplacement constaté).
-- Limite : la première version contenant ce mécanisme doit être installée une fois à la main.
+- Limite : la première version contenant ce mécanisme doit être installée une fois. Règle de l'utilisateur : ne jamais changer ce qu'il regarde à l'écran (le 20/12, sortir Firefox du plein écran l'a dérangé). D'où la pose sans fenêtre : archive `Orso-0.N-<puce>.app.tar.gz` publiée avec chaque version d'essai, posée sur le disque à la place de l'ancienne app, puis le moteur (relancé) voit que la version du disque diffère de l'app en mémoire (`ORSO_VERSION_APP`) et sort en 76 : l'app se relance entière dans la nouvelle version (recette 4b).
 
 ### 2026-12-20 — écoute réparée, bulle native, fusion des branches
 - Agent/LLM : Claude (Opus).

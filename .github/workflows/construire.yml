@@ -72,7 +72,7 @@ jobs:
         run: |
           T="essai-0.$GITHUB_RUN_NUMBER"
           gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --target "$GITHUB_SHA" --prerelease --title "Orso $T (essai)" --notes "Version d'essai construite depuis $GITHUB_REF_NAME ($GITHUB_SHA). Recette passée." || true
-          for i in 1 2 3; do gh release upload "$T" sortie/*.dmg --clobber && break; sleep 10; done
+          for i in 1 2 3; do gh release upload "$T" sortie/*.dmg sortie/*.tar.gz --clobber && break; sleep 10; done
       - name: Publier la version
         if: startsWith(github.ref, 'refs/tags/')
         env:
