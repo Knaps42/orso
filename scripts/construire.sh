@@ -74,6 +74,7 @@ for t in 16 32 128 256 512; do
   sips -z $((t*2)) $((t*2)) "$ICI/mac/icone.png" --out "$IS/icon_${t}x${t}@2x.png" >/dev/null
 done
 iconutil -c icns "$IS" -o "$R/Orso.icns"; rm -rf "$IS"
+cp "$ICI/mac/barre.png" "$ICI/mac/barre@2x.png" "$R/"      # icône de la barre des menus (1x et Retina)
 
 echo "== Test de démarrage du moteur"
 PYTHONDONTWRITEBYTECODE=1 "$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"

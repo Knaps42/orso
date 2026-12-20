@@ -51,7 +51,13 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
-            b.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "Orso")
+            // l'ourson d'Orso (modèle noir : macOS le colore selon la barre des menus, clair ou sombre)
+            if let p = Bundle.main.url(forResource: "barre", withExtension: "png"), let img = NSImage(contentsOf: p) {
+                img.size = NSSize(width: 18, height: 18)
+                b.image = img
+            } else {
+                b.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "Orso")
+            }
             b.image?.isTemplate = true
             b.toolTip = "Orso"
         }

@@ -150,6 +150,35 @@ final class EtatOrso: ObservableObject {
     }
 }
 
+/// Fond en verre dépoli de macOS derrière la fenêtre.
+struct Verre: NSViewRepresentable {
+    var materiau: NSVisualEffectView.Material = .hudWindow
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = materiau
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
+
+/// Bouton en capsule dégradée, comme la bulle d'Orso.
+struct BoutonOrso: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .foregroundColor(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.45, green: 0.36, blue: 1),
+                                                               Color(red: 0.16, green: 0.68, blue: 1)],
+                                                      startPoint: .leading, endPoint: .trailing)))
+            .shadow(color: Color(red: 0.4, green: 0.4, blue: 1).opacity(0.45), radius: 8, y: 2)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
 struct Etape: View {
     let fait: Bool
     let titre: String
@@ -158,20 +187,31 @@ struct Etape: View {
     var action: () -> Void = {}
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: fait ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 22))
-                .foregroundColor(fait ? .green : .secondary)
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle().fill(fait ? Color.green.opacity(0.22) : Color.white.opacity(0.08)).frame(width: 30, height: 30)
+                Image(systemName: fait ? "checkmark" : "circle.dotted")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(fait ? .green : .white.opacity(0.55))
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.6), value: fait)
             VStack(alignment: .leading, spacing: 3) {
-                Text(titre).font(.headline)
-                Text(detail).font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(titre).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundColor(.white)
+                Text(detail).font(.system(size: 12)).foregroundColor(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if !fait, let b = bouton {
-                Button(b, action: action).buttonStyle(.borderedProminent).controlSize(.large)
+                Button(b, action: action).buttonStyle(BoutonOrso())
             }
         }
-        .padding(.vertical, 6)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Color.white.opacity(fait ? 0.035 : 0.07))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)))
+        .opacity(fait ? 0.75 : 1)
+        .animation(.easeInOut(duration: 0.3), value: fait)
     }
 }
 
@@ -190,37 +230,46 @@ struct Bienvenue: View {
     @ObservedObject var etat: EtatOrso
     var fermer: () -> Void
 
+    var faites: Int { [etat.micro, etat.accessibilite, etat.ecran, etat.claudeConnecte].filter { $0 }.count }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Salut, moi c'est Orso.").font(.title2).bold()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 58, height: 58)
+                    .shadow(color: Color(red: 0.45, green: 0.4, blue: 1).opacity(0.6), radius: 12)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Salut, moi c'est Orso.").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundColor(.white)
                     Text(etat.essentiel ? "Tout est prêt. Dis « Orso, … » et je m'en occupe."
                                         : "Quelques clics et on y va. Chaque étape se coche toute seule.")
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 13)).foregroundColor(.white.opacity(0.65))
+                    // progression
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.1))
+                            Capsule().fill(LinearGradient(colors: [Color(red: 0.45, green: 0.36, blue: 1), Color(red: 0.16, green: 0.78, blue: 1)],
+                                                          startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(8, g.size.width * CGFloat(faites) / 4))
+                        }
+                    }
+                    .frame(height: 5).padding(.top, 4)
+                    .animation(.spring(response: 0.5, dampingFraction: 0.8), value: faites)
                 }
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 6)
             Group {
             if !etat.moteur {
-                HStack { ProgressView().controlSize(.small); Text("Je démarre…").foregroundColor(.secondary) }
-                    .padding(.bottom, 8)
+                HStack { ProgressView().controlSize(.small); Text("Je démarre…").foregroundColor(.white.opacity(0.6)) }
             }
-            Divider()
             Etape(fait: etat.micro, titre: "T'entendre",
                   detail: "Une fenêtre de macOS : clique « OK ». Ta voix est comprise sur ce Mac et n'en sort jamais, rien à télécharger.",
                   bouton: "Autoriser", action: etat.demanderMicro)
-            Divider()
             Etape(fait: etat.accessibilite, titre: "Cliquer et taper pour toi",
                   detail: "Les Réglages s'ouvrent à côté : active l'interrupteur d'Orso, c'est tout. Cette fenêtre reste là et se coche toute seule. (Apple impose ce geste à toutes les apps de ce genre.)",
                   bouton: "Autoriser", action: etat.demanderAccessibilite)
-            Divider()
             Etape(fait: etat.ecran, titre: "Voir l'écran (pour le suivre en direct sur l'iPhone)",
                   detail: etat.relancer ? "Reçu. Je me relance tout seul…"
                                         : "Même principe : active l'interrupteur d'Orso. Je me relance tout seul ensuite.",
                   bouton: "Autoriser", action: etat.demanderEcran)
-            Divider()
             }
             Group {
             Etape(fait: etat.claudeConnecte, titre: "Mon cerveau : ton compte Claude",
@@ -229,7 +278,6 @@ struct Bienvenue: View {
                       : "J'installe Claude Code, l'outil officiel d'Anthropic, puis tu te connectes avec ton compte."),
                   bouton: etat.claudeAvance == nil ? (etat.claudeInstalle ? "Se connecter" : "Installer") : nil,
                   action: { etat.agir("claude") })
-            Divider()
             if etat.lien != nil || etat.connexion != nil || !etat.souci.isEmpty {
                 Etape(fait: etat.telephones > 0, titre: "Ton iPhone (facultatif)",
                       detail: etat.connexion != nil
@@ -238,21 +286,31 @@ struct Bienvenue: View {
                       bouton: etat.connexion != nil ? "Se connecter" : (etat.lien == nil && etat.souci.contains("HTTPS") ? "Ouvrir le réglage" : nil),
                       action: { etat.agir(etat.connexion != nil ? "tailscale" : "https") })
                 if let l = etat.lien, etat.telephones == 0, let img = codeQR(l) {
-                    HStack { Spacer(); Image(nsImage: img).interpolation(.none).resizable().frame(width: 170, height: 170); Spacer() }
-                        .padding(.bottom, 6)
+                    HStack { Spacer()
+                        Image(nsImage: img).interpolation(.none).resizable().frame(width: 160, height: 160)
+                            .padding(10).background(RoundedRectangle(cornerRadius: 14).fill(Color.white))
+                        Spacer() }
                 }
             }
             }
-            Spacer(minLength: 10)
             HStack {
-                Text("« Orso, apprends ma voix » : il n'obéira plus qu'à toi.").font(.footnote).foregroundColor(.secondary)
+                Text("« Orso, apprends ma voix » : il n'obéira plus qu'à toi.").font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
                 Spacer()
-                Button(etat.essentiel ? "C'est parti" : "Plus tard", action: fermer).keyboardShortcut(.defaultAction)
+                Button(etat.essentiel ? "C'est parti" : "Plus tard", action: fermer)
+                    .buttonStyle(BoutonOrso()).keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 6)
         }
-        .padding(22)
+        .padding(.horizontal, 22).padding(.top, 34).padding(.bottom, 20)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+        .background(ZStack {
+            Verre()
+            LinearGradient(colors: [Color(red: 0.27, green: 0.18, blue: 0.62).opacity(0.35), .clear,
+                                    Color(red: 0.05, green: 0.45, blue: 0.7).opacity(0.25)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -263,8 +321,14 @@ final class FenetreBienvenue: NSObject, NSWindowDelegate {
     func montrer() {
         if fenetre == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
-                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Orso"
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isMovableByWindowBackground = true
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.appearance = NSAppearance(named: .darkAqua)
             w.isReleasedWhenClosed = false
             w.delegate = self
             let h = NSHostingView(rootView: Bienvenue(etat: etat, fermer: { [weak w] in w?.close() }))

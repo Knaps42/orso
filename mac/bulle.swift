@@ -6,6 +6,7 @@
 // Elle n'apparaît pas dans les captures d'écran d'Orso (il ne se voit pas lui-même).
 import AppKit
 import Network
+import QuartzCore
 import SwiftUI
 
 final class EtatBulle: ObservableObject {
@@ -204,7 +205,14 @@ final class Bulle: NSObject {
         if !e.visible {
             let t = DispatchWorkItem { [weak self] in
                 guard let s = self, !s.e.visible else { return }
-                s.panneau.orderOut(nil)
+                // disparition en fondu
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.35
+                    s.panneau.animator().alphaValue = 0
+                }, completionHandler: {
+                    if !s.e.visible { s.panneau.orderOut(nil) }
+                    s.panneau.alphaValue = 1
+                })
             }
             cacher = t
             DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: t)
@@ -226,7 +234,21 @@ final class Bulle: NSObject {
             cadre.origin.x = min(max(cadre.minX, ecran.minX + 4), ecran.maxX - cadre.width - 4)
             cadre.origin.y = min(max(cadre.minY, ecran.minY + 4), ecran.maxY - cadre.height)
             panneau.setFrame(cadre, display: true, animate: panneau.isVisible && !replacer)
-            if e.visible { panneau.orderFrontRegardless() }
+            if e.visible && !panneau.isVisible {
+                // apparition : fondu et léger rebond depuis le haut
+                panneau.alphaValue = 0
+                let arrivee = panneau.frame
+                panneau.setFrame(arrivee.offsetBy(dx: 0, dy: 10), display: false)
+                panneau.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.28
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.15)
+                    panneau.animator().alphaValue = 1
+                    panneau.animator().setFrame(arrivee, display: true)
+                }
+            } else if e.visible {
+                panneau.orderFrontRegardless()
+            }
         }
     }
 

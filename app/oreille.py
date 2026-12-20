@@ -89,7 +89,7 @@ ORDI = re.compile(
 
 # « Orso il est parti », « Orso est là » : on parle DE quelqu'un, pas À l'outil
 TIERS = re.compile(r"^(il|elle|ils|on|est|etait|sera|a|avait|aura|m'a|t'a|lui|et (?:moi|toi|lui|elle|sa|son)|"
-                   r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'|s'|ne |n'|c'est|son|sa|ses|aussi)\b")
+                   r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'a |s'|ne |n'|c'est|son|sa|ses|aussi)\b")
 
 
 def prononciation(mot):
@@ -178,7 +178,8 @@ class Attention:
             if not reste:               # « Orso ? » tout seul : il répond présent et la conversation s'ouvre
                 self.ouvrir_session()
                 return True, ""
-            if TIERS.match(reste) and not reste.rstrip().endswith("?") and not reste.startswith(("tu ", "t'", "est-ce")):
+            question = brut.rstrip().endswith("?") or re.search(r"-(?:tu|vous)\b", reste)    # « Orso, m'entends-tu ? »
+            if TIERS.match(reste) and not question and not reste.startswith(("tu ", "t'", "est-ce")):
                 return False, ""        # « Orso est sympa » : on parle de lui, pas à lui
             self.ouvrir_session()
             return True, " ".join(brut.split()[k:]).strip(" ,.:!?")

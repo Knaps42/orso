@@ -1070,6 +1070,23 @@ def phrase_courte(texte, limite=90):
     return t
 
 
+def reponse_immediate(s):
+    """Réponses instantanées, sans IA, aux phrases de présence et de politesse (texte déjà simplifié)."""
+    s = re.sub(r"[ ,.!?]+$", "", re.sub(r"^(?:orso|euh|alors|bon|dis|dis-moi)[ ,]+", "", s)).strip()
+    if re.fullmatch(r"(?:est-ce que )?(?:tu m'entends|tu m'entends bien|m'entends-tu|tu es la|t'es la|es-tu la|t'es la orso|"
+                    r"tu m'ecoutes|tu es reveille|y a quelqu'un)", s):
+        return "Oui, je t'entends. Vas-y."
+    if re.fullmatch(r"(?:merci|merci beaucoup|merci bien|super merci|parfait merci|c'est parfait|nickel|top)", s):
+        return "Avec plaisir."
+    if re.fullmatch(r"(?:salut|coucou|bonjour|bonsoir|hello|yo)", s):
+        return "Salut ! Je t'écoute."
+    if re.fullmatch(r"(?:ca va|comment ca va|tu vas bien|ca roule)", s):
+        return "Nickel. Et toi, je fais quoi ?"
+    if re.fullmatch(r"(?:qui es-tu|t'es qui|tu es qui|c'est quoi ton nom|comment tu t'appelles)", s):
+        return "Orso, ton assistant sur ce Mac."
+    return None
+
+
 def comprendre(phrase):
     """Traduit une phrase en (sorte, valeur), ou None. Aucune commande système libre."""
     brut = nettoyer(phrase).replace("\u2019", "'")
@@ -1416,6 +1433,9 @@ class Pilote:
             return await self.dire("systeme", "D'accord, je réponds par écrit.")
         self.voix_demandee = bool(QUESTION_ORALE.search(s))
         await self.dire("toi", texte)
+        vite = reponse_immediate(s)
+        if vite and not self.actif():
+            return await self.dire("claude", vite)       # pas besoin d'une IA pour « tu m'entends ? »
         info = self.commande_interne(texte)
         if info:
             await self.publier_memoire()

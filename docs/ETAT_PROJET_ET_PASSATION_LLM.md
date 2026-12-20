@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-21 — « il ne m'entend plus », interface modernisée, réponses immédiates
+- Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
+- Cause trouvée dans le journal (`!etat`, `entendu_sans_nom`) : « Orsault, m'entends-tu ? » était bien reconnu comme le nom, mais rejeté par le filtre TIERS (« on parle de lui ») à cause de `m'` et du « ? » retiré avant le test. Corrigé (`m'a ` seulement ; question détectée sur la phrase brute ou par « -tu/-vous »). Tests ajoutés : `tests/test_oreille.py` (phrases réelles).
+- Réponses immédiates sans IA (`reponse_immediate`) : présence (« tu m'entends ? »), merci, salut, ça va, qui es-tu.
+- Interface : nouvelle icône (ourson de lumière avec ondes de voix, `mac/icone.png`, script de dessin hors dépôt), icône de barre des menus en modèle (`mac/barre*.png`), fenêtre d'installation en verre sombre avec cartes et barre de progression, bulle qui apparaît en fondu avec léger rebond et disparaît en fondu.
+- Relecture : revue indépendante du diff Swift (agent Sonnet) avant construction : aucune erreur de compilation trouvée. Tests : unitaires 13/13, e2e 74/74.
+- Livraison : par la mise à jour automatique (version d'essai publiée), sans écran.
+
 ### 2026-12-21 — mise à jour automatique vérifiée de bout en bout
 - Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
 - 0.45 posée sans fenêtre (archive tar), mais la relance par le moteur a échoué (l'ancienne app 0.39 s'est fermée) : l'utilisateur l'a rouverte lui-même. Leçon : ne pas recréer ce montage ; désormais les mises à jour passent par `mac/miseajour.swift`.
