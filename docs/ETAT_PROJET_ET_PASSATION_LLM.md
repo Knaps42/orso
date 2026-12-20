@@ -1,41 +1,234 @@
-# ORSO — état du projet et passation entre IA
+# ORSO — état global du projet et passation entre LLM
 
-Note commune à toutes les IA qui travaillent sur ORSO (voir aussi `AGENTS.md` sur `feature/multi-brain-core`).
-Factuelle et courte : ce qui est prouvé, ce qui ne l'est pas, la prochaine action.
+> Mémoire de travail commune à tous les assistants IA. À lire avant toute intervention et à mettre à jour après chaque tranche de travail. Cette note distingue les faits vérifiés, les prototypes, les objectifs et les points inconnus.
 
-## Dernière preuve d'usage réel à la voix (référence)
+## 1. Mission du projet
 
-- **19/12/2026 ~09:40 UTC, Orso 0.13, Mac Intel de l'utilisateur (macOS 15.8.1)** : à la voix, Orso a ouvert Firefox → Netflix → profil, puis « lance une comédie » → recherche → lecture (« L'Aile ou la Cuisse »). Preuve : `consignes/resultats/v13.json` sur son Mac.
-- Chaîne d'écoute de 0.13 : micro ouvert par le moteur Python (sounddevice) → détecteur Silero → empreinte vocale CAM++ → transcription Parakeet TDT v3 (sherpa-onnx), tout sur le Mac.
+Construire ORSO comme assistant personnel capable de comprendre les demandes vocales, observer et piloter le Mac avec autorisation, collaborer avec plusieurs moteurs IA et rester utilisable depuis l'iPhone, y compris à distance.
 
-## Régression et cause
+Objectifs transversaux :
+- expérience vocale fluide, faible latence, interruption naturelle ;
+- pilotage macOS par des actions contrôlées et vérifiables ;
+- vision de l'écran et retour visuel de ce qu'ORSO fait ;
+- architecture multi-LLM et multi-agents, indépendante d'un fournisseur ;
+- partage de contexte structuré entre les modèles pour qu'ils puissent se relayer et se contrôler mutuellement ;
+- utilisation des ressources locales du Mac et de l'iPhone lorsque disponibles ;
+- coûts explicites, API payantes désactivées par défaut et priorité aux solutions locales/gratuites ;
+- continuité entre Mac Intel, Mac Apple silicon et iPhone ;
+- accès distant sécurisé depuis l'iPhone.
 
-- 0.18 a remplacé cette chaîne par la dictée d'Apple (`SFSpeechRecognizer`) dans l'app Swift (`ORSO_ECOUTE=apple`), sans validation avec la vraie voix. Depuis, plus rien n'est entendu.
-- Erreur de test de l'agent précédent (Claude) : lire une phrase par les haut-parleurs du Mac ne peut pas valider une écoute avec annulation d'écho (le son du Mac est retiré par conception).
+## 2. Règle fondamentale : mémoire commune et coopération
 
-## Correctif sur `fix/ecoute-0.13`
+Les conversations des différents LLM ne sont pas automatiquement partagées. Le dépôt GitHub est la source commune de vérité pour le contexte durable.
 
-- L'app Swift garde le micro d'Apple avec annulation d'écho, mais par défaut envoie le son (16 kHz mono) au moteur par `ws://127.0.0.1:8765/micro_app`, qui le passe dans **la même chaîne que 0.13**.
-- Dictée d'Apple : seulement si `~/.pilote-mac/ecoute_mode` contient `apple` (essai) ; l'autorisation « Reconnaissance vocale » n'est alors plus demandée par défaut.
-- Essai par haut-parleurs : créer `~/.pilote-mac/essai_sans_echo` coupe l'annulation d'écho (diagnostic uniquement).
-- Diagnostic : l'app écrit `~/.pilote-mac/ecoute.json` (mode, marche, envois, erreurs, dernier texte) ; `!etat` le renvoie dans `ecoute_app`.
-- Modèles livrés dans l'app (`Contents/Resources/modeles`, variable `ORSO_MODELES`), vérifiés par SHA-256 au build ; la construction échoue si Parakeet ne transcrit pas l'échantillon français. Construction « légère » sans modèles (`workflow_dispatch`, `leger=true`) pour les essais sur le Mac de l'utilisateur, qui a déjà les modèles.
+Chaque agent doit :
+1. lire `AGENTS.md` et cette note ;
+2. consulter les notes spécialisées utiles et l'historique Git ;
+3. vérifier l'état réel du code avant d'affirmer quoi que ce soit ;
+4. consigner les décisions et résultats de sa tâche ;
+5. mettre à jour cette note et les documents spécialisés dans le même commit que ses changements.
 
-## 20/12 — retours de l'utilisateur sur 0.39 et correctifs (branche `fix/ecoute-0.13`)
+Les LLM doivent pouvoir reprendre le travail d'un autre sans avoir besoin de son historique de conversation. Ils peuvent se répartir les tâches : un agent analyse l'architecture, un autre implémente, un autre révise le code ou les tests. Une tâche n'est considérée comme revue que si le résultat de la revue est consigné.
 
-- Cause du « micro bloqué » alors que tout était autorisé : l'`AVAudioConverter` rendait du silence absolu à partir des voies du traitement vocal d'Apple (Mac Intel). Corrigé : 1re voie prise directement, passe-bas 7,2 kHz (sinus cardinal fenêtré, 63 coefficients) puis 16 kHz ; repli sans traitement vocal si silence absolu 3 s. Vérifié sur son Mac : niveau micro non nul, `micro_bloque=false`.
-- Retours 0.39 : bulle parfois trop petite pour le texte (bug voyant.py : texte de 504 px dans une bulle de 400 px), erreurs de transcription, lenteur, bulle impossible à déplacer, pas assez moderne.
-- Correctifs : bulle redessinée par l'app (`mac/bulle.swift`, SwiftUI, verre dépoli, orbe animée par la voix, taille exacte du texte, déplaçable à la souris avec position gardée, double-clic = retour en haut). Le moteur lui envoie les mêmes messages qu'à voyant.py, en UDP local (`ORSO_VOYANT=app:8766`). voyant.py reste pour le mode sans app.
-- Journal local `journal.log` : chaque ordre compris (texte) et le délai de la première réaction, pour mesurer erreurs de transcription et lenteur avec des chiffres.
-- Lenteur : cause principale attendue = cerveau via Claude Code CLI (à mesurer avec le journal). Chantier suivant : brancher le routeur multi-cerveaux (`feature/multi-brain-core`) avec appels directs en flux et niveau rapide local.
+Partager uniquement des éléments structurés : objectif, contraintes, faits vérifiés, décisions, fichiers, résultats d'outils, tests et prochaines étapes. Ne jamais chercher à partager la chaîne de pensée privée d'un modèle.
 
-## Non vérifié à ce jour
+## 3. Architecture cible
 
-- Écoute de la vraie voix avec la chaîne ci-dessus depuis l'app Swift (à valider par l'utilisateur, puis banc vocal).
-- Distinction voix / vidéo d'arrière-plan avec annulation d'écho.
-- Accès iPhone par Tailscale (QR), raccourci Siri.
+### A. Interface et expérience utilisateur
+- ORSO doit rester simple à utiliser à la voix.
+- L'utilisateur doit voir ce qu'ORSO comprend, ce qu'il exécute, le résultat et les éventuelles erreurs.
+- L'écran du Mac doit pouvoir être consulté en direct depuis l'iPhone.
+- Un arrêt d'urgence doit interrompre les actions et empêcher les nouvelles commandes.
 
-## Prochaine action
+### B. Orchestration multi-cerveaux
+Trois familles de moteurs :
+1. Agents officiels (ex. Claude Code, Codex CLI et autres clients officiels), exécutés sans modifier leur authentification ni extraire leurs jetons.
+2. API fournisseurs (OpenAI, Anthropic, xAI, Google, Mistral, DeepSeek, etc.) avec coût API clairement affiché et contrôle de budget.
+3. Moteurs locaux (Ollama, llama.cpp, LM Studio, Foundation Models Apple lorsque disponible).
 
-1. Valider l'écoute avec la vraie voix (« Orso, ouvre la calculette ») et lire `!etat`.
-2. Seulement ensuite : fusionner sur `main`, construction complète, puis brancher les travaux multi-IA de `feature/multi-brain-core` sur les outils d'Orso.
+Le routeur choisit un moteur par tâche selon ses capacités, coût, latence, confidentialité, quotas et disponibilité. Aucun abonnement web ne doit être présenté comme une clé API. Aucun contournement OAuth, quota ou condition d'utilisation.
+
+Le contexte inter-LLM est un état structuré partagé, pas une chaîne de pensée privée. Il doit permettre à un autre modèle de comprendre l'objectif, les contraintes, les décisions, l'avancement, les résultats d'outils et les fichiers touchés.
+
+### C. Agent et outils macOS
+- Garder un moteur d'action indépendant du LLM choisi.
+- Les outils doivent avoir des schémas et des résultats structurés.
+- Toutes les actions sensibles conservent les confirmations existantes.
+- Les permissions Screen Recording et Accessibility doivent être utilisées normalement, sans contournement.
+- La capture d'écran, l'observation d'accessibilité, le contrôle clavier/souris et les événements d'agent doivent être distingués.
+
+### D. Voix et temps réel
+Séparer le pipeline vocal du CLI de programmation : détection de parole, transcription partielle, streaming, synthèse vocale, interruption, annulation et reprise. La confidentialité audio doit être documentée et vérifiée.
+
+### E. iPhone et multi-appareils
+- L'iPhone peut devenir un compagnon, un écran de contrôle et un moteur local complémentaire.
+- Le réseau local est une optimisation, pas une obligation.
+- Le README actuel décrit déjà une liaison iPhone–Mac par Tailscale et QR code ; auditer le code réel avant de refaire ce mécanisme.
+- Voir `docs/ARCHITECTURE_IPHONE_DISTANT_ET_PASSATION.md` pour le miroir d'écran, le contrôle distant et le plan de streaming.
+- L'intégration native Foundation Models/App Intents sur iOS reste à vérifier dans le code ; ne pas la présenter comme réalisée sans preuve.
+
+### F. Matériel
+- Mac Intel : pas d'Apple Intelligence/Foundation Models local sur le Mac ; mesurer les possibilités Ollama selon CPU/RAM.
+- Mac Apple silicon : détecter les capacités à l'exécution, ne pas se fier uniquement à la puce.
+- iPhone : détecter Foundation Models et les capacités réellement exposées par iOS au runtime.
+- Un iPhone compatible peut fournir des ressources à un Mac Intel par une liaison sécurisée, sous réserve de l'app compagnon et de ses limites d'exécution.
+
+## 4. État du dépôt — informations vérifiées
+
+Dépôt : `Knaps42/orso`
+
+Branches de travail :
+- `feature/multi-brain-core` (ChatGPT) : règles, mémoire commune, routeur multi-cerveaux autonome, détection de capacités.
+- `fix/ecoute-0.13` (Claude) : écoute réparée, bulle native, journal des ordres ; **contient aussi tout `feature/multi-brain-core`** (fusionné le 20/12). C'est la branche la plus à jour pour l'app installée.
+
+Ne jamais modifier `main` directement. Vérifier le HEAD de la branche avant toute intervention.
+
+### État vérifié de l'app installée chez l'utilisateur (Mac Intel, macOS 15.8.1)
+- Version 0.39 installée le 20/12 (0.41 construite et testée en CI, pas encore installée).
+- Écoute : micro de l'app Swift avec traitement vocal d'Apple → son 16 kHz → moteur (`/micro_app`) → Silero + Parakeet TDT v3 (sherpa-onnx), entièrement local. Niveau micro non nul et `micro_bloque=false` vérifiés le 20/12.
+- Dernière preuve d'usage réel complet à la voix : 0.13 le 19/12 (Netflix, film lancé). Depuis 0.39 : l'utilisateur dit « un peu mieux » mais signale erreurs de transcription et lenteur.
+- Cerveau : toujours le CLI Claude Code + serveur MCP local (`app/cerveau.py`). Le routeur `app/multi_cerveaux.py` n'y est pas encore branché.
+- Bulle : dessinée par l'app (`mac/bulle.swift`) depuis 0.41 ; `app/voyant.py` ne sert plus que hors app.
+
+### Code et documents identifiés
+- `app/cerveau.py` : moteur agent fortement couplé à Claude Code selon l'audit précédent ; vérifier son état actuel avant toute modification.
+- `app/assistant.py` : point d'entrée assistant qui importe notamment la détection de Claude.
+- `app/pilote_mac.py` : logique de pilotage macOS et d'accessibilité.
+- `app/oreille.py` : pipeline de reconnaissance vocale locale, avec VAD, reconnaissance et identification vocale selon le code consulté.
+- `app/multi_cerveaux.py` : prototype de routeur Ollama/API décrit dans la note multi-cerveaux.
+- `app/capacites.py` : détection de capacités matérielles hôte et fusion d'un manifeste compagnon ; vérifier les seuils OS et la disponibilité runtime.
+- `mac/` : sources Swift/macOS, dont plusieurs composants d'interface et d'écoute.
+- `tests/` : tests unitaires ajoutés pour le routeur et les capacités.
+- `docs/ARCHITECTURE_MULTI_CERVEAUX.md` : architecture et limites du prototype de routage.
+- `docs/ARCHITECTURE_MULTI_APPAREILS.md` : architecture multi-appareils et multi-cerveaux.
+- `docs/ARCHITECTURE_IPHONE_DISTANT_ET_PASSATION.md` : conception du compagnon iPhone distant et du miroir d'écran.
+- `LISEZ-MOI.md` : guide utilisateur et installation.
+
+### Limites connues à ne pas masquer
+- Le routeur multi-cerveaux est un prototype autonome et n'est pas encore raccordé au cycle agent MCP de `app/cerveau.py`, d'après la documentation consultée.
+- L'intégration native complète du compagnon iOS et Foundation Models n'est pas démontrée.
+- Le miroir vidéo de l'écran du Mac sur l'iPhone n'est pas démontré comme implémenté.
+- Le contrôle tactile distant complet n'est pas démontré comme implémenté.
+- Le parcours Tailscale est décrit dans le README, mais son fonctionnement de bout en bout doit être audité et testé sur réseau mobile.
+- Les seuils de compatibilité Apple Intelligence dans `app/capacites.py` doivent être validés contre les API et versions réellement ciblées.
+- Ne pas annoncer qu'ORSO est équivalent à Skydive sur la seule base de documents d'architecture.
+- Tester l'écoute en faisant parler les haut-parleurs du Mac ne prouve rien : l'annulation d'écho efface ce son par conception. Créer `~/.pilote-mac/essai_sans_echo` pour un tel essai, ou faire parler l'utilisateur.
+- Le canal d'essai (`~/.pilote-mac/canal` contenant le chemin du dossier de consignes) expire seul au bout de 48 h ; il est lu au démarrage du moteur.
+- Un Mac verrouillé bloque toute action (macOS). Orso garde l'écran allumé par défaut ; l'utilisateur a refusé de désactiver le mot de passe de verrouillage : ne pas le reproposer.
+
+## 5. CI, notifications et discipline des commits
+
+Des commits précédents ont déclenché plusieurs workflows GitHub en peu de temps, avec des tests en échec et des notifications répétées.
+
+Éléments consignés lors de l'intervention précédente :
+- plusieurs runs liés à des commits de la tranche capacités ont échoué au job `tests` ;
+- le job Mac a été ignoré car dépendant du job tests ;
+- les logs détaillés n'ont pas été récupérés à ce moment-là ; la cause précise de l'échec n'est donc pas établie ;
+- un changement du workflow a désactivé le déclenchement sur push de `feature/multi-brain-core`, tout en gardant les déclencheurs main et pull request.
+
+Ces éléments doivent être revalidés sur GitHub avant d'en tirer une conclusion actuelle. Le correctif de déclencheur ne signifie pas que les tests sont réparés. Ne pas supprimer d'autres contrôles CI sans décision documentée.
+
+Le 19/12, toutes les constructions ont été bloquées par le quota GitHub Actions (dépôt alors privé, machines Mac) : annotation « recent account payments have failed or your spending limit needs to be increased ». Le dépôt est **public depuis le 19/12** (décision de l'utilisateur) : Actions gratuites. Historique vérifié avant : aucun secret ni donnée personnelle dans le code ; le certificat de signature est dans les secrets GitHub.
+
+Construction : `workflow_dispatch` avec `leger=true` = sans modèles vocaux (~105 Mo, pour le Mac de l'utilisateur qui les a déjà) ; `leger=false` = version complète à distribuer (~600 Mo, modèles intégrés). La recette `scripts/recette.sh` lance l'app sur le runner, vérifie moteur, bulle, reconnaissance et l'absence de processus orphelins avant toute publication.
+
+**Règle :** une tranche cohérente = un commit contenant le code, les tests et les notes. Éviter un commit par fichier.
+
+## 6. Historique récent des notes de passation
+
+| Commit | Résultat documenté |
+|---|---|
+| `d69dbf1ccc3e9c59b539e13465128cc30c537a48` | Création de `docs/ARCHITECTURE_IPHONE_DISTANT_ET_PASSATION.md` : accès distant, écran miroir, contrôle et passation spécialisée. |
+| `b08056de9b0d0d1721cc6a14cee54fe6e3c3a0d4` | Création de `AGENTS.md` : règles globales applicables à tous les agents IA du dépôt. |
+
+Les commits plus anciens doivent être consultés avec `git log` et les notes spécialisées ; ne pas reconstituer leur contenu de mémoire.
+
+## 7. Décisions et principes à préserver
+
+- Mac hôte : reste responsable de l'exécution des actions macOS.
+- iPhone : compagnon distant et ressource IA optionnelle.
+- Tailscale : réutiliser le mécanisme existant avant d'envisager un serveur de relais ORSO.
+- Pas de port entrant public sur le routeur domestique.
+- Les actions sensibles nécessitent confirmation.
+- Les API payantes restent opt-in, avec budget et coût visibles.
+- Les identifiants des clients officiels restent gérés par ces clients.
+- Le routeur et les outils ne doivent pas être liés à un seul fournisseur.
+- La documentation doit distinguer clairement : implémenté, prototype, prévu, non vérifié et bloqué.
+
+## 8. Tableau de reprise et prochaines tâches
+
+Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâche a déjà été prise ou réalisée.
+
+| Priorité | Chantier | Première action vérifiable | État connu |
+|---|---|---|---|
+| P0 | Fiabilité CI | Récupérer les logs des runs en échec, reproduire les tests et corriger la cause. | Cause trouvée le 20/12 : quota GitHub (dépôt privé). Dépôt public, tests unitaires 10/10 et recette Mac OK. |
+| P0 | Audit du flux agent | Cartographier la boucle complète assistant → cerveau → outils → résultat → voix/UI. | Couplage Claude à examiner. |
+| P1 | Multi-cerveaux | Définir le contrat agent/outils commun et brancher progressivement le routeur au cycle réel. | Prototype autonome. |
+| P1 | Connexion iPhone | Vérifier le parcours Tailscale/QR existant depuis LAN puis réseau mobile. | Documenté, pas validé bout en bout ici. |
+| P1 | État ORSO sur iPhone | Faire remonter état de tâche, événements, erreurs et arrêt d'urgence. | À auditer/implémenter. |
+| P2 | Miroir d'écran | Prototype ScreenCaptureKit + transport sur tailnet, mesurer latence et stabilité. | Non démontré. |
+| P2 | Contrôle distant | Commandes typées, permissions, confirmation et arrêt d'urgence. | Non démontré bout en bout. |
+| P2 | Compagnon IA iOS | App native, détection runtime Foundation Models et tâche bornée. | Architecture seulement. |
+| P0 | Écoute et bulle | Retours réels de l'utilisateur sur 0.41 + journal des ordres. | Écoute réparée, bulle native ; transcription et lenteur à chiffrer. |
+| P3 | Voix temps réel multi-moteurs | Séparer audio streaming/TTS/VAD des agents CLI et tester le barge-in. | À auditer. |
+| P3 | Revue sécurité | Menaces, secrets, logs, permissions, sessions distantes et données personnelles. | À formaliser et tester. |
+
+## 9. Journal de travail — à compléter par chaque agent
+
+Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
+
+### 2026-12-20 — écoute réparée, bulle native, fusion des branches
+- Agent/LLM : Claude (Opus).
+- Objectif : retrouver l'écoute qui marchait en 0.13 et traiter les retours de l'utilisateur sur 0.39.
+- Commit et branche : `fix/ecoute-0.13` (voir `git log`), puis fusion de `feature/multi-brain-core` dans cette branche.
+- Fichiers modifiés : `mac/ecoute.swift`, `mac/bulle.swift` (nouveau), `mac/main.swift`, `mac/bienvenue.swift`, `app/pilote_mac.py`, `app/oreille.py`, `app/assistant.py`, `scripts/construire.sh`, `scripts/recette.sh`, `.github/workflows/construire.yml`, `README.md`, cette note.
+- Décisions :
+  - Régression trouvée : 0.18 avait remplacé la chaîne vocale de 0.13 par la dictée d'Apple sans test avec la vraie voix. Retour à la chaîne de 0.13 (Parakeet local) ; dictée d'Apple seulement en essai (`~/.pilote-mac/ecoute_mode` = `apple`).
+  - Cause du « micro bloqué » : `AVAudioConverter` rendait du silence absolu depuis les voies du traitement vocal d'Apple. Remplacé par la 1re voie lue directement, passe-bas 7,2 kHz puis 16 kHz ; repli automatique sans traitement vocal après 3 s de silence absolu.
+  - Bulle : `mac/bulle.swift` (SwiftUI, verre dépoli, orbe animée par la voix, taille exacte du texte, déplaçable à la souris, position gardée, double-clic = retour). Le moteur lui envoie les messages de voyant.py en UDP local (`ORSO_VOYANT=app:8766`).
+  - Écran gardé allumé par défaut (sinon verrouillage = plus aucune action possible à distance).
+  - Modèles vocaux intégrés à l'app complète (plus de téléchargement), vérifiés par SHA-256 ; la construction échoue si Parakeet ne transcrit pas l'échantillon français.
+  - Journal local : chaque ordre compris et le délai de la première réaction (`journal.log`), pour chiffrer erreurs et lenteur.
+- Tests exécutés : CI Intel + Apple silicon (recette OK), tests e2e locaux 74/74, tests unitaires multi-cerveaux 10/10 après fusion.
+- Résultats : sur le Mac de l'utilisateur, niveau micro réel et `micro_bloque=false` (0.39). Retours de l'utilisateur sur 0.39 : « un peu mieux » ; bulle trop petite, erreurs de transcription, lenteur, bulle non déplaçable (bulle traitée en 0.41).
+- Limites / inconnues : reconnaissance de la vraie voix et de la vidéo en fond non mesurées ; lenteur non chiffrée ; 0.41 non installée (l'utilisateur était sur le Mac en plein écran).
+- Prochaine action : installer 0.41, lire le journal après quelques ordres réels, puis brancher le routeur multi-cerveaux au cycle agent avec un niveau rapide (commande → action sans grand modèle) pour la latence.
+- Dépendances ou conflits avec d'autres agents : `docs/ETAT_PROJET_ET_PASSATION_LLM.md` existait sur les deux branches ; version fusionnée ici (structure de ChatGPT + faits ci-dessus).
+
+### 2026-12-19 — mémoire commune multi-LLM
+- Objectif : étendre la demande de passation au projet ORSO entier, et pas seulement à l'application iPhone.
+- Documents créés : `AGENTS.md` (règles globales) et `docs/ETAT_PROJET_ET_PASSATION_LLM.md` (mémoire commune et tableau des chantiers).
+- Commit de création de `AGENTS.md` : `b08056de9b0d0d1721cc6a14cee54fe6e3c3a0d4`.
+- Commit de création de la mémoire globale : `f89363b4711ba497d7c6ea3bcdea072af649d500`.
+- Tests : aucun test logiciel exécuté ; modification documentaire uniquement.
+- Prochaine action : auditer la CI en échec et cartographier le flux agent complet, puis consigner les preuves.
+
+### Modèle d'entrée à copier
+```markdown
+### AAAA-MM-JJ — titre court
+- Agent/LLM :
+- Objectif :
+- Commit et branche :
+- Fichiers modifiés :
+- Décisions :
+- Tests exécutés :
+- Résultats :
+- Limites / inconnues :
+- Prochaine action :
+- Dépendances ou conflits avec d'autres agents :
+```
+
+## 10. Instructions de reprise pour tout nouveau LLM
+
+Tu reprends le projet ORSO, pas uniquement le chantier iPhone.
+
+1. Lis `AGENTS.md`, ce document, puis les notes spécialisées pertinentes.
+2. Fais un audit Git et code avant de proposer des modifications.
+3. Identifie les travaux récents des autres LLM et évite les conflits de fichiers.
+4. Choisis une tâche délimitée, annonce le périmètre et les critères de test dans le suivi du projet.
+5. Implémente réellement, ajoute les tests et vérifie les résultats.
+6. Fais un commit unique et cohérent sur la branche de travail.
+7. Mets à jour le journal global et les notes spécialisées dans ce même commit si possible.
+8. Termine avec les SHA, fichiers, tests, résultats et points restant à faire.
+
+Le but est que plusieurs LLM puissent **s'entraider et se relayer sur le même projet**, avec une mémoire commune vérifiable dans GitHub, plutôt que de travailler chacun dans une conversation isolée.
