@@ -21,7 +21,8 @@ jobs:
           test -n "$LIVEKIT_API_KEY"
           test -n "$LIVEKIT_API_SECRET"
       - name: Installer l'entraîneur
-        run: uv tool install --python 3.13 "livekit-wakeword[train]==2.2.0"
+        run: |
+          uv tool install --python 3.13 "livekit-wakeword[train]==2.2.0"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Générer, entraîner et évaluer « Hey Orso »
         run: |

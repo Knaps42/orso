@@ -240,6 +240,7 @@ class Oreille:
         self.attend_accord = False      # une question « oui ou non ? » attend sa réponse
         self.mac = False                # le son vient du micro du Mac (sinon, du téléphone)
         self.wakeword = None
+        self.wakeword_paused = False
         self.seuil_reveil = .5
         self.notes = collections.deque(maxlen=8)    # ressemblance des dernières phrases, pour le diagnostic
         self.inscription = None
@@ -265,8 +266,13 @@ class Oreille:
             tokens=d + "tokens.txt", num_threads=n, model_type="nemo_transducer")
         self.locuteur = None            # chargé à la demande : inutile pour chaque démarrage
         self.wakeword = None
+        self.wakeword_paused = False
         self.seuil_reveil = .5
         modele_reveil = self.modeles / "hey_orso.onnx"
+        if not modele_reveil.is_file():
+            modele_embarque = Path(__file__).resolve().parent.parent / "modeles" / "hey_orso.onnx"
+            if modele_embarque.is_file():
+                modele_reveil = modele_embarque
         if modele_reveil.is_file():
             try:
                 from livekit.wakeword import WakeWordModel
@@ -325,6 +331,7 @@ class Oreille:
             return False
         self.attention.ouvrir_session()
         self.wakeword.reset()
+        self.wakeword_paused = True
         log.info("mot d'activation détecté indépendamment de la transcription (%.2f)", score)
         return True
 
@@ -336,12 +343,19 @@ class Oreille:
         self.passe = np.concatenate([self.passe, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
         while len(self.reste) >= 512:
             bloc = self.reste[:512]
-            if self.wakeword is not None and not self.attention.en_session():
-                try:
-                    self.verifier_reveil(self.wakeword.predict(bloc))
-                except Exception:
-                    log.exception("détecteur de réveil en erreur ; désactivation et repli sur la voix classique")
-                    self.wakeword = None
+            if self.wakeword is not None:
+                if self.attention.en_session():
+                    if not self.wakeword_paused:
+                        self.wakeword.reset()
+                        self.wakeword_paused = True
+                else:
+                    self.wakeword_paused = False
+                    try:
+                        self.verifier_reveil(self.wakeword.predict(bloc))
+                    except Exception:
+                        log.exception("détecteur de réveil en erreur ; désactivation et repli sur la voix classique")
+                        self.wakeword = None
+                        self.wakeword_paused = False
             self.vad.accept_waveform(bloc)
             self.reste = self.reste[512:]
         evts = []
