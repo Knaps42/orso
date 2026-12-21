@@ -254,7 +254,7 @@ class Oreille:
         c = self.so.VadModelConfig()
         c.silero_vad.model = str(self.modeles / "silero_vad.onnx")
         c.silero_vad.threshold = .4
-        c.silero_vad.min_silence_duration = .55
+        c.silero_vad.min_silence_duration = .8         # une respiration au milieu d'une phrase ne la coupe plus
         c.silero_vad.min_speech_duration = .1
         c.silero_vad.max_speech_duration = 20
         c.sample_rate = 16000

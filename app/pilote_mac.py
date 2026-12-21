@@ -1030,6 +1030,13 @@ APPLIS = {"chrome": "Google Chrome", "reglages": "System Settings", "calculette"
           "calculatrice": "Calculator", "calendrier": "Calendar", "musique": "Music",
           "rappels": "Reminders", "plans": "Maps", "apercu": "Preview", "aide-memoire": "Stickies",
           "raccourcis": "Shortcuts", "dictaphone": "VoiceMemos", "moniteur d'activite": "Activity Monitor"}
+SITES = {"netflix": "https://www.netflix.com", "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com",
+         "google": "https://www.google.com", "prime video": "https://www.primevideo.com", "disney+": "https://www.disneyplus.com",
+         "disney plus": "https://www.disneyplus.com", "twitch": "https://www.twitch.tv", "deezer": "https://www.deezer.com",
+         "spotify": "https://open.spotify.com", "canal+": "https://www.canalplus.com", "molotov": "https://www.molotov.tv",
+         "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com",
+         "facebook": "https://www.facebook.com", "linkedin": "https://www.linkedin.com", "x": "https://x.com",
+         "leboncoin": "https://www.leboncoin.fr", "amazon": "https://www.amazon.fr", "google maps": "https://maps.google.com"}
 RACCOURCIS = {"entree": "Return", "valide": "Return", "echap": "Escape", "efface": "BackSpace",
               "copie": "cmd+c", "colle": "cmd+v", "annule": "cmd+z", "tout selectionner": "cmd+a",
               "ferme la fenetre": "cmd+w", "nouvel onglet": "cmd+t", "plein ecran": "ctrl+cmd+f"}
@@ -1070,11 +1077,22 @@ def phrase_courte(texte, limite=90):
     return t
 
 
+FIN_EN_SUSPENS = re.compile(r"(?:\b(?:de|du|des|que|qu|qui|sur|et|a|au|aux|le|la|les|l|un|une|pour|avec|dans|en|mon|ma|mes|"
+                            r"ton|ta|tes|son|sa|ses|ce|cette|par|chez|vers|puis|ou|mais|comme)|je t'ai demande|j'aimerais|je voudrais|"
+                            r"tu peux|peux-tu|il faut)$")
+
+
+def phrase_inachevee(texte):
+    """« J'aimerais que tu lances un terminal et que tu avances sur » : la phrase attend une suite."""
+    s = simplifier(texte).strip(" ,.;:")
+    return bool(s) and not texte.rstrip().endswith(("?", "!", ".")) and bool(FIN_EN_SUSPENS.search(s))
+
+
 def reponse_immediate(s):
     """Réponses instantanées, sans IA, aux phrases de présence et de politesse (texte déjà simplifié)."""
     s = re.sub(r"[ ,.!?]+$", "", re.sub(r"^(?:orso|euh|alors|bon|dis|dis-moi)[ ,]+", "", s)).strip()
     if re.fullmatch(r"(?:est-ce que )?(?:tu m'entends|tu m'entends bien|m'entends-tu|tu es la|t'es la|es-tu la|t'es la orso|"
-                    r"tu m'ecoutes|tu es reveille|y a quelqu'un)", s):
+                    r"tu m'ecoutes|tu es reveille|y a quelqu'un|je te parle|je parle|tu me reponds)", s):
         return "Oui, je t'entends. Vas-y."
     if re.fullmatch(r"(?:merci|merci beaucoup|merci bien|super merci|parfait merci|c'est parfait|nickel|top)", s):
         return "Avec plaisir."
@@ -1106,9 +1124,9 @@ def comprendre(phrase):
         return "media", "media_next"
     if t in ("precedent", "chanson precedente", "morceau precedent", "piste precedente"):
         return "media", "media_previous"
-    if re.fullmatch(r"(?:monte|augmente|plus fort)(?: le son| le volume)?", t):
+    if re.fullmatch(r"(?:monte|monter|augmente|augmenter|plus fort|mets plus fort)(?: un peu)?(?: le son| le volume)?(?: un peu)?", t):
         return "volume", "+"
-    if re.fullmatch(r"(?:baisse|diminue|moins fort)(?: le son| le volume)?", t):
+    if re.fullmatch(r"(?:baisse|baisser|diminue|diminuer|moins fort|mets moins fort)(?: un peu)?(?: le son| le volume)?(?: un peu)?", t):
         return "volume", "-"
     if t in ("ferme l'onglet", "ferme cet onglet", "ferme l'onglet actuel"):
         return "touche", "cmd+w"
@@ -1136,7 +1154,12 @@ def comprendre(phrase):
             nom = nom.replace(" ", "")
         if re.fullmatch(r"(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[\w./-]*)?", nom):
             return "url", "https://" + re.sub(r"^https?://", "", nom)
+        if nom in SITES and not (MAC and appli_proche(nom)):        # « lance Netflix » : un site, pas une appli
+            return "url", SITES[nom]
         if not t.startswith("va ") and re.fullmatch(r"[a-z0-9][a-z0-9 .'+-]*", nom):
+            # sur le Mac, une appli qui n'existe pas n'est pas un ordre direct : l'IA s'en charge (site, recherche…)
+            if MAC and nom not in APPLIS and not appli_proche(nom) and not appli_par_nom_affiche(nom):
+                return None
             return "appli", APPLIS.get(nom, nom)
     return None
 
@@ -2116,6 +2139,13 @@ class Pilote:
             for e in evts:
                 await self.evenement_voix(ws, e)
 
+    async def finir_phrase(self, ws, e):
+        """Personne n'a complété la phrase en suspens : on la traite telle quelle."""
+        prec = getattr(self, "phrase_en_attente", None)
+        if prec and prec[0] == e["texte"]:
+            self.phrase_en_attente = None
+            await self.evenement_voix(ws, {**e, "complet": True})
+
     async def evenement_voix(self, ws, e):
         """Un événement de l'oreille (téléphone, micro du Mac ou dictée d'Apple) : même traitement pour tous."""
         if True:
@@ -2138,6 +2168,17 @@ class Pilote:
                     self.vider_main()
                     await self.arreter()
                 elif e["quoi"] == "ordre":
+                    # une pause au milieu d'une phrase la coupait (« sur Netflix je t'ai demandé… ») : si elle finit en
+                    # suspens, on attend la suite 2,5 s et on recolle les deux morceaux
+                    prec = getattr(self, "phrase_en_attente", None)
+                    self.phrase_en_attente = None
+                    if prec and time.monotonic() - prec[1] < 4:
+                        e = {**e, "texte": prec[0] + " " + e["texte"]}
+                    if not e.get("complet") and phrase_inachevee(e["texte"]):
+                        self.phrase_en_attente = (e["texte"], time.monotonic())
+                        self.voyant.envoyer(etat="ecoute", texte="« " + e["texte"][-56:] + " … »")
+                        asyncio.get_running_loop().call_later(2.5, lambda: asyncio.ensure_future(self.finir_phrase(ws, e)))
+                        return
                     # journal local (sur ce Mac uniquement) : ce qui a été compris et quand, pour corriger les erreurs
                     # de transcription et mesurer la lenteur ; la réponse est chronométrée dans tache_finie
                     log.info("ordre entendu : %r", e["texte"][:200])

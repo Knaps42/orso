@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-21 — blocages relevés dans les essais vocaux de l'utilisateur (journal)
+- Phrases coupées par une pause (« Sur Netflix, je t'ai demandé… », « …que tu avances sur ») : silence de fin de phrase 0,55 → 0,8 s, et une phrase qui finit en suspens (de, que, sur, je t'ai demandé…) attend 2,5 s la suite puis les deux morceaux sont recollés (`phrase_inachevee`, `finir_phrase`).
+- « Puis lance Netflix » → « introuvable sur ce Mac » : sites connus (`SITES` : Netflix, YouTube, Gmail…) ouverts dans le navigateur ; une appli qui n'existe pas sur le Mac n'est plus un ordre direct mais part à l'IA.
+- « Peux-tu monter le son s'il te plaît » passait par Claude (4,9 s) : infinitifs et « un peu » reconnus par la voie rapide.
+- « Je te parle » : réponse immédiate.
+- Transcription encore fautive (« comédia-action », « plus réaliste » probablement « plus rapide ») : piste suivante = comparer en parallèle avec la dictée d'Apple hors ligne (disponible sur son Mac, demande l'autorisation « Reconnaissance vocale »).
+- Tests : unitaires 13/13, e2e 74/74. Changement Python uniquement.
+
 ### 2026-12-21 — interface refaite suite aux retours (« pas moderne, logo cheap, phrases superposées, Réglages à fermer »)
 - Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
 - Logo : anneau de lumière irisé sur noir (style sobre), barre des menus = anneau en modèle. L'ourson brillant est abandonné (jugé « cheap »).
