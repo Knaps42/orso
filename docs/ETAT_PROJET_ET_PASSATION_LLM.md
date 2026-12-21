@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-21 — interface refaite suite aux retours (« pas moderne, logo cheap, phrases superposées, Réglages à fermer »)
+- Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
+- Logo : anneau de lumière irisé sur noir (style sobre), barre des menus = anneau en modèle. L'ourson brillant est abandonné (jugé « cheap »).
+- Affichage : `mac/bulle.swift` réécrit en **pile de cartes façon notifications** (une carte par information : ce que tu dis, ce qu'il fait, sa réponse, chacune s'efface seule ; 3 au plus) + une carte d'état vivante avec orbe irisée animée par la voix. Le moteur précise la nature des messages (`sorte`: `toi`, `pense`). Position par défaut en haut à droite ; déplaçable, position gardée.
+- Installation : fenêtre compacte qui ne montre **qu'une étape à la fois** ; Réglages Système, quand c'est Orso qui l'a ouvert, est **refermé automatiquement** dès que l'autorisation est donnée ; la fenêtre s'efface seule quand tout est prêt.
+- Relecture indépendante (agent Sonnet) : aucune erreur de compilation. Tests : unitaires 13/13, e2e 74/74.
+- Reste connu : branchement multi-cerveaux, qualité de transcription ; `bienvenue.swift` `!moteur` dans la condition de téléchargement de la voix est toujours faux (sans effet : modèles intégrés).
+
 ### 2026-12-21 — « il ne m'entend plus », interface modernisée, réponses immédiates
 - Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
 - Cause trouvée dans le journal (`!etat`, `entendu_sans_nom`) : « Orsault, m'entends-tu ? » était bien reconnu comme le nom, mais rejeté par le filtre TIERS (« on parle de lui ») à cause de `m'` et du « ? » retiré avant le test. Corrigé (`m'a ` seulement ; question détectée sur la phrase brute ou par « -tu/-vous »). Tests ajoutés : `tests/test_oreille.py` (phrases réelles).

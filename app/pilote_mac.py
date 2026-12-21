@@ -1366,7 +1366,7 @@ class Pilote:
             self.derniere_reponse = texte
             court = phrase_courte(texte)
             if self.actif():
-                v.envoyer(etat="reflechit", texte=court)     # en cours : juste la pastille
+                v.envoyer(etat="reflechit", texte=court, sorte="pense")     # en cours : dans la carte d'état
             else:
                 v.envoyer(bulle=court, qui="claude")
             if (self.canal_voix == "mac" or not self.clients) and (self.voix_demandee or self.voix_toujours):
@@ -1378,7 +1378,7 @@ class Pilote:
         elif qui == "systeme":
             v.envoyer(bulle=phrase_courte(texte, 140), qui="systeme")
         elif qui == "toi":
-            v.envoyer(etat="reflechit", texte="« " + texte[:56] + " »")
+            v.envoyer(etat="reflechit", texte="« " + texte[:56] + " »", sorte="toi")
 
     def etat_voyant(self):
         if self.accord:
@@ -1435,7 +1435,8 @@ class Pilote:
         await self.dire("toi", texte)
         vite = reponse_immediate(s)
         if vite and not self.actif():
-            return await self.dire("claude", vite)       # pas besoin d'une IA pour « tu m'entends ? »
+            await self.dire("claude", vite)       # pas besoin d'une IA pour « tu m'entends ? »
+            return self.signaler()                # la carte d'état repasse au repos
         info = self.commande_interne(texte)
         if info:
             await self.publier_memoire()
