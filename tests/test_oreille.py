@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
-from oreille import Attention  # noqa: E402
+from oreille import Attention, Oreille  # noqa: E402
 
 
 class TestNomDAppel(unittest.TestCase):
@@ -50,6 +50,30 @@ class TestNomDAppel(unittest.TestCase):
         a.ouvrir_session()
         self.assertFalse(a.analyser("arrête de m'écouter")[0])
         self.assertFalse(a.en_session())
+
+
+class TestDetecteurReveil(unittest.TestCase):
+    class FauxModele:
+        def __init__(self):
+            self.reinitialisations = 0
+
+        def reset(self):
+            self.reinitialisations += 1
+
+    def test_declenchement_independant_de_la_transcription(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            oreille = Oreille(d, d)
+            modele = self.FauxModele()
+            oreille.wakeword = modele
+            oreille.seuil_reveil = .5
+            self.assertFalse(oreille.verifier_reveil({"hey_orso": .32}))
+            self.assertFalse(oreille.attention.en_session())
+            self.assertTrue(oreille.verifier_reveil({"hey_orso": .81}))
+            self.assertTrue(oreille.attention.en_session())
+            self.assertEqual(modele.reinitialisations, 1)
+            self.assertFalse(oreille.verifier_reveil({"hey_orso": .99}))
+            self.assertEqual(modele.reinitialisations, 1)
 
 
 if __name__ == "__main__":

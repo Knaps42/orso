@@ -8,10 +8,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 180
     env:
-      LIVEKIT_URL: \${{ secrets.LIVEKIT_URL }}
-      LIVEKIT_API_KEY: \${{ secrets.LIVEKIT_API_KEY }}
-      LIVEKIT_API_SECRET: \${{ secrets.LIVEKIT_API_SECRET }}
-      GH_TOKEN: \${{ github.token }}
+      LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+      LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+      LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -22,6 +22,7 @@ jobs:
           test -n "$LIVEKIT_API_SECRET"
       - name: Installer l'entraîneur
         run: uv tool install --python 3.13 "livekit-wakeword[train]==2.2.0"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Générer, entraîner et évaluer « Hey Orso »
         run: |
           mkdir -p "$RUNNER_TEMP/hey-orso"
@@ -51,7 +52,7 @@ jobs:
         with:
           name: modele-hey-orso
           path: |
-            \${{ runner.temp }}/hey-orso/hey_orso.onnx
-            \${{ runner.temp }}/hey-orso/hey_orso.sha256
-            \${{ runner.temp }}/hey-orso/hey_orso.threshold
-            \${{ runner.temp }}/hey-orso/eval.json
+            ${{ runner.temp }}/hey-orso/hey_orso.onnx
+            ${{ runner.temp }}/hey-orso/hey_orso.sha256
+            ${{ runner.temp }}/hey-orso/hey_orso.threshold
+            ${{ runner.temp }}/hey-orso/eval.json

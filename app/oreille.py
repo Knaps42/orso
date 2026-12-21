@@ -239,6 +239,8 @@ class Oreille:
         self.voix = self.voix_mac = None
         self.attend_accord = False      # une question « oui ou non ? » attend sa réponse
         self.mac = False                # le son vient du micro du Mac (sinon, du téléphone)
+        self.wakeword = None
+        self.seuil_reveil = .5
         self.notes = collections.deque(maxlen=8)    # ressemblance des dernières phrases, pour le diagnostic
         self.inscription = None
         self.direct = False         # orbe touchée : la phrase suivante est un ordre, sans nom ni contrôle de voix
