@@ -15,10 +15,19 @@ on:
         description: "Version d'essai sans modèles (pour le Mac du développeur)"
         type: boolean
         default: false
+      verifier_swift:
+        description: "Seulement vérifier le moteur Swift (atelier de migration, jamais en échec)"
+        type: boolean
+        default: false
+      verifier_modeles:
+        description: "Avec les modèles vocaux (tests sur vrai son)"
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
   tests:
+    if: ${{ !inputs.verifier_swift }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +40,7 @@ jobs:
         run: python -m unittest discover -s tests -v
   mac:
     needs: tests
+    if: ${{ !inputs.verifier_swift }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,3 +90,74 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Orso $GITHUB_REF_NAME" --notes-file LISEZ-MOI.md || true
           gh release upload "$GITHUB_REF_NAME" sortie/*.dmg --clobber
+  verifier-swift:
+    # atelier de la migration : étapes en continue-on-error, l'exécution ne finit jamais en échec (pas d'e-mail)
+    if: inputs.verifier_swift
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, puce: x86_64, plateforme: macosx_13_0_x86_64 }
+          - { runner: macos-15,       puce: arm64,  plateforme: macosx_14_0_arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bibliothèque sherpa-onnx (API C, même version que les modèles)
+        continue-on-error: true
+        run: |
+          python3 -m pip download -q sherpa-onnx-core==2.0.4 --no-deps --only-binary=:all: \
+            --platform ${{ matrix.plateforme }} --python-version 3.12 -d "$RUNNER_TEMP/roue"
+          mkdir -p "$RUNNER_TEMP/sherpa" && unzip -qo "$RUNNER_TEMP"/roue/*.whl -d "$RUNNER_TEMP/sherpa"
+          ls -l "$RUNNER_TEMP/sherpa/sherpa_onnx/lib"
+          otool -L "$RUNNER_TEMP/sherpa/sherpa_onnx/lib/libsherpa-onnx-c-api.dylib" | head
+      - uses: actions/cache@v4
+        if: inputs.verifier_modeles
+        with:
+          path: ~/orso-modeles
+          key: modeles-${{ hashFiles('app/oreille.py') }}
+      - name: Modèles vocaux
+        if: inputs.verifier_modeles
+        continue-on-error: true
+        run: |
+          mkdir -p ~/orso-modeles && cd ~/orso-modeles
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          [ -f silero_vad.onnx ] || curl -fsSLO $B/asr-models/silero_vad.onnx
+          [ -f 3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx ] || curl -fsSLO $B/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx
+          [ -f sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt ] || (curl -fsSL $B/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj)
+      - name: Paquet du moteur (swift build + swift test)
+        id: paquet
+        continue-on-error: true
+        env:
+          SHERPA_LIB: ${{ runner.temp }}/sherpa/sherpa_onnx/lib
+          ORSO_MODELES: ${{ inputs.verifier_modeles && '~/orso-modeles' || '/nulle-part' }}
+        run: |
+          cd moteur
+          export ORSO_MODELES="${ORSO_MODELES/#\~/$HOME}"
+          swift build 2>&1 | tee "$RUNNER_TEMP/paquet.txt"
+          swift test 2>&1 | tee -a "$RUNNER_TEMP/paquet.txt"
+          test "${PIPESTATUS[0]}" = 0
+      - name: App + moteur ensemble (swiftc, comme scripts/construire.sh)
+        id: app
+        continue-on-error: true
+        run: |
+          L="$RUNNER_TEMP/sherpa/sherpa_onnx/lib"
+          swiftc -O -target ${{ matrix.puce }}-apple-macos13.0 -module-name Orso \
+            -I moteur/Sources/CSherpa -L "$L" -lsherpa-onnx-c-api \
+            mac/*.swift moteur/Sources/OrsoMoteur/*.swift -o "$RUNNER_TEMP/Orso" 2>&1 | tee "$RUNNER_TEMP/app.txt"
+          test "${PIPESTATUS[0]}" = 0
+      - name: Résumé
+        if: always()
+        run: |
+          {
+            echo "## ${{ matrix.puce }}"
+            echo "- paquet du moteur : ${{ steps.paquet.outcome }}"
+            echo "- app + moteur : ${{ steps.app.outcome }}"
+            for f in paquet app; do
+              echo "### $f"; echo '```'; grep -E "error|warning: |Executed|passed|failed" "$RUNNER_TEMP/$f.txt" 2>/dev/null | head -80; echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.puce }}
+          path: ${{ runner.temp }}/*.txt
