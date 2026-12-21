@@ -143,8 +143,28 @@ jobs:
           L="$RUNNER_TEMP/sherpa/sherpa_onnx/lib"
           swiftc -O -target ${{ matrix.puce }}-apple-macos13.0 -module-name Orso \
             -I moteur/Sources/CSherpa -L "$L" -lsherpa-onnx-c-api \
-            mac/*.swift moteur/Sources/OrsoMoteur/*.swift -o "$RUNNER_TEMP/Orso" 2>&1 | tee "$RUNNER_TEMP/app.txt"
+            mac/*.swift moteur/Sources/OrsoMoteur/*.swift moteur/Sources/OrsoMoteur/*/*.swift -o "$RUNNER_TEMP/Orso" 2>&1 | tee "$RUNNER_TEMP/app.txt"
           test "${PIPESTATUS[0]}" = 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: reseau/go.mod
+          cache-dependency-path: reseau/go.sum
+      - name: Réseau Tailscale en bibliothèque liée dans l'app
+        id: reseau
+        continue-on-error: true
+        run: |
+          GA=$([ ${{ matrix.puce }} = arm64 ] && echo arm64 || echo amd64)
+          R="$RUNNER_TEMP/reseau"; mkdir -p "$R"
+          ( cd reseau && CGO_ENABLED=1 GOOS=darwin GOARCH=$GA CC="clang -arch ${{ matrix.puce }} -mmacosx-version-min=13.0" \
+              go build -buildmode=c-archive -trimpath -ldflags "-s -w" -o "$R/libreseau.a" . ) 2>&1 | tee "$RUNNER_TEMP/reseau.txt"
+          printf 'module CReseau {\n  header "%s/libreseau.h"\n  link "reseau"\n  export *\n}\n' "$R" > "$R/module.modulemap"
+          L="$RUNNER_TEMP/sherpa/sherpa_onnx/lib"
+          swiftc -O -target ${{ matrix.puce }}-apple-macos13.0 -module-name Orso \
+            -I moteur/Sources/CSherpa -I "$R" -L "$L" -L "$R" -lsherpa-onnx-c-api \
+            -Xlinker -framework -Xlinker CoreFoundation -Xlinker -framework -Xlinker Security -Xlinker -lresolv \
+            mac/*.swift moteur/Sources/OrsoMoteur/*.swift moteur/Sources/OrsoMoteur/*/*.swift -o "$RUNNER_TEMP/OrsoComplet" 2>&1 | tee -a "$RUNNER_TEMP/reseau.txt"
+          test "${PIPESTATUS[0]}" = 0
+          ls -lh "$RUNNER_TEMP/OrsoComplet"
       - name: Résumé
         if: always()
         run: |
@@ -152,7 +172,8 @@ jobs:
             echo "## ${{ matrix.puce }}"
             echo "- paquet du moteur : ${{ steps.paquet.outcome }}"
             echo "- app + moteur : ${{ steps.app.outcome }}"
-            for f in paquet app; do
+            echo "- app + moteur + réseau lié : ${{ steps.reseau.outcome }}"
+            for f in paquet app reseau; do
               echo "### $f"; echo '```'; grep -E "error|warning: |Executed|passed|failed" "$RUNNER_TEMP/$f.txt" 2>/dev/null | head -80; echo '```'
             done
           } >> "$GITHUB_STEP_SUMMARY"

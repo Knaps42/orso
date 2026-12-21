@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/tailcfg"
@@ -35,9 +36,10 @@ type etat struct {
 }
 
 var (
-	mu     sync.Mutex
-	actuel etat
-	sortie string
+	serveurActuel atomic.Pointer[tsnet.Server]
+	mu            sync.Mutex
+	actuel        etat
+	sortie        string
 )
 
 func ecrire(maj func(*etat)) {
@@ -57,7 +59,7 @@ func main() {
 	port := flag.Int("port", 8765, "port local de Pilote")
 	nom := flag.String("nom", "orso", "nom de cet appareil sur le réseau privé")
 	gardeStdin := flag.Bool("garde-stdin", false, "s'arrêter quand l'app ferme l'entrée standard (app quittée ou tuée)")
-	flag.StringVar(&sortie, "etat", "", "fichier JSON d'état")
+	etatFichier := flag.String("etat", "", "fichier JSON d'état")
 	flag.Parse()
 	if *gardeStdin {
 		go func() {
@@ -65,21 +67,31 @@ func main() {
 			os.Exit(0)
 		}()
 	}
-	if *dossier == "" || sortie == "" {
+	if *dossier == "" || *etatFichier == "" {
 		log.Fatal("il faut --dossier et --etat")
 	}
-	os.MkdirAll(*dossier, 0o700)
+	if err := lancer(*dossier, *etatFichier, *port, *nom); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// lancer démarre le réseau privé et sert Orso dessus ; ne rend la main qu'en cas d'erreur de démarrage.
+// Utilisé par le programme autonome (main) et par la bibliothèque intégrée à l'app (bibliotheque.go).
+func lancer(dossier, etatFichier string, port int, nom string) error {
+	sortie = etatFichier
+	os.MkdirAll(dossier, 0o700)
 	os.MkdirAll(filepath.Dir(sortie), 0o700)
 
-	s := &tsnet.Server{Dir: *dossier, Hostname: *nom, Logf: func(string, ...any) {}, UserLogf: func(string, ...any) {}}
+	s := &tsnet.Server{Dir: dossier, Hostname: nom, Logf: func(string, ...any) {}, UserLogf: func(string, ...any) {}}
+	serveurActuel.Store(s)
 	defer s.Close()
 	if err := s.Start(); err != nil {
 		ecrire(func(e *etat) { e.Etat, e.Souci = "Erreur", "démarrage du réseau privé : "+err.Error() })
-		log.Fatal(err)
+		return err
 	}
 	lc, err := s.LocalClient()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	// état, une fois par seconde : le lien de connexion apparaît, puis l'adresse
@@ -100,7 +112,7 @@ func main() {
 		}
 	}()
 
-	cible, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", *port))
+	cible, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	proxy := httputil.NewSingleHostReverseProxy(cible)
 	proxy.FlushInterval = -1 // flux vidéo et voix : rien en attente
 
