@@ -1,0 +1,71 @@
+import XCTest
+@testable import OrsoMoteur
+
+final class AttentionTests: XCTestCase {
+    func pourMoi(_ t: String) -> Bool { Attention(nom: "Orso").analyser(t).pourMoi }
+
+    func testQuestionsAdressees() {
+        for t in ["Orsault, m'entends-tu?", "Orso, m'entends-tu ?", "Orso tu m'entends ?", "Orso, tu es là ?",
+                  "Orsot ouvre la calculette", "Orsaud, ouvre Safari", "Dis Orso, mets de la musique", "Ouvre Safari, Orso"] {
+            XCTAssertTrue(pourMoi(t), t)
+        }
+    }
+    func testOnParleDeLui() {
+        for t in ["Orso est sympa", "Orso m'a dit non", "Orso il est lent"] { XCTAssertFalse(pourMoi(t), t) }
+    }
+    func testSansNomHorsConversation() {
+        for t in ["Par seulement tant plus.", "Spicers.", "Alors comme une histoire d'amour", "Tu viens manger ce soir ?"] {
+            XCTAssertFalse(pourMoi(t), t)
+        }
+    }
+    func testFormulationsNaturelles() {
+        for t in ["J'aimerais que tu ouvres Safari", "Je voudrais que tu lances la calculette", "Est-ce que tu pourrais ouvrir Safari",
+                  "Il faudrait que tu mettes le son un peu plus fort", "J'ai besoin que tu recherches mon dernier document",
+                  "Aide-moi à trouver le fichier", "Connecte-toi"] {
+            XCTAssertTrue(pourMoi(t), t)
+        }
+    }
+    /// Le défaut du 21/12 : pendant la partie d'échecs, « Tu dois jouer vite » était jeté.
+    func testConversationOuverteToutPasse() {
+        let a = Attention(nom: "Orso")
+        XCTAssertTrue(a.analyser("Orso, lance une partie d'échecs").pourMoi)
+        for t in ["Tu dois jouer vite.", "Qu'est-ce qui n'est pas clair avec tu dois jouer vite", "Moins d'une seconde par coup.",
+                  "Oublie pas que c'est une 3-2", "Que tu le fermes"] {
+            let r = a.analyser(t)
+            XCTAssertTrue(r.pourMoi, t)
+            XCTAssertFalse(r.nomme, t)
+        }
+    }
+    func testTacheEnCoursGardeLaConversation() {
+        var t: TimeInterval = 0
+        let a = Attention(nom: "Orso"); a.horloge = { t }
+        XCTAssertTrue(a.analyser("Orso, ouvre Safari").pourMoi)
+        t = 500
+        XCTAssertFalse(a.analyser("Tu dois jouer vite").pourMoi)      // conversation expirée
+        a.occupe = true
+        XCTAssertTrue(a.analyser("Tu dois jouer vite").pourMoi)       // mais une tâche tourne : c'est pour Orso
+    }
+    func testFinDeConversation() {
+        let a = Attention(nom: "Orso")
+        XCTAssertTrue(a.analyser("Orso").pourMoi)
+        XCTAssertFalse(a.analyser("ne m'écoute plus").pourMoi)
+        XCTAssertFalse(a.enSession)
+        a.ouvrirSession()
+        XCTAssertFalse(a.analyser("Orso, arrête de m'écouter").pourMoi)
+        XCTAssertFalse(a.enSession)
+    }
+    func testNomRetireDeLaPhrase() {
+        XCTAssertEqual(Attention(nom: "Orso").analyser("Orsault, ouvre Safari.").phrase, "ouvre Safari")
+        XCTAssertEqual(Attention(nom: "Orso").analyser("Ouvre Safari, Orso").phrase, "Ouvre Safari")
+    }
+    func testTexte() {
+        XCTAssertEqual(simple("  Écoute-MOI… bien ! "), "ecoute-moi… bien")
+        XCTAssertEqual(prononciation("Orsault"), "orso")
+        XCTAssertEqual(prononciation("Orceau"), "orso")
+        XCTAssertNotEqual(prononciation("Orsay"), "orso")
+        XCTAssertTrue(phraseInachevee("J'aimerais que tu ouvres le site de"))
+        XCTAssertFalse(phraseInachevee("Ouvre le site de la météo."))
+        XCTAssertTrue(estArret("Stop stop"))
+        XCTAssertFalse(lisible("У"))
+    }
+}

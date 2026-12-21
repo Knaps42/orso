@@ -1,0 +1,109 @@
+import Foundation
+
+/// Décide si une phrase s'adresse à Orso.
+///
+/// Règle (corrige le défaut constaté le 21/12 : il fallait redire « Orso » à chaque phrase) :
+/// - hors conversation : il faut le nom (« Orso, … » ou « …, Orso »), ou une demande claire faite à
+///   l'ordinateur (« ouvre Netflix ») ; l'un ou l'autre ouvre la conversation ;
+/// - conversation ouverte : TOUTE phrase passe, sans nom ni formule de commande, et prolonge la
+///   conversation. L'empreinte vocale ne filtre plus les phrases ; elle sert seulement à rendre un
+///   « oui » sûr et à écarter une autre voix quand ta voix est connue (voir Oreille).
+/// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après.
+public final class Attention {
+    public static let SESSION: TimeInterval = 180
+
+    let cible: String
+    let variantes: Set<String>
+    public var horloge: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    public private(set) var finSession: TimeInterval = 0
+    /// Une tâche est en cours : tout ce que tu dis est pour Orso (correction, ajout, « stop »).
+    public var occupe = false
+
+    public init(nom: String = "Orso") {
+        let n = simple(nom)
+        cible = prononciation(n)
+        variantes = [n]
+    }
+
+    public func ouvrirSession(_ secondes: TimeInterval = SESSION) {
+        finSession = max(finSession, horloge() + secondes)
+    }
+    public func fermerSession() { finSession = 0 }
+    public var enSession: Bool { occupe || horloge() < finSession }
+
+    func longueurNom(_ mots: ArraySlice<String>) -> Int {
+        guard let premier = mots.first else { return 0 }
+        if prononciation(premier) == cible || variantes.contains(simple(premier)) { return 1 }
+        if mots.count > 1, prononciation(premier + mots[mots.index(after: mots.startIndex)]) == cible { return 2 }
+        return 0
+    }
+
+    /// (mots à retirer au début, reste simplifié) si la phrase commence par le nom, sinon nil.
+    public func couper(_ texte: String) -> (Int, String)? {
+        let mots = motsNets(texte)
+        var k = 0
+        while k < mots.count && AMORCES.contains(mots[k]) { k += 1 }
+        var n = longueurNom(mots[k...])
+        // liaison après l'amorce : « dit Rorso », « dis Zorso »
+        if n == 0, k > 0, k < mots.count, let c = mots[k].first, "rtz".contains(c),
+           prononciation(String(mots[k].dropFirst())) == cible { n = 1 }
+        guard n > 0 else { return nil }
+        let reste = mots[(k + n)...].joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
+        return (k + n, reste)
+    }
+
+    public struct Avis: Equatable {
+        public var pourMoi: Bool
+        public var phrase: String
+        public var nomme: Bool
+        public var finSession = false
+    }
+
+    public func analyser(_ texte: String) -> Avis {
+        let brut = texte.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = simple(brut)
+        let net = brut.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        if FINS_DE_SESSION.contains(s) {
+            fermerSession()
+            return Avis(pourMoi: false, phrase: "", nomme: false, finSession: true)
+        }
+        if let (k, reste) = couper(brut) {
+            if FINS_DE_SESSION.contains(simple(reste)) {
+                fermerSession()
+                return Avis(pourMoi: false, phrase: "", nomme: true, finSession: true)
+            }
+            if reste.isEmpty {                  // « Orso ? » seul : il répond présent, la conversation s'ouvre
+                ouvrirSession()
+                return Avis(pourMoi: true, phrase: "", nomme: true)
+            }
+            let question = brut.hasSuffix("?") || Motif(#"-(?:tu|vous)\b"#).trouve(reste)
+            if !enSession && TIERS.debut(reste) && !question
+                && !(reste.hasPrefix("tu ") || reste.hasPrefix("t'") || reste.hasPrefix("est-ce")) {
+                return Avis(pourMoi: false, phrase: "", nomme: true)     // « Orso est sympa » : on parle de lui
+            }
+            ouvrirSession()
+            let phrase = brut.split(separator: " ").dropFirst(k).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
+            return Avis(pourMoi: true, phrase: phrase, nomme: true)
+        }
+        let mots = motsNets(brut)
+        for n in [1, 2] where mots.count > n && longueurNom(mots[(mots.count - n)...]) == n {   // « …, Orso »
+            let avant = mots.dropLast(n).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
+            if ORDRE.debut(avant) || ORDI.debut(avant) || enSession {
+                ouvrirSession()
+                let phrase = brut.split(separator: " ").dropLast(n).joined(separator: " ")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
+                return Avis(pourMoi: true, phrase: phrase, nomme: true)
+            }
+        }
+        if enSession && !s.isEmpty {
+            ouvrirSession()
+            return Avis(pourMoi: true, phrase: net, nomme: false)
+        }
+        if ORDI.debut(s) && s.split(separator: " ").count <= 60 {
+            ouvrirSession()
+            return Avis(pourMoi: true, phrase: net, nomme: false)
+        }
+        return Avis(pourMoi: false, phrase: "", nomme: false)
+    }
+}
