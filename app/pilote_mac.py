@@ -2152,7 +2152,7 @@ class Pilote:
                         self.repondre(self.accord[0], False)
                     elif self.accord and oui:
                         # un accord à la voix exige une voix sûre : orbe touchée, ou voix reconnue
-                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix is None):
+                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix_mac is None):
                             # micro du Mac, voix pas encore apprise : on accepte le « oui » de la personne devant le Mac
                             self.repondre(self.accord[0], True)
                         else:
@@ -2175,7 +2175,7 @@ class Pilote:
                     son("Tink")     # pas de baisse du son ici : l'annulation d'écho s'en charge, et « monte le son » doit rester juste
 
     async def micro_mac(self, source=None):
-        """Le micro du Mac, en mains libres (« Orso, … », ta voix seulement). Se tait quand le téléphone écoute
+        """Le micro du Mac, en écoute mains libres continue. Se tait quand le téléphone écoute
         ou quand le Mac parle, pour ne pas s'entendre lui-même. `source` : le son envoyé par l'app Orso
         (micro d'Apple avec annulation d'écho, 16 kHz mono) ; sinon le micro est ouvert ici."""
         loop, propre = asyncio.get_running_loop(), asyncio.Queue(maxsize=100)
@@ -2195,6 +2195,8 @@ class Pilote:
             flux = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=recu)
             flux.start()
             log.info("micro du Mac ouvert")
+        if self.oreille:
+            self.oreille.mac = True       # profil vocal et chemin audio du micro Mac
         sortie = SortieMac(self)
         ecoute, muet, verifie = asyncio.ensure_future(self.ecouter(sortie, propre)), 0, False
         try:

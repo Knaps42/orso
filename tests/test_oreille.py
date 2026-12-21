@@ -1,4 +1,4 @@
-"""Phrases réelles entendues chez l'utilisateur : le nom d'appel et le filtre « on parle de lui » (journal du 21/12)."""
+"""Tests des formulations naturelles et de la conversation mains libres."""
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +23,33 @@ class TestNomDAppel(unittest.TestCase):
     def test_sans_nom_hors_conversation(self):
         for t in ("Par seulement tant plus.", "Spicers.", "Alors comme une histoire d'amour"):
             self.assertFalse(self.pour_moi(t), t)
+
+    def test_formulations_naturelles_sans_nom(self):
+        for t in (
+            "J'aimerais que tu ouvres Safari",
+            "Je voudrais que tu lances la calculette",
+            "Est-ce que tu pourrais ouvrir Safari",
+            "Il faudrait que tu mettes le son un peu plus fort",
+            "J'ai besoin que tu recherches mon dernier document",
+            "Aide-moi à trouver le fichier",
+        ):
+            self.assertTrue(self.pour_moi(t), t)
+
+    def test_conversation_prolongee_sans_repetition_du_nom(self):
+        a = Attention("Orso")
+        self.assertTrue(a.analyser("Ouvre Safari")[0])
+        self.assertTrue(a.en_session())
+        self.assertTrue(a.analyser("Maintenant va sur le site que je t'ai indiqué puis cherche les horaires et compare les résultats")[0])
+        self.assertTrue(a.en_session())
+
+    def test_fin_de_conversation(self):
+        a = Attention("Orso")
+        self.assertTrue(a.analyser("Orso")[0])
+        self.assertFalse(a.analyser("ne m'écoute plus")[0])
+        self.assertFalse(a.en_session())
+        a.ouvrir_session()
+        self.assertFalse(a.analyser("arrête de m'écouter")[0])
+        self.assertFalse(a.en_session())
 
 
 if __name__ == "__main__":

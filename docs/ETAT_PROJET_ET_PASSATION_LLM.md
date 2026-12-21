@@ -236,6 +236,16 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Tests : aucun test logiciel exécuté ; modification documentaire uniquement.
 - Prochaine action : auditer la CI en échec et cartographier le flux agent complet, puis consigner les preuves.
 
+### 2026-12-21 — première tranche mains libres continue
+- Agent/LLM : ChatGPT.
+- Branche : `feat/continuous-voice-v1`, basée sur `077213b`.
+- Objectif : supprimer la répétition du nom d'appel, raccourcir l'attente de fin de phrase et éviter les calculs vocaux inutiles sur le micro Mac.
+- Changements : session portée à 3 minutes et prolongée à chaque échange ; commandes sans nom acceptant davantage de formulations naturelles ; phrases longues autorisées pendant une session ; commande explicite de fin d'écoute ; VAD avec 0,35 s de silence au lieu de 0,55 s ; empreinte vocale chargée à la demande ; profils vocaux Mac et téléphone séparés ; mesure du temps de transcription et du RTF dans le journal local ; texte de bienvenue corrigé.
+- Fichiers : `app/oreille.py`, `app/pilote_mac.py`, `tests/test_oreille.py`, `mac/bienvenue.swift`.
+- Tests : à exécuter en CI après commit ; aucun résultat déclaré à ce stade.
+- Limites : Parakeet reste un moteur hors ligne, donc la transcription finale attend encore la fin de la phrase ; cette tranche améliore la logique d'écoute et supprime des calculs inutiles, mais ne prouve pas une activation à 300 ms ni une qualité parfaite. Une évaluation audio sur le vrai Mac reste indispensable.
+- Prochaine étape : mesurer sur le Mac le délai de transcription et les taux de déclenchement ; ensuite comparer un détecteur de mot d'appel indépendant avant de remplacer le moteur ASR.
+
 ### Modèle d'entrée à copier
 ```markdown
 ### AAAA-MM-JJ — titre court
