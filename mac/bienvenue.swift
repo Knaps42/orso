@@ -29,6 +29,9 @@ final class EtatOrso: ObservableObject {
     var revenir: (() -> Void)?          // ramène la fenêtre devant dès qu'une étape est faite
 
     var ecranDemande = false
+    var reglagesOuvertsLe: Date?       // Réglages Système ouverts par Orso : refermés dès que l'autorisation arrive
+    var quandPret: (() -> Void)?       // tout l'essentiel est là : la fenêtre se referme seule
+    private var etaitPret = false
     var essentiel: Bool { moteur && micro && accessibilite && claudeConnecte && voix }      // l'écran est un plus
 
     func demarrer() {
@@ -52,7 +55,7 @@ final class EtatOrso: ObservableObject {
         // la dictée d'Apple n'est demandée que si elle reste sur ce Mac (Apple silicon) ; sinon le micro suffit
         micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && (Ecoute.autorisee || !Ecoute.dicteeLocaleApple)
         accessibilite = AXIsProcessTrusted()
-        if (micro && !avant.0) || (accessibilite && !avant.1) { revenir?() }
+        if (micro && !avant.0) || (accessibilite && !avant.1) { fermerReglages(); revenir?() }
         guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/mac/etat") else { appliquer(nil); return }
         var r = URLRequest(url: url, timeoutInterval: 5)
         r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
@@ -70,7 +73,7 @@ final class EtatOrso: ObservableObject {
         moteur = true
         let ecranAvant = ecran
         ecran = e["ecran"] as? Bool ?? false
-        if ecran && !ecranAvant { revenir?() }
+        if ecran && !ecranAvant { fermerReglages(); revenir?() }
         relancer = e["relancer"] as? Bool ?? false
         claudeInstalle = e["claude_installe"] as? Bool ?? false
         claudeConnecte = e["claude_connecte"] as? Bool ?? false
@@ -87,6 +90,9 @@ final class EtatOrso: ObservableObject {
             voixDemandee = true
             agir("voix")
         }
+        let complet = essentiel && ecran
+        if complet && !etaitPret { quandPret?() }
+        etaitPret = complet
         // macOS n'applique l'autorisation d'écran qu'après une relance : on la fait pour toi
         if relancer && ecran {
             relancer = false
@@ -118,6 +124,7 @@ final class EtatOrso: ObservableObject {
         }
         if st == .denied || st == .restricted || (Ecoute.dicteeLocaleApple && SFSpeechRecognizer.authorizationStatus() == .denied) {     // refusé une fois : macOS ne redemande plus, on ouvre le bon réglage
             let volet = st == .authorized ? "Privacy_SpeechRecognition" : "Privacy_Microphone"
+            reglagesOuvertsLe = Date()
             if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(volet)") {
                 NSWorkspace.shared.open(u)
             }
@@ -130,12 +137,23 @@ final class EtatOrso: ObservableObject {
         }
     }
 
+    /// Referme Réglages Système si c'est Orso qui l'a ouvert (dans le quart d'heure) : tu n'as rien à fermer.
+    func fermerReglages() {
+        guard let d = reglagesOuvertsLe, Date().timeIntervalSince(d) < 900 else { return }
+        reglagesOuvertsLe = nil
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences") {
+            app.terminate()
+        }
+    }
+
     func demanderAccessibilite() {
+        reglagesOuvertsLe = Date()
         let cle = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([cle: true] as CFDictionary)
     }
 
     func demanderEcran() {
+        reglagesOuvertsLe = Date()
         if !ecranDemande {
             ecranDemande = true
             _ = CGRequestScreenCaptureAccess()      // pop-up de macOS
@@ -150,6 +168,35 @@ final class EtatOrso: ObservableObject {
     }
 }
 
+/// Fond en verre dépoli de macOS derrière la fenêtre.
+struct Verre: NSViewRepresentable {
+    var materiau: NSVisualEffectView.Material = .hudWindow
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = materiau
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
+
+/// Bouton en capsule dégradée, comme la bulle d'Orso.
+struct BoutonOrso: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .foregroundColor(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.45, green: 0.36, blue: 1),
+                                                               Color(red: 0.16, green: 0.68, blue: 1)],
+                                                      startPoint: .leading, endPoint: .trailing)))
+            .shadow(color: Color(red: 0.4, green: 0.4, blue: 1).opacity(0.45), radius: 8, y: 2)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
 struct Etape: View {
     let fait: Bool
     let titre: String
@@ -158,20 +205,31 @@ struct Etape: View {
     var action: () -> Void = {}
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: fait ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 22))
-                .foregroundColor(fait ? .green : .secondary)
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle().fill(fait ? Color.green.opacity(0.22) : Color.white.opacity(0.08)).frame(width: 30, height: 30)
+                Image(systemName: fait ? "checkmark" : "circle.dotted")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(fait ? .green : .white.opacity(0.55))
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.6), value: fait)
             VStack(alignment: .leading, spacing: 3) {
-                Text(titre).font(.headline)
-                Text(detail).font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(titre).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundColor(.white)
+                Text(detail).font(.system(size: 12)).foregroundColor(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if !fait, let b = bouton {
-                Button(b, action: action).buttonStyle(.borderedProminent).controlSize(.large)
+                Button(b, action: action).buttonStyle(BoutonOrso())
             }
         }
-        .padding(.vertical, 6)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Color.white.opacity(fait ? 0.035 : 0.07))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)))
+        .opacity(fait ? 0.75 : 1)
+        .animation(.easeInOut(duration: 0.3), value: fait)
     }
 }
 
@@ -190,69 +248,100 @@ struct Bienvenue: View {
     @ObservedObject var etat: EtatOrso
     var fermer: () -> Void
 
+    struct Pas { let titre: String; let detail: String; let bouton: String?; let action: () -> Void }
+
+    /// La seule étape à faire maintenant (les autres n'encombrent pas l'écran).
+    var prochaine: Pas? {
+        if !etat.micro {
+            return Pas(titre: "T'entendre", detail: "Clique « OK » dans la fenêtre de macOS. Ta voix reste sur ce Mac.",
+                       bouton: "Autoriser le micro", action: etat.demanderMicro)
+        }
+        if !etat.accessibilite {
+            return Pas(titre: "Agir pour toi",
+                       detail: "Active l'interrupteur d'Orso dans la fenêtre de macOS. Elle se referme toute seule ensuite.",
+                       bouton: "Autoriser", action: etat.demanderAccessibilite)
+        }
+        if !etat.claudeConnecte {
+            return Pas(titre: "Ton compte Claude",
+                       detail: etat.claudeAvance ?? (etat.claudeInstalle ? "Connecte-toi sur la page officielle d'Anthropic."
+                                                                        : "J'installe l'outil officiel d'Anthropic, puis tu te connectes."),
+                       bouton: etat.claudeAvance == nil ? (etat.claudeInstalle ? "Se connecter" : "Installer") : nil,
+                       action: { etat.agir("claude") })
+        }
+        if !etat.ecran {
+            return Pas(titre: "Voir l'écran", detail: etat.relancer ? "Reçu, je me relance…"
+                       : "Active l'interrupteur d'Orso : il pourra voir ce qu'il fait. La fenêtre se referme toute seule.",
+                       bouton: "Autoriser", action: etat.demanderEcran)
+        }
+        return nil
+    }
+
+    var faites: Int { [etat.micro, etat.accessibilite, etat.claudeConnecte, etat.ecran].filter { $0 }.count }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Salut, moi c'est Orso.").font(.title2).bold()
-                    Text(etat.essentiel ? "Tout est prêt. Dis « Orso, … » et je m'en occupe."
-                                        : "Quelques clics et on y va. Chaque étape se coche toute seule.")
-                        .foregroundColor(.secondary)
+                    Text(prochaine == nil ? "Orso est prêt" : "Installer Orso")
+                        .font(.system(size: 17, weight: .bold, design: .rounded)).foregroundColor(.white)
+                    Text(prochaine == nil ? "Apprends ma voix une fois, puis parle-moi naturellement sans répéter mon nom." : "Étape \(min(faites + 1, 4)) sur 4")
+                        .font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
                 }
-            }
-            .padding(.bottom, 14)
-            Group {
-            if !etat.moteur {
-                HStack { ProgressView().controlSize(.small); Text("Je démarre…").foregroundColor(.secondary) }
-                    .padding(.bottom, 8)
-            }
-            Divider()
-            Etape(fait: etat.micro, titre: "T'entendre",
-                  detail: "Une fenêtre de macOS : clique « OK ». Ta voix est comprise sur ce Mac et n'en sort jamais, rien à télécharger.",
-                  bouton: "Autoriser", action: etat.demanderMicro)
-            Divider()
-            Etape(fait: etat.accessibilite, titre: "Cliquer et taper pour toi",
-                  detail: "Les Réglages s'ouvrent à côté : active l'interrupteur d'Orso, c'est tout. Cette fenêtre reste là et se coche toute seule. (Apple impose ce geste à toutes les apps de ce genre.)",
-                  bouton: "Autoriser", action: etat.demanderAccessibilite)
-            Divider()
-            Etape(fait: etat.ecran, titre: "Voir l'écran (pour le suivre en direct sur l'iPhone)",
-                  detail: etat.relancer ? "Reçu. Je me relance tout seul…"
-                                        : "Même principe : active l'interrupteur d'Orso. Je me relance tout seul ensuite.",
-                  bouton: "Autoriser", action: etat.demanderEcran)
-            Divider()
-            }
-            Group {
-            Etape(fait: etat.claudeConnecte, titre: "Mon cerveau : ton compte Claude",
-                  detail: etat.claudeAvance ?? (etat.claudeInstalle
-                      ? "Connecte-toi avec ton propre compte Claude dans la page officielle d'Anthropic."
-                      : "J'installe Claude Code, l'outil officiel d'Anthropic, puis tu te connectes avec ton compte."),
-                  bouton: etat.claudeAvance == nil ? (etat.claudeInstalle ? "Se connecter" : "Installer") : nil,
-                  action: { etat.agir("claude") })
-            Divider()
-            if etat.lien != nil || etat.connexion != nil || !etat.souci.isEmpty {
-                Etape(fait: etat.telephones > 0, titre: "Ton iPhone (facultatif)",
-                      detail: etat.connexion != nil
-                          ? "Connecte Orso à ton compte Tailscale, le même que dans l'app Tailscale de l'iPhone."
-                          : (etat.lien != nil ? "Scanne ce code avec l'appareil photo de l'iPhone." : etat.souci),
-                      bouton: etat.connexion != nil ? "Se connecter" : (etat.lien == nil && etat.souci.contains("HTTPS") ? "Ouvrir le réglage" : nil),
-                      action: { etat.agir(etat.connexion != nil ? "tailscale" : "https") })
-                if let l = etat.lien, etat.telephones == 0, let img = codeQR(l) {
-                    HStack { Spacer(); Image(nsImage: img).interpolation(.none).resizable().frame(width: 170, height: 170); Spacer() }
-                        .padding(.bottom, 6)
-                }
-            }
-            }
-            Spacer(minLength: 10)
-            HStack {
-                Text("« Orso, apprends ma voix » : il n'obéira plus qu'à toi.").font(.footnote).foregroundColor(.secondary)
                 Spacer()
-                Button(etat.essentiel ? "C'est parti" : "Plus tard", action: fermer).keyboardShortcut(.defaultAction)
+                HStack(spacing: 5) {
+                    ForEach(0..<4, id: \.self) { i in
+                        Capsule().fill(i < faites ? AnyShapeStyle(LinearGradient(colors: [.purple, .cyan], startPoint: .leading, endPoint: .trailing))
+                                                  : AnyShapeStyle(Color.white.opacity(0.15)))
+                            .frame(width: i == faites ? 18 : 8, height: 6)
+                    }
+                }
+                .animation(.spring(response: 0.4, dampingFraction: 0.75), value: faites)
+            }
+            if !etat.moteur {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Je démarre…").foregroundColor(.white.opacity(0.6)) }
+            } else if let p = prochaine {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(p.titre).font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundColor(.white)
+                    Text(p.detail).font(.system(size: 13)).foregroundColor(.white.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let b = p.bouton {
+                        HStack { Spacer(); Button(b, action: p.action).buttonStyle(BoutonOrso()) }
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+                .id(p.titre)
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                        removal: .move(edge: .leading).combined(with: .opacity)))
+            } else if let l = etat.lien, etat.telephones == 0, let img = codeQR(l) {
+                HStack(spacing: 14) {
+                    Image(nsImage: img).interpolation(.none).resizable().frame(width: 120, height: 120)
+                        .padding(8).background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Ton iPhone (facultatif)").font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        Text("Scanne ce code avec l'appareil photo de l'iPhone pour piloter ce Mac à distance.")
+                            .font(.system(size: 12)).foregroundColor(.white.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(prochaine == nil ? "Fermer" : "Plus tard", action: fermer)
+                    .buttonStyle(.plain).foregroundColor(.white.opacity(0.55)).font(.system(size: 12))
             }
         }
-        .padding(22)
-        .frame(width: 560)
+        .padding(.horizontal, 20).padding(.top, 30).padding(.bottom, 14)
+        .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: prochaine?.titre)
+        .background(ZStack {
+            Verre()
+            LinearGradient(colors: [Color(red: 0.27, green: 0.18, blue: 0.62).opacity(0.30), .clear,
+                                    Color(red: 0.05, green: 0.45, blue: 0.7).opacity(0.22)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        }.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -262,9 +351,15 @@ final class FenetreBienvenue: NSObject, NSWindowDelegate {
 
     func montrer() {
         if fenetre == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 600),
-                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260),
+                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Orso"
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isMovableByWindowBackground = true
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.appearance = NSAppearance(named: .darkAqua)
             w.isReleasedWhenClosed = false
             w.delegate = self
             let h = NSHostingView(rootView: Bienvenue(etat: etat, fermer: { [weak w] in w?.close() }))
@@ -277,6 +372,16 @@ final class FenetreBienvenue: NSObject, NSWindowDelegate {
                 w.center()
             }
             fenetre = w
+            // tout est autorisé : « Orso est prêt » s'affiche un instant, puis la fenêtre s'efface toute seule
+            etat.quandPret = { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    guard let w = self?.fenetre, w.isVisible else { return }
+                    NSAnimationContext.runAnimationGroup({ ctx in
+                        ctx.duration = 0.35
+                        w.animator().alphaValue = 0
+                    }, completionHandler: { w.close(); w.alphaValue = 1 })
+                }
+            }
             etat.revenir = { [weak self] in
                 NSSound(named: "Glass")?.play()
                 NSApp.activate(ignoringOtherApps: true)

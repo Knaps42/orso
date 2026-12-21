@@ -307,12 +307,20 @@ class VoyantMac:
     """Le voyant à l'écran du Mac (voyant.py) et la voix du Mac (say). Sans effet hors Mac."""
 
     def __init__(self):
-        self.p, self.voix, self.parole = None, None, None
+        self.p, self.voix, self.parole, self.udp = None, None, None, None
         if not MAC:
             return
+        app = os.environ.get("ORSO_VOYANT", "")
+        if app.startswith("app:"):         # l'app Orso dessine la bulle elle-même (déplaçable, animée)
+            import socket
+            self.udp = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM), ("127.0.0.1", int(app[4:])))
         try:
+            if self.udp:
+                raise StopIteration
             self.p = subprocess.Popen([sys.executable, str(Path(__file__).with_name("voyant.py"))], stdin=subprocess.PIPE,
                                       stdout=subprocess.DEVNULL, stderr=open(DOSSIER / "voyant.log", "ab"), text=True)
+        except StopIteration:
+            pass
         except Exception:
             log.exception("voyant")
         self.voix_fr = []
@@ -346,6 +354,12 @@ class VoyantMac:
         return self.voix
 
     def envoyer(self, **m):
+        if getattr(self, "udp", None):
+            try:
+                self.udp[0].sendto(json.dumps(m, ensure_ascii=False).encode()[:60000], self.udp[1])
+            except OSError:
+                pass
+            return
         if not self.p or self.p.poll() is not None:
             return
         try:
@@ -1056,6 +1070,23 @@ def phrase_courte(texte, limite=90):
     return t
 
 
+def reponse_immediate(s):
+    """Réponses instantanées, sans IA, aux phrases de présence et de politesse (texte déjà simplifié)."""
+    s = re.sub(r"[ ,.!?]+$", "", re.sub(r"^(?:orso|euh|alors|bon|dis|dis-moi)[ ,]+", "", s)).strip()
+    if re.fullmatch(r"(?:est-ce que )?(?:tu m'entends|tu m'entends bien|m'entends-tu|tu es la|t'es la|es-tu la|t'es la orso|"
+                    r"tu m'ecoutes|tu es reveille|y a quelqu'un)", s):
+        return "Oui, je t'entends. Vas-y."
+    if re.fullmatch(r"(?:merci|merci beaucoup|merci bien|super merci|parfait merci|c'est parfait|nickel|top)", s):
+        return "Avec plaisir."
+    if re.fullmatch(r"(?:salut|coucou|bonjour|bonsoir|hello|yo)", s):
+        return "Salut ! Je t'écoute."
+    if re.fullmatch(r"(?:ca va|comment ca va|tu vas bien|ca roule)", s):
+        return "Nickel. Et toi, je fais quoi ?"
+    if re.fullmatch(r"(?:qui es-tu|t'es qui|tu es qui|c'est quoi ton nom|comment tu t'appelles)", s):
+        return "Orso, ton assistant sur ce Mac."
+    return None
+
+
 def comprendre(phrase):
     """Traduit une phrase en (sorte, valeur), ou None. Aucune commande système libre."""
     brut = nettoyer(phrase).replace("\u2019", "'")
@@ -1317,6 +1348,11 @@ class Pilote:
     async def dire(self, qui, texte):
         self.dits = getattr(self, "dits", 0) + 1       # compteur : la réponse vocale de Siri prend ce qui suit sa phrase
         self.histoire.append({"qui": qui, "texte": texte})
+        depuis = getattr(self, "ordre_le", 0)
+        if depuis and qui in ("claude", "action", "systeme", "fin"):
+            log.info("%s après %.1f s : %r", qui, time.monotonic() - depuis, texte[:160])
+            if qui in ("claude", "action"):
+                self.ordre_le = 0           # première réaction mesurée
         if self.test_en_cours:
             self.journal_essai.append({"t": round(time.monotonic() - self.essai_debut, 1), "qui": qui, "texte": texte})
         await self.diffuser(t="log", qui=qui, texte=texte)
@@ -1330,7 +1366,7 @@ class Pilote:
             self.derniere_reponse = texte
             court = phrase_courte(texte)
             if self.actif():
-                v.envoyer(etat="reflechit", texte=court)     # en cours : juste la pastille
+                v.envoyer(etat="reflechit", texte=court, sorte="pense")     # en cours : dans la carte d'état
             else:
                 v.envoyer(bulle=court, qui="claude")
             if (self.canal_voix == "mac" or not self.clients) and (self.voix_demandee or self.voix_toujours):
@@ -1342,7 +1378,7 @@ class Pilote:
         elif qui == "systeme":
             v.envoyer(bulle=phrase_courte(texte, 140), qui="systeme")
         elif qui == "toi":
-            v.envoyer(etat="reflechit", texte="« " + texte[:56] + " »")
+            v.envoyer(etat="reflechit", texte="« " + texte[:56] + " »", sorte="toi")
 
     def etat_voyant(self):
         if self.accord:
@@ -1397,6 +1433,10 @@ class Pilote:
             return await self.dire("systeme", "D'accord, je réponds par écrit.")
         self.voix_demandee = bool(QUESTION_ORALE.search(s))
         await self.dire("toi", texte)
+        vite = reponse_immediate(s)
+        if vite and not self.actif():
+            await self.dire("claude", vite)       # pas besoin d'une IA pour « tu m'entends ? »
+            return self.signaler()                # la carte d'état repasse au repos
         info = self.commande_interne(texte)
         if info:
             await self.publier_memoire()
@@ -2098,6 +2138,10 @@ class Pilote:
                     self.vider_main()
                     await self.arreter()
                 elif e["quoi"] == "ordre":
+                    # journal local (sur ce Mac uniquement) : ce qui a été compris et quand, pour corriger les erreurs
+                    # de transcription et mesurer la lenteur ; la réponse est chronométrée dans tache_finie
+                    log.info("ordre entendu : %r", e["texte"][:200])
+                    self.ordre_le = time.monotonic()
                     s = simplifier(e["texte"])
                     # réponse à une demande d'accord : « oui, vas-y », « non attends »…
                     # la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
@@ -2108,7 +2152,7 @@ class Pilote:
                         self.repondre(self.accord[0], False)
                     elif self.accord and oui:
                         # un accord à la voix exige une voix sûre : orbe touchée, ou voix reconnue
-                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix is None):
+                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix_mac is None):
                             # micro du Mac, voix pas encore apprise : on accepte le « oui » de la personne devant le Mac
                             self.repondre(self.accord[0], True)
                         else:
@@ -2131,7 +2175,7 @@ class Pilote:
                     son("Tink")     # pas de baisse du son ici : l'annulation d'écho s'en charge, et « monte le son » doit rester juste
 
     async def micro_mac(self, source=None):
-        """Le micro du Mac, en mains libres (« Orso, … », ta voix seulement). Se tait quand le téléphone écoute
+        """Le micro du Mac, en écoute mains libres continue. Se tait quand le téléphone écoute
         ou quand le Mac parle, pour ne pas s'entendre lui-même. `source` : le son envoyé par l'app Orso
         (micro d'Apple avec annulation d'écho, 16 kHz mono) ; sinon le micro est ouvert ici."""
         loop, propre = asyncio.get_running_loop(), asyncio.Queue(maxsize=100)
@@ -2151,6 +2195,8 @@ class Pilote:
             flux = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=recu)
             flux.start()
             log.info("micro du Mac ouvert")
+        if self.oreille:
+            self.oreille.mac = True       # profil vocal et chemin audio du micro Mac
         sortie = SortieMac(self)
         ecoute, muet, verifie = asyncio.ensure_future(self.ecouter(sortie, propre)), 0, False
         try:
@@ -2811,7 +2857,29 @@ def diagnostic():
             print(f"ECHEC {nom} : {type(e).__name__} : {e}")
 
 
+def app_remplacee():
+    """L'app Orso a été remplacée sur le disque (mise à jour posée sans toucher à l'écran) alors que l'ancienne
+    tourne encore : on le voit à la version du fichier Info.plist, différente de celle de l'app en mémoire
+    (ORSO_VERSION_APP, absente avant 0.45). Le moteur sort alors avec le code 76 : l'app se relance entière,
+    dans sa nouvelle version, sans fenêtre ni changement d'écran."""
+    if os.environ.get("ORSO_APP") != "1":
+        return False
+    try:
+        import plistlib
+        plist = Path(sys.executable).resolve()
+        while plist.name != "Contents" and plist != plist.parent:
+            plist = plist.parent
+        sur_disque = plistlib.loads((plist / "Info.plist").read_bytes()).get("CFBundleShortVersionString")
+    except Exception:
+        return False
+    en_memoire = os.environ.get("ORSO_VERSION_APP")
+    return bool(sur_disque) and sur_disque != en_memoire
+
+
 def main():
+    if app_remplacee():
+        log.info("nouvelle version d'Orso sur le disque : relance complète de l'app")
+        os._exit(76)
     a = argparse.ArgumentParser(description="Voir et piloter ce Mac depuis son téléphone")
     a.add_argument("--port", type=int, default=8765)
     a.add_argument("--modele", choices=("sonnet", "opus"), default="sonnet")

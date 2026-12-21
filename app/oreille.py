@@ -24,7 +24,7 @@ SEUIL_COURT = .42       # phrases plus courtes, et seulement dans un échange d�
 ARRETS = {"stop", "top", "sto", "сто", "стоп", "stoppe", "stopp", "stock", "stops", "c'est tout", "arrete", "arretes", "arrete tout", "arrete toi",
           "arrete-toi", "stop stop", "claude stop"}
 FENETRE = 10.0          # secondes pendant lesquelles on peut enchaîner sans redire le nom
-SESSION = 40          # secondes de silence avant que la conversation se referme
+SESSION = 180         # 3 minutes de silence ; une seule activation ouvre une vraie conversation
 
 
 def dossier_modeles(dossier):
@@ -80,16 +80,24 @@ ORDRE = re.compile(r"^(?:et |puis |ensuite |maintenant )*(?:ouvre (?!la porte|la
 # Une phrase de conversation (« tu viens ce soir ? », la vidéo, la musique) n'y ressemble pas et reste ignorée.
 ORDI = re.compile(
     r"^(?:(?:oui|ouais|ok|bon|alors|euh|et|vas-y|allez)[ ,]+)*"
-    r"(?:(?:est-ce que )?(?:tu peux|tu pourrais|peux-tu|pourrais-tu) )?"
-    r"(?:ouvre|ouvrir|ferme|fermer|quitte|lance|lancer|relance|mets(?! toi)|mettre|remets|coupe|monte|baisse|augmente|diminue|"
-    r"reprends|pause|cherche|recherche|va sur|aller sur|retourne|reviens|clique|appuie|tape|ecris|envoie|envoyer|reponds|"
-    r"lis-moi|affiche|montre-moi|agrandis|reduis|zoome|passe a|passe au|suivant|precedent|copie|colle|annule|supprime|efface|"
-    r"enregistre|sauvegarde|imprime|telecharge|joue|arrete la|arrete le|stoppe|range|trouve|ajoute|cree|programme|rappelle-moi)\b")
-
+    r"(?:(?:est-ce que )?(?:tu peux|tu pourrais|peux-tu|pourrais-tu|tu veux|tu voudrais) |"
+    r"(?:je veux que tu |je voudrais que tu |j'aimerais que tu |j'aimerais bien que tu |il faudrait que tu |"
+    r"j'ai besoin que tu |je souhaite que tu |aide-moi a |aide moi a ))?"
+    r"(?:ouvre|ouvres|ouvrir|ferme|fermes|fermer|quitte|quitter|lance|lances|lancer|relance|relances|"
+    r"mets|met|mettes|mettre|remets|remet|coupe|coupes|couper|monte|montes|monter|baisse|baisses|baisser|"
+    r"augmente|augmentes|augmenter|diminue|diminues|diminuer|reprends|reprendre|pause|cherche|cherches|chercher|"
+    r"recherche|recherches|rechercher|va sur|aller sur|retourne|reviens|clique|cliques|cliquer|appuie|appuies|appuyer|"
+    r"tape|tapes|taper|ecris|ecrives|ecrire|envoie|envoies|envoyer|reponds|repondes|repondre|lis-moi|affiche|affiches|"
+    r"afficher|montre-moi|montres|agrandis|agrandisses|agrandir|reduis|reduises|reduire|zoome|zoomes|zoomer|"
+    r"passe a|passe au|suivant|precedent|copie|copies|copier|colle|colles|coller|annule|annules|annuler|"
+    r"supprime|supprimes|supprimer|efface|effaces|effacer|enregistre|enregistres|enregistrer|sauvegarde|sauvegardes|"
+    r"sauvegarder|imprime|imprimes|imprimer|telecharge|telecharges|telecharger|joue|joues|jouer|arrete la|arrete le|"
+    r"stoppe|range|ranges|ranger|trouve|trouves|trouver|ajoute|ajoutes|ajouter|cree|crees|creer|programme|programmes|"
+    r"programmer|rappelle-moi|fais|faire|fais-moi)\b")
 
 # « Orso il est parti », « Orso est là » : on parle DE quelqu'un, pas À l'outil
 TIERS = re.compile(r"^(il|elle|ils|on|est|etait|sera|a|avait|aura|m'a|t'a|lui|et (?:moi|toi|lui|elle|sa|son)|"
-                   r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'|s'|ne |n'|c'est|son|sa|ses|aussi)\b")
+                   r"tu (?!peux|pourrais|sais|dois|vas (?:sur|dans|ouvrir|chercher))|qui|vient|va (?:bien|mieux|venir|arriver)|part|parle|dit|m'a |s'|ne |n'|c'est|son|sa|ses|aussi)\b")
 
 
 def prononciation(mot):
@@ -172,13 +180,20 @@ class Attention:
         """(adressé ?, phrase sans le nom d'appel)"""
         brut = texte.strip()
         s = simple(brut)
+        if s in {"ne m'ecoute plus", "arrete de m'ecouter", "fin de conversation", "tu peux dormir", "dors"}:
+            self.fermer_session()
+            return False, ""
         c = self.couper(brut)
         if c:
             k, reste = c
+            if simple(reste) in {"ne m'ecoute plus", "arrete de m'ecouter", "fin de conversation", "tu peux dormir", "dors"}:
+                self.fermer_session()
+                return False, ""
             if not reste:               # « Orso ? » tout seul : il répond présent et la conversation s'ouvre
                 self.ouvrir_session()
                 return True, ""
-            if TIERS.match(reste) and not reste.rstrip().endswith("?") and not reste.startswith(("tu ", "t'", "est-ce")):
+            question = brut.rstrip().endswith("?") or re.search(r"-(?:tu|vous)\b", reste)    # « Orso, m'entends-tu ? »
+            if TIERS.match(reste) and not question and not reste.startswith(("tu ", "t'", "est-ce")):
                 return False, ""        # « Orso est sympa » : on parle de lui, pas à lui
             self.ouvrir_session()
             return True, " ".join(brut.split()[k:]).strip(" ,.:!?")
@@ -193,8 +208,8 @@ class Attention:
             return True, brut.strip(" .!?")
         if time.monotonic() < self.jusqua and ORDRE.match(s):
             return True, brut.strip(" .!?")
-        if self.continu and ORDI.match(s) and len(s.split()) <= 16:
-            self.ouvrir_session(15)     # court : la suite (« non, l'autre ») passe, pas toute la conversation d'après
+        if self.continu and ORDI.match(s) and len(s.split()) <= 60:
+            self.ouvrir_session()       # pas de nom d'appel : conversation ouverte, prolongée à chaque échange
             return True, brut.strip(" .!?")
         return False, ""
 
@@ -218,21 +233,26 @@ class Oreille:
 
     def __init__(self, modeles, dossier, nom="Orso"):
         self.modeles, self.f = Path(modeles), Path(dossier) / "voix.json"
+        self.f_mac = Path(dossier) / "voix_mac.json"
         self.attention = Attention(nom)
         self.pret = False
-        self.voix = None
+        self.voix = self.voix_mac = None
         self.attend_accord = False      # une question « oui ou non ? » attend sa réponse
         self.mac = False                # le son vient du micro du Mac (sinon, du téléphone)
+        self.wakeword = None
+        self.wakeword_paused = False
+        self.seuil_reveil = .5
         self.notes = collections.deque(maxlen=8)    # ressemblance des dernières phrases, pour le diagnostic
         self.inscription = None
         self.direct = False         # orbe touchée : la phrase suivante est un ordre, sans nom ni contrôle de voix
         self.parle_depuis, self.partiel_le = None, 0.0
         self.en_retard, self.cout_partiel = False, .3      # le Mac traîne : les provisoires passent après la phrase
-        if self.f.exists():
-            try:
-                self.voix = json.loads(self.f.read_text())["empreinte"]
-            except (ValueError, KeyError):
-                pass
+        for attr, fichier in (("voix", self.f), ("voix_mac", self.f_mac)):
+            if fichier.exists():
+                try:
+                    setattr(self, attr, json.loads(fichier.read_text())["empreinte"])
+                except (OSError, ValueError, KeyError):
+                    pass
 
     def charger(self):
         if self.pret:
@@ -244,8 +264,26 @@ class Oreille:
         self.asr = so.OfflineRecognizer.from_transducer(
             encoder=d + "encoder.int8.onnx", decoder=d + "decoder.int8.onnx", joiner=d + "joiner.int8.onnx",
             tokens=d + "tokens.txt", num_threads=n, model_type="nemo_transducer")
-        self.locuteur = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(
-            model=str(self.modeles / CAMPP), num_threads=n))
+        self.locuteur = None            # chargé à la demande : inutile pour chaque démarrage
+        self.wakeword = None
+        self.wakeword_paused = False
+        self.seuil_reveil = .5
+        modele_reveil = self.modeles / "hey_orso.onnx"
+        if not modele_reveil.is_file():
+            modele_embarque = Path(__file__).resolve().parent.parent / "modeles" / "hey_orso.onnx"
+            if modele_embarque.is_file():
+                modele_reveil = modele_embarque
+        if modele_reveil.is_file():
+            try:
+                from livekit.wakeword import WakeWordModel
+                self.wakeword = WakeWordModel(models=[str(modele_reveil)], sample_rate=16000)
+                seuil = modele_reveil.parent / "hey_orso.threshold"
+                if seuil.is_file():
+                    self.seuil_reveil = min(.99, max(.05, float(seuil.read_text().strip())))
+                log.info("détecteur de réveil local chargé (seuil %.2f)", self.seuil_reveil)
+            except Exception:
+                log.exception("détecteur de réveil indisponible ; repli sur les commandes vocales")
+                self.wakeword = None
         self.nouveau_vad()
         self.pret = True
 
@@ -253,7 +291,7 @@ class Oreille:
         c = self.so.VadModelConfig()
         c.silero_vad.model = str(self.modeles / "silero_vad.onnx")
         c.silero_vad.threshold = .4
-        c.silero_vad.min_silence_duration = .55
+        c.silero_vad.min_silence_duration = .35
         c.silero_vad.min_speech_duration = .1
         c.silero_vad.max_speech_duration = 20
         c.sample_rate = 16000
@@ -262,6 +300,9 @@ class Oreille:
         self.passe, self.base = self.reste, 0       # son récent, pour récupérer le début des mots
 
     def empreinte(self, x):
+        if self.locuteur is None:
+            self.locuteur = self.so.SpeakerEmbeddingExtractor(self.so.SpeakerEmbeddingExtractorConfig(
+                model=str(self.modeles / CAMPP), num_threads=min(2, os.cpu_count() or 1)))
         s = self.locuteur.create_stream()
         s.accept_waveform(16000, x)
         s.input_finished()
@@ -269,12 +310,30 @@ class Oreille:
         return v / (self.np.linalg.norm(v) or 1)
 
     def transcrire(self, x):
+        debut = time.monotonic()
         s = self.asr.create_stream()
         # un peu de silence autour évite de perdre la première et la dernière syllabe
         blanc = self.np.zeros(3200, self.np.float32)
         s.accept_waveform(16000, self.np.concatenate([blanc, x, blanc]))
         self.asr.decode_stream(s)
-        return s.result.text.strip()
+        texte = s.result.text.strip()
+        duree = time.monotonic() - debut
+        audio = len(x) / 16000
+        log.info("transcription : %.2f s pour %.2f s d'audio (RTF %.2f)", duree, audio, duree / max(audio, .01))
+        return texte
+
+    def verifier_reveil(self, scores):
+        """Un mot d'appel dédié ouvre la conversation sans dépendre de la transcription Parakeet."""
+        if self.wakeword is None or self.attention.en_session():
+            return False
+        score = float(scores.get("hey_orso", 0.0))
+        if score < self.seuil_reveil:
+            return False
+        self.attention.ouvrir_session()
+        self.wakeword.reset()
+        self.wakeword_paused = True
+        log.info("mot d'activation détecté indépendamment de la transcription (%.2f)", score)
+        return True
 
     def entendre(self, octets):
         """Reçoit du son (16 kHz, mono, 16 bits). Renvoie la liste des événements."""
@@ -283,7 +342,21 @@ class Oreille:
         self.reste = np.concatenate([self.reste, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
         self.passe = np.concatenate([self.passe, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
         while len(self.reste) >= 512:
-            self.vad.accept_waveform(self.reste[:512])
+            bloc = self.reste[:512]
+            if self.wakeword is not None:
+                if self.attention.en_session():
+                    if not self.wakeword_paused:
+                        self.wakeword.reset()
+                        self.wakeword_paused = True
+                else:
+                    self.wakeword_paused = False
+                    try:
+                        self.verifier_reveil(self.wakeword.predict(bloc))
+                    except Exception:
+                        log.exception("détecteur de réveil en erreur ; désactivation et repli sur la voix classique")
+                        self.wakeword = None
+                        self.wakeword_paused = False
+            self.vad.accept_waveform(bloc)
             self.reste = self.reste[512:]
         evts = []
         while not self.vad.empty():
@@ -323,13 +396,16 @@ class Oreille:
         pour_moi, phrase = self.attention.analyser(texte)
         if not pour_moi:
             return {"quoi": "ignore", "texte": texte}
-        if not self.attention.couper(texte) and len(phrase.split()) > 12 and not self.attend_accord \
-                and not ORDI.match(simple(texte)):
+        nomme = bool(self.attention.couper(texte))
+        if not nomme and not ORDI.match(simple(texte)):
+            return {"quoi": "ignore", "texte": texte}       # sans audio vérifiable : pas de conversation libre
+        if len(phrase.split()) > 60 and not self.attend_accord:
             return {"quoi": "ignore", "texte": texte}
         self.attention.prolonger()
         if est_arret(phrase):
             return {"quoi": "stop"}
-        return {"quoi": "ordre", "texte": phrase, "sur": False, "inconnu": self.voix is None} if phrase else {"quoi": "oui"}
+        profil = self.voix_mac if self.mac else self.voix
+        return {"quoi": "ordre", "texte": phrase, "sur": False, "inconnu": profil is None} if phrase else {"quoi": "oui"}
 
     def phrase(self, x, duree):
         if self.inscription is not None:
@@ -338,13 +414,14 @@ class Oreille:
             return self.ordre_direct(x, duree)
         sur = False
         note = None
-        if self.voix is not None:
-            note = float(self.empreinte(x) @ self.np.array(self.voix, dtype=self.np.float32))
+        profil = self.voix_mac if self.mac else self.voix
+        if profil is not None:
+            note = float(self.empreinte(x) @ self.np.array(profil, dtype=self.np.float32))
             self.notes.append(round(note, 2))
         # Micro du Mac : l'empreinte de voix enregistrée sur l'iPhone ne colle pas à ce micro-là (autre son, autre
         # distance) et rejetait tout ce que tu disais. Ici, c'est le nom ou la conversation ouverte qui décident ;
         # l'empreinte ne sert qu'à rendre un « oui » plus sûr.
-        if self.voix is None or self.mac:
+        if profil is None:
             # voix pas encore apprise : on obéit quand même à qui l'appelle par son nom, mais rien n'est « sûr » :
             # un « oui » parlé ne vaut jamais accord, celui-ci se donne à l'écran ou sur l'iPhone
             texte = self.transcrire(x)
@@ -358,15 +435,17 @@ class Oreille:
             if not pour_moi:
                 return {"quoi": "ignore", "texte": texte}
             nomme = bool(self.attention.couper(texte))
-            if not nomme and len(phrase.split()) > 12 and not self.attend_accord:
-                return {"quoi": "ignore", "texte": texte}       # longue phrase sans son nom : la télé, une conversation…
+            if not nomme and profil is None and not ORDI.match(simple(texte)) and not self.attend_accord:
+                return {"quoi": "ignore", "texte": texte}       # sans empreinte vocale, pas de conversation libre
+            if not nomme and len(phrase.split()) > 60 and not self.attend_accord:
+                return {"quoi": "ignore", "texte": texte}       # commande anormalement longue
             if not nomme and note is not None and note < SEUIL_COURT and duree >= 1.2:
                 return {"quoi": "ignore", "texte": texte}       # suite de conversation, mais pas ta voix : quelqu'un d'autre
             self.attention.prolonger()
             if est_arret(phrase):
                 return {"quoi": "stop"}
             sur = note is not None and note >= SEUIL_COURT
-            return {"quoi": "ordre", "texte": phrase, "sur": sur, "inconnu": self.voix is None} if phrase else {"quoi": "oui"}
+            return {"quoi": "ordre", "texte": phrase, "sur": sur, "inconnu": profil is None} if phrase else {"quoi": "oui"}
         else:
             if duree >= 1.2:
                 if note < SEUIL:
@@ -425,13 +504,19 @@ class Oreille:
         if len(self.inscription) < 4:
             return {"quoi": "inscription", "fait": len(self.inscription), "texte": f"Phrase {len(self.inscription)} sur 4 enregistrée."}
         v = sum(self.inscription)
-        self.voix = [float(a) for a in v / self.np.linalg.norm(v)]
+        profil = [float(a) for a in v / self.np.linalg.norm(v)]
+        fichier = self.f_mac if self.mac else self.f
+        if self.mac:
+            self.voix_mac = profil
+        else:
+            self.voix = profil
         self.inscription = None
-        fd = os.open(self.f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(fichier, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as s:
-            json.dump({"empreinte": self.voix}, s)
+            json.dump({"empreinte": profil}, s)
         return {"quoi": "inscription", "fait": 4, "texte": "Voix enregistrée sur le Mac. Je n'écoute plus que toi."}
 
     def oublier_voix(self):
-        self.voix = self.inscription = None
+        self.voix = self.voix_mac = self.inscription = None
         self.f.unlink(missing_ok=True)
+        self.f_mac.unlink(missing_ok=True)

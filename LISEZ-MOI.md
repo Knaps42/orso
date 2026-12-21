@@ -9,12 +9,12 @@ Orso pilote ton Mac à la voix, depuis le Mac ou depuis ton iPhone. Il voit tes 
    - processeur Intel : `Orso-…-Intel.dmg` (macOS 13 ou plus récent)
 2. Ouvre le .dmg et glisse **Orso** dans **Applications**.
 3. Ouvre Orso. macOS va refuser une première fois, car l'app est gratuite et n'est pas signée par Apple : va dans **Réglages Système → Confidentialité et sécurité**, tout en bas, clique **Ouvrir quand même**, puis confirme.
-4. Une page de réglage s'ouvre dans ton navigateur. Elle te guide pour le reste :
+4. Une petite fenêtre Orso s'ouvre et te guide pour le reste, par de simples fenêtres de macOS :
    - autoriser Orso à voir l'écran et à cliquer (Réglages Système, une seule fois) ;
    - connecter Orso à **ton propre** compte Claude (abonnement Pro ou Max), dans la page officielle d'Anthropic ;
    - pour l'iPhone : installer l'app gratuite Tailscale sur l'iPhone, te connecter avec le même compte que sur le Mac, puis scanner le code affiché.
 
-Orso vit dans la barre des menus (l'icône ronde en haut à droite) et s'ouvre tout seul à chaque démarrage.
+Orso vit dans la barre des menus (l'icône ronde en haut à droite) et s'ouvre tout seul à chaque démarrage. Sa bulle se déplace à la souris où tu veux sur l'écran ; double-clic pour la remettre en haut.
 
 ## Vie privée
 

@@ -25,8 +25,9 @@ echo "== 1. Lancement"
 lancer
 pgrep -f "Orso.app/Contents/Resources/python" >/dev/null || echc "moteur Python absent"
 pgrep -x orso-reseau >/dev/null || echc "réseau privé absent"
-pgrep -f "voyant.py" >/dev/null || echc "pastille absente"
+lsof -nP -iUDP:8766 2>/dev/null | grep -q Orso || echc "bulle absente (l app n écoute pas le port 8766)"
 
+if [ "${ORSO_LEGER:-}" != 1 ]; then
 echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
 J=$(cat "$HOME/.pilote-mac/jeton")
 ok=""; for i in $(seq 1 30); do
@@ -50,6 +51,8 @@ sleep 2
 grep -q "son de l'app" "$HOME/.pilote-mac/journal.log" || { tail -20 "$HOME/.pilote-mac/journal.log"; echc "le moteur n'a pas ouvert le micro de l'app"; }
 grep -B2 -A12 "Traceback" "$HOME/.pilote-mac/journal.log" | tail -40 || true
 
+fi
+
 echo "== 2. Fermeture normale"
 osascript -e 'quit app id "app.orso.mac"' || true
 sleep 6
@@ -66,6 +69,11 @@ lancer
 osascript -e 'quit app id "app.orso.mac"' || true
 sleep 6
 [ -z "$(restes)" ] || { restes; echc "processus restés à la fin"; }
+
+echo "== 4b. Version posée sur le disque pendant que l'ancienne tourne : le moteur demande la relance (code 76)"
+ORSO_APP=1 ORSO_VERSION_APP=0.0-ancienne /Applications/Orso.app/Contents/Resources/python/bin/python3 \
+  /Applications/Orso.app/Contents/Resources/app/pilote_mac.py --discret >/dev/null 2>&1; c=$?
+[ "$c" = 76 ] || echc "le moteur n'a pas demandé la relance (code $c au lieu de 76)"
 
 echo "== 5. Aucun reste de l'ancienne version"
 [ ! -e "$HOME/Library/LaunchAgents/com.pilote-mac.gardien.plist" ] || echc "ancien lanceur présent"

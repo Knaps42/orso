@@ -23,13 +23,14 @@ SITE=$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
       --python-version 3.12 --implementation cp --target "$SITE" -r "$ICI/app/requirements.txt"
 rm -rf "$R/python/lib/python3.12/test" "$R/python/lib/python3.12/idlelib" "$R/python/lib/python3.12/tkinter" \
        "$R/python/lib/python3.12/turtledemo" "$R/python/lib/tcl"* "$R/python/lib/tk"* "$R/python/lib/itcl"* "$R/python/share"
-"$PY" -c 'import aiohttp, numpy, AppKit, Quartz, sherpa_onnx, sounddevice, av, mss, segno, pynput; print("imports ok")'
+"$PY" -c 'import aiohttp, numpy, AppKit, Quartz, sherpa_onnx, sounddevice, av, mss, segno, pynput, livekit.wakeword, onnxruntime; print("imports ok")'
 
 echo "== Moteur Orso"
 cp -R "$ICI/app" "$R/app"
 "$PY" -W error::SyntaxWarning -m compileall -q "$R/app"
 "$PY" -m compileall -q "$SITE" || true
 
+if [ "${ORSO_LEGER:-}" = 1 ]; then echo "== Version d'essai légère : sans modèles (ceux du Mac servent)"; else
 echo "== Reconnaissance vocale livrée dans l'app (rien à télécharger chez l'utilisateur)"
 M="$R/modeles"; CACHE="${ORSO_CACHE_MODELES:-$HOME/orso-modeles}"; mkdir -p "$CACHE"
 "$PY" - "$CACHE" "$ICI/app" <<'PYEOF'
@@ -39,6 +40,13 @@ from oreille import installer, installes
 installer(sys.argv[1])           # vérifie l'empreinte SHA-256 de chaque fichier
 assert installes(sys.argv[1]), "modèles incomplets"
 PYEOF
+if command -v gh >/dev/null 2>&1 && gh release view wakeword-hey-orso >/dev/null 2>&1; then
+  echo "== Mot d'activation personnalisé"
+  gh release download wakeword-hey-orso --pattern hey_orso.onnx --pattern hey_orso.sha256 --pattern hey_orso.threshold --dir "$CACHE" --clobber
+  (cd "$CACHE" && shasum -a 256 -c hey_orso.sha256)
+else
+  echo "== Modèle Hey Orso non encore entraîné : commandes sans mot d'appel disponibles"
+fi
 cp -R "$CACHE" "$M"
 cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav"
 # la reconnaissance livrée doit vraiment comprendre le français (échantillon fourni avec le modèle)
@@ -55,13 +63,14 @@ assert len(t.split()) >= 4, "reconnaissance vocale muette"
 PYEOF
 rm -rf "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs "$M"/sherpa-onnx-nemo-parakeet-*/README.md "$M"/*.part "$M"/*.bz2
 du -sh "$M"
+fi
 
 echo "== Réseau privé intégré (Tailscale tsnet)"
 [ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
 ( cd "$ICI/reseau" && CGO_ENABLED=0 GOOS=darwin GOARCH=$GA go build -trimpath -ldflags "-s -w" -o "$R/orso-reseau" . )
 
 echo "== App de barre des menus"
-swiftc -O -target "$PUCE-apple-macos$MINOS" -o "$APP/Contents/MacOS/Orso" "$ICI/mac/main.swift" "$ICI/mac/bienvenue.swift" "$ICI/mac/ecoute.swift"
+swiftc -O -target "$PUCE-apple-macos$MINOS" -o "$APP/Contents/MacOS/Orso" "$ICI/mac/main.swift" "$ICI/mac/bienvenue.swift" "$ICI/mac/ecoute.swift" "$ICI/mac/bulle.swift" "$ICI/mac/miseajour.swift"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__MINOS__/$MINOS/g" "$ICI/mac/Info.plist" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 
@@ -72,6 +81,7 @@ for t in 16 32 128 256 512; do
   sips -z $((t*2)) $((t*2)) "$ICI/mac/icone.png" --out "$IS/icon_${t}x${t}@2x.png" >/dev/null
 done
 iconutil -c icns "$IS" -o "$R/Orso.icns"; rm -rf "$IS"
+cp "$ICI/mac/barre.png" "$ICI/mac/barre@2x.png" "$R/"      # icône de la barre des menus (1x et Retina)
 
 echo "== Test de démarrage du moteur"
 PYTHONDONTWRITEBYTECODE=1 "$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"
@@ -107,4 +117,7 @@ echo "== DMG"
 D="$SORTIE/dmg"; mkdir -p "$D"; cp -R "$APP" "$D/"; ln -s /Applications "$D/Applications"
 NOM=$([ "$PUCE" = arm64 ] && echo "Apple-Silicon" || echo "Intel")
 for essai in 1 2 3 4; do hdiutil create -quiet -volname "Orso" -srcfolder "$D" -ov -format ULMO "$SORTIE/Orso-$VERSION-$NOM.dmg" && break; sleep 10; done; [ -f "$SORTIE/Orso-$VERSION-$NOM.dmg" ]
-rm -rf "$D"; ls -lh "$SORTIE"
+rm -rf "$D"
+# même app en archive tar (liens et droits gardés, sans attributs étendus) : pose sans fenêtre ni Finder
+COPYFILE_DISABLE=1 tar -czf "$SORTIE/Orso-$VERSION-$NOM.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
+ls -lh "$SORTIE"

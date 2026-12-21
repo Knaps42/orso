@@ -20,15 +20,17 @@ final class Orso: NSObject, NSApplicationDelegate {
     var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
     let ecoute = Ecoute()
+    let bulle = Bulle()
+    let maj = MiseAJour()
     var minuterieEcoute: Timer?
     var moniteurs: [Any] = []
     var assertionEcran: IOPMAssertionID = 0
     var assertionActivite: IOPMAssertionID = 0
     var minuterieEveil: Timer?
     var eveilActif: Bool {
-        // par défaut, seulement si l'accès depuis l'iPhone est en place : chez un ami qui ne s'en sert pas,
-        // le Mac continue de se verrouiller normalement
-        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? reseauConnecte() }
+        // par défaut : écran jamais éteint, donc jamais verrouillé tout seul (macOS bloque tout clic sur un Mac
+        // verrouillé, Orso compris). Se désactive dans le menu d'Orso.
+        get { UserDefaults.standard.object(forKey: "eveil") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "eveil") }
     }
     var dernierOption = Date.distantPast
@@ -49,7 +51,13 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
-            b.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "Orso")
+            // l'ourson d'Orso (modèle noir : macOS le colore selon la barre des menus, clair ou sombre)
+            if let p = Bundle.main.url(forResource: "barre", withExtension: "png"), let img = NSImage(contentsOf: p) {
+                img.size = NSSize(width: 18, height: 18)
+                b.image = img
+            } else {
+                b.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: "Orso")
+            }
             b.image?.isTemplate = true
             b.toolTip = "Orso"
         }
@@ -85,6 +93,21 @@ final class Orso: NSObject, NSApplicationDelegate {
         } else if SFSpeechRecognizer.authorizationStatus() == .notDetermined && Ecoute.dicteeLocaleApple {
             Ecoute.demanderAutorisation { _ in }
         }
+        // la bulle d'Orso à l'écran (déplaçable), animée par la voix captée
+        bulle.niveauMicro = { [weak self] in CGFloat(self?.ecoute.niveauInstant ?? 0) }
+        bulle.demarrer()
+        // mise à jour automatique (versions signées par le même certificat seulement), jamais au milieu d'une tâche
+        maj.auRepos = { [weak self] in self?.bulle.e.etat == "repos" }
+        maj.annoncer = { [weak self] t in self?.bulle.recevoir(["bulle": t, "qui": "systeme"]) }
+        maj.avantDeQuitter = { [weak self] in
+            guard let s = self else { return }
+            s.quitte = true
+            s.ecoute.arreter()
+            s.bulle.arreter()
+            s.moteur?.terminate()
+            s.reseau?.terminate()
+        }
+        maj.demarrer()
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let s = self, !s.quitte else { return }
@@ -112,6 +135,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
         eveil.state = eveilActif ? .on : .off
         m.addItem(eveil)
+        m.addItem(NSMenuItem(title: "Rechercher une mise à jour (version \(maj.versionActuelle))", action: #selector(chercherMaj), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quitter Orso", action: #selector(quitter), keyEquivalent: "q"))
@@ -178,7 +202,9 @@ final class Orso: NSObject, NSApplicationDelegate {
     func environnement() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["ORSO_APP"] = "1"
+        env["ORSO_VERSION_APP"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho), voir ecoute.swift
+        env["ORSO_VOYANT"] = "app:\(Bulle.port)"   // c'est l'app qui dessine la bulle, voir bulle.swift
         if let r = Bundle.main.resourceURL { env["ORSO_MODELES"] = r.appendingPathComponent("modeles").path }
         env["ORSO_RESEAU_ETAT"] = etatReseau.path
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -367,9 +393,12 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func chercherMaj() { maj.verifier() }
+
     @objc func quitter() {
         quitte = true
         ecoute.arreter()
+        bulle.arreter()
         moteur?.terminate()
         reseau?.terminate()
         NSApp.terminate(nil)
