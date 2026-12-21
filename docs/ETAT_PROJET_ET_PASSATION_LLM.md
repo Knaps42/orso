@@ -184,6 +184,8 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - « Je te parle » : réponse immédiate.
 - Transcription encore fautive (« comédia-action », « plus réaliste » probablement « plus rapide ») : piste suivante = comparer en parallèle avec la dictée d'Apple hors ligne (disponible sur son Mac, demande l'autorisation « Reconnaissance vocale »).
 - Tests : unitaires 13/13, e2e 74/74. Changement Python uniquement.
+- Version d'essai 0.57 publiée et installée seule sur le Mac de l'utilisateur (tout au vert).
+- **Coordination** : ChatGPT travaille en parallèle sur `feat/continuous-voice-v1` (PR #2, partie de `077213b`) qui touche aussi `app/oreille.py`, `app/pilote_mac.py`, `scripts/construire.sh`, `tests/test_oreille.py`. Mes changements postérieurs (silence 0,8 s dans `oreille.py`, `phrase_inachevee`, `SITES`, volume poli) sont sur `fix/ecoute-0.13` : à fusionner dans sa branche (ou l'inverse) avant toute publication, pour ne pas perdre l'un ou l'autre. Les constructions de sa PR échouent (52-54) et envoient des emails d'échec à l'utilisateur, qui n'en veut pas : relire avant de pousser.
 
 ### 2026-12-21 — interface refaite suite aux retours (« pas moderne, logo cheap, phrases superposées, Réglages à fermer »)
 - Agent/LLM : Claude (Opus). Branche `fix/ecoute-0.13`.
