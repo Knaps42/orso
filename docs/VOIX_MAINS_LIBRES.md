@@ -35,3 +35,5 @@ Les tests unitaires et le build ne suffisent pas à valider un mot d'activation.
 - reprise du micro après sortie de veille et après une session vocale.
 
 Ne pas annoncer « toujours réactif » avant d'avoir ces mesures sur le microphone cible.
+
+Compatibilité : ONNX Runtime 1.23.2 est utilisé sur Mac Intel (x86_64), car les versions récentes ne publient plus de wheel macOS Intel ; 1.27.0 est utilisé sur Apple Silicon/macOS 14+. Le détecteur reste le même modèle ONNX.

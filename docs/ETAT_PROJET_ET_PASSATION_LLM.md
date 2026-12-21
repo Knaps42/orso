@@ -250,7 +250,7 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - LiveKit WakeWord 2.2.0 est retenu pour un détecteur ONNX streaming local « Hey Orso », distinct de Parakeet. L'app charge `modeles/hey_orso.onnx` si présent ; sinon elle garde le repli de commandes naturelles/ASR.
 - Entraînement préparé dans `.github/workflows/entrainer-reveil.yml` sur runner macOS Apple Silicon, avec évaluation et publication de la release `wakeword-hey-orso`.
 - Secrets requis côté GitHub uniquement : `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`. Ils ne doivent jamais être collés dans le chat.
-- Le build télécharge le modèle et vérifie son SHA-256 s'il est publié. Le seuil est lu depuis `hey_orso.threshold`.
+- Le build télécharge le modèle et vérifie son SHA-256 s'il est publié. Le seuil est lu depuis `hey_orso.threshold`. ONNX Runtime est versionné par architecture : 1.23.2 sur Intel x86_64, 1.27.0 sur Apple Silicon.
 - Important : modèle non encore entraîné ni testé sur le microphone réel ; ne pas annoncer le réveil indépendant opérationnel avant la génération du modèle et les tests de faux déclenchements/latence.
 
 ### Modèle d'entrée à copier
