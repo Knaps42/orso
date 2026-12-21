@@ -262,6 +262,20 @@ class Oreille:
             encoder=d + "encoder.int8.onnx", decoder=d + "decoder.int8.onnx", joiner=d + "joiner.int8.onnx",
             tokens=d + "tokens.txt", num_threads=n, model_type="nemo_transducer")
         self.locuteur = None            # chargé à la demande : inutile pour chaque démarrage
+        self.wakeword = None
+        self.seuil_reveil = .5
+        modele_reveil = self.modeles / "hey_orso.onnx"
+        if modele_reveil.is_file():
+            try:
+                from livekit.wakeword import WakeWordModel
+                self.wakeword = WakeWordModel(models=[str(modele_reveil)], sample_rate=16000)
+                seuil = self.modeles / "hey_orso.threshold"
+                if seuil.is_file():
+                    self.seuil_reveil = min(.99, max(.05, float(seuil.read_text().strip())))
+                log.info("détecteur de réveil local chargé (seuil %.2f)", self.seuil_reveil)
+            except Exception:
+                log.exception("détecteur de réveil indisponible ; repli sur les commandes vocales")
+                self.wakeword = None
         self.nouveau_vad()
         self.pret = True
 
@@ -300,6 +314,18 @@ class Oreille:
         log.info("transcription : %.2f s pour %.2f s d'audio (RTF %.2f)", duree, audio, duree / max(audio, .01))
         return texte
 
+    def verifier_reveil(self, scores):
+        """Un mot d'appel dédié ouvre la conversation sans dépendre de la transcription Parakeet."""
+        if self.wakeword is None or self.attention.en_session():
+            return False
+        score = float(scores.get("hey_orso", 0.0))
+        if score < self.seuil_reveil:
+            return False
+        self.attention.ouvrir_session()
+        self.wakeword.reset()
+        log.info("mot d'activation détecté indépendamment de la transcription (%.2f)", score)
+        return True
+
     def entendre(self, octets):
         """Reçoit du son (16 kHz, mono, 16 bits). Renvoie la liste des événements."""
         self.charger()
@@ -307,7 +333,14 @@ class Oreille:
         self.reste = np.concatenate([self.reste, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
         self.passe = np.concatenate([self.passe, np.frombuffer(octets[:len(octets) // 2 * 2], np.int16).astype(np.float32) / 32768])
         while len(self.reste) >= 512:
-            self.vad.accept_waveform(self.reste[:512])
+            bloc = self.reste[:512]
+            if self.wakeword is not None and not self.attention.en_session():
+                try:
+                    self.verifier_reveil(self.wakeword.predict(bloc))
+                except Exception:
+                    log.exception("détecteur de réveil en erreur ; désactivation et repli sur la voix classique")
+                    self.wakeword = None
+            self.vad.accept_waveform(bloc)
             self.reste = self.reste[512:]
         evts = []
         while not self.vad.empty():

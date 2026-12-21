@@ -246,6 +246,13 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Limites : Parakeet reste un moteur hors ligne, donc la transcription finale attend encore la fin de la phrase ; cette tranche améliore la logique d'écoute et supprime des calculs inutiles, mais ne prouve pas une activation à 300 ms ni une qualité parfaite. Une évaluation audio sur le vrai Mac reste indispensable.
 - Prochaine étape : mesurer sur le Mac le délai de transcription et les taux de déclenchement ; ensuite comparer un détecteur de mot d'appel indépendant avant de remplacer le moteur ASR.
 
+### 2026-12-21 — intégration du détecteur de réveil indépendant (modèle à entraîner)
+- LiveKit WakeWord 2.2.0 est retenu pour un détecteur ONNX streaming local « Hey Orso », distinct de Parakeet. L'app charge `modeles/hey_orso.onnx` si présent ; sinon elle garde le repli de commandes naturelles/ASR.
+- Entraînement préparé dans `.github/workflows/entrainer-reveil.yml` sur runner macOS Apple Silicon, avec évaluation et publication de la release `wakeword-hey-orso`.
+- Secrets requis côté GitHub uniquement : `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`. Ils ne doivent jamais être collés dans le chat.
+- Le build télécharge le modèle et vérifie son SHA-256 s'il est publié. Le seuil est lu depuis `hey_orso.threshold`.
+- Important : modèle non encore entraîné ni testé sur le microphone réel ; ne pas annoncer le réveil indépendant opérationnel avant la génération du modèle et les tests de faux déclenchements/latence.
+
 ### Modèle d'entrée à copier
 ```markdown
 ### AAAA-MM-JJ — titre court
