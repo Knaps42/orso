@@ -217,6 +217,7 @@ class Cerveau:
         self.erreurs = b""
         self.interrompu = False
         self.verrou = asyncio.Lock()
+        self.garde = None       # politique de confidentialité : appelée AVANT tout lancement et tout envoi
 
     def commande(self):
         travail = self.dossier / "travail"
@@ -243,6 +244,10 @@ class Cerveau:
     async def _demarrer(self):
         if self.proc and self.proc.returncode is None:
             return
+        if self.garde:
+            d = self.garde(("D1",))
+            if d.verdict == "deny":         # Local strict : Claude Code n'est même pas lancé
+                raise Erreur("Confidentialité : " + d.raison)
         c, travail = self.commande()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDECODE"))}
         env.update(MCP_TOOL_TIMEOUT="7200000", MCP_TIMEOUT="30000", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", DISABLE_AUTOUPDATER="1",
@@ -300,6 +305,11 @@ class Cerveau:
     async def tour(self, texte):
         """Envoie un message (texte, ou texte et images) et attend la fin du travail. Renvoie le texte final."""
         self.interrompu = False
+        if self.garde:      # dernière barrière : rien ne part chez Anthropic sans décision « allow »
+            classes = ("D1", "D2") + (("D3",) if isinstance(texte, list) and any(b.get("type") == "image" for b in texte) else ())
+            d = self.garde(classes)
+            if not d.ok:
+                raise Erreur("Confidentialité : " + d.raison + ". Rien n'a été envoyé.")
         for essai in (1, 2):
             await self.demarrer()
             self.fin = asyncio.get_running_loop().create_future()

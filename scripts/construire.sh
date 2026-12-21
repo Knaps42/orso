@@ -23,7 +23,7 @@ SITE=$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
       --python-version 3.12 --implementation cp --target "$SITE" -r "$ICI/app/requirements.txt"
 rm -rf "$R/python/lib/python3.12/test" "$R/python/lib/python3.12/idlelib" "$R/python/lib/python3.12/tkinter" \
        "$R/python/lib/python3.12/turtledemo" "$R/python/lib/tcl"* "$R/python/lib/tk"* "$R/python/lib/itcl"* "$R/python/share"
-"$PY" -c 'import aiohttp, numpy, AppKit, Quartz, sherpa_onnx, sounddevice, av, mss, segno, pynput; print("imports ok")'
+"$PY" -c 'import aiohttp, numpy, AppKit, Quartz, sherpa_onnx, sounddevice, av, mss, segno, pynput, livekit.wakeword, onnxruntime; print("imports ok")'
 
 echo "== Moteur Orso"
 cp -R "$ICI/app" "$R/app"
@@ -40,6 +40,13 @@ from oreille import installer, installes
 installer(sys.argv[1])           # vérifie l'empreinte SHA-256 de chaque fichier
 assert installes(sys.argv[1]), "modèles incomplets"
 PYEOF
+if command -v gh >/dev/null 2>&1 && gh release view wakeword-hey-orso >/dev/null 2>&1; then
+  echo "== Mot d'activation personnalisé"
+  gh release download wakeword-hey-orso --pattern hey_orso.onnx --pattern hey_orso.sha256 --pattern hey_orso.threshold --dir "$CACHE" --clobber
+  (cd "$CACHE" && shasum -a 256 -c hey_orso.sha256)
+else
+  echo "== Modèle Hey Orso non encore entraîné : commandes sans mot d'appel disponibles"
+fi
 cp -R "$CACHE" "$M"
 cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav"
 # la reconnaissance livrée doit vraiment comprendre le français (échantillon fourni avec le modèle)

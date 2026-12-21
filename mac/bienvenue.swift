@@ -285,7 +285,7 @@ struct Bienvenue: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(prochaine == nil ? "Orso est prêt" : "Installer Orso")
                         .font(.system(size: 17, weight: .bold, design: .rounded)).foregroundColor(.white)
-                    Text(prochaine == nil ? "Dis « Orso, … » et je m'en occupe." : "Étape \(min(faites + 1, 4)) sur 4")
+                    Text(prochaine == nil ? "Apprends ma voix une fois, puis parle-moi naturellement sans répéter mon nom." : "Étape \(min(faites + 1, 4)) sur 4")
                         .font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
                 }
                 Spacer()

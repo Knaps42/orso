@@ -246,6 +246,34 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Tests : aucun test logiciel exécuté ; modification documentaire uniquement.
 - Prochaine action : auditer la CI en échec et cartographier le flux agent complet, puis consigner les preuves.
 
+### 2026-12-21 — première tranche mains libres continue
+- Agent/LLM : ChatGPT.
+- Branche : `feat/continuous-voice-v1`, basée sur `077213b`.
+- Objectif : supprimer la répétition du nom d'appel, raccourcir l'attente de fin de phrase et éviter les calculs vocaux inutiles sur le micro Mac.
+- Changements : session portée à 3 minutes et prolongée à chaque échange ; commandes sans nom acceptant davantage de formulations naturelles ; phrases longues autorisées pendant une session ; commande explicite de fin d'écoute ; VAD avec 0,35 s de silence au lieu de 0,55 s ; empreinte vocale chargée à la demande ; profils vocaux Mac et téléphone séparés ; mesure du temps de transcription et du RTF dans le journal local ; texte de bienvenue corrigé.
+- Fichiers : `app/oreille.py`, `app/pilote_mac.py`, `tests/test_oreille.py`, `mac/bienvenue.swift`.
+- Tests : à exécuter en CI après commit ; aucun résultat déclaré à ce stade.
+- Limites : Parakeet reste un moteur hors ligne, donc la transcription finale attend encore la fin de la phrase ; cette tranche améliore la logique d'écoute et supprime des calculs inutiles, mais ne prouve pas une activation à 300 ms ni une qualité parfaite. Une évaluation audio sur le vrai Mac reste indispensable.
+- Prochaine étape : mesurer sur le Mac le délai de transcription et les taux de déclenchement ; ensuite comparer un détecteur de mot d'appel indépendant avant de remplacer le moteur ASR.
+
+### 2026-12-21 — intégration du détecteur de réveil indépendant (modèle à entraîner)
+- LiveKit WakeWord 2.2.0 est retenu pour un détecteur ONNX streaming local « Hey Orso », distinct de Parakeet. L'app charge `modeles/hey_orso.onnx` si présent ; sinon elle garde le repli de commandes naturelles/ASR.
+- Entraînement préparé dans `.github/workflows/entrainer-reveil.yml` sur runner macOS Apple Silicon, avec évaluation et publication de la release `wakeword-hey-orso`.
+- Secrets requis côté GitHub uniquement : `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`. Ils ne doivent jamais être collés dans le chat.
+- Le build télécharge le modèle et vérifie son SHA-256 s'il est publié. Le seuil est lu depuis `hey_orso.threshold`. ONNX Runtime est versionné par architecture : 1.23.2 sur Intel x86_64, 1.27.0 sur Apple Silicon.
+- Important : modèle non encore entraîné ni testé sur le microphone réel ; ne pas annoncer le réveil indépendant opérationnel avant la génération du modèle et les tests de faux déclenchements/latence.
+
+### 2026-12-21 — Claude : fusion des branches ChatGPT + confidentialité P0-P3
+- Agent/LLM : Claude.
+- Objectif : intégrer `feat/continuous-voice-v1` et `docs/privacy-first-claude-brief` dans `fix/ecoute-0.13`, puis implémenter le cahier des charges privacy-first.
+- Fusion : un seul conflit (`app/oreille.py`, silence de fin de phrase) : 0,6 s retenu (0,35 s coupait les phrases de l'utilisateur, 0,8 s ralentissait) ; les phrases en suspens restent recollées par le moteur.
+- Fait : `app/confidentialite.py` (classes D0-D3, 3 modes, décision allow/deny/require_confirmation, droits délégués non élargissables, caviardage central du journal, diagnostic temporaire 48 h) ; barrière dans `Cerveau` (lancement et chaque envoi) et dans le moteur (accord par tâche, captures D3 avec accord distinct) ; routeur multi-cerveaux filtré avant routage (plus de repli distant silencieux, test ChatGPT adapté) ; coupure réelle du micro (menu + voix) ; ligne « Confidentialité » dans le menu ; workflow LiveKit : secrets limités aux étapes, refus si un audio est suivi.
+- Décision de migration : une installation où l'étape « Claude » était validée passe en « Claude autorisé », texte seulement (D1, D2) ; nouvelle installation en Local strict. Le mode est annoncé dans la bulle au premier lancement.
+- Audit : `docs/AUDIT_CONFIDENTIALITE.md` (matrice des flux, chemin Claude Code, restes).
+- Tests : unitaires 33/33 (dont 14 confidentialité), e2e local 74/74 (harnais réglé en « Claude autorisé »).
+- Limites : P5 iPhone non audité ; mode changeable à la voix seulement (pas encore dans la fenêtre de réglages) ; réveil « Hey Orso » toujours sans modèle entraîné ; routeur non branché (P4).
+- Prochaine action : construire, laisser la mise à jour s'installer, vérifier `!etat` (mode, ia_permise) sur le Mac.
+
 ### Modèle d'entrée à copier
 ```markdown
 ### AAAA-MM-JJ — titre court

@@ -14,7 +14,7 @@
 	<key>LSMinimumSystemVersion</key><string>__MINOS__</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSMicrophoneUsageDescription</key><string>Orso t'écoute quand tu l'appelles par son nom. Ta voix est reconnue sur ce Mac et n'en sort jamais.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Orso détecte localement son mot d'activation et écoute les demandes vocales que tu lui adresses.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key><true/>

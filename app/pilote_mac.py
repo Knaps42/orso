@@ -15,6 +15,8 @@ import numpy as np
 from aiohttp import WSMsgType, web
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
+from confidentialite import (ALLOW, D1, D2, D3, DENY, DataTransferRequest,
+                             Politique, diagnostic_actif, installer_journal)
 from cerveau import PATIENCE, Cerveau, Erreur, Memoire, REQUIS, duree, mcp, trouver_claude
 from ecran import SANS_REF, Recettes, Vue, libelle, verifier_etapes
 from assistant import Assistant, action, etat as etat_mac, page_mac
@@ -1351,11 +1353,37 @@ class Pilote:
         self.dites, self.canal_ferme = [], False         # ce que l'utilisateur a dit pendant la tâche (garde-fou anti-fuite)
         self.voyant, self.canal_voix, self.test_en_cours, self.agit_le = VoyantMac.__new__(VoyantMac), "tel", False, 0.0
         self.voyant.p = self.voyant.parole = self.voyant.voix = None      # vrai voyant branché par main()
+        self.politique, self.tache_id = Politique(), None       # Local strict tant que main() n'a pas lu les réglages
 
     def brancher(self, cerveau):
         self.cerveau = cerveau
         if cerveau:
             cerveau.sur_texte = self.dire
+            cerveau.garde = self.garde_claude
+
+    # -------------------------------------------------------------- confidentialité
+    def decision(self, classes, fournisseur="anthropic"):
+        p = getattr(self, "politique", None) or Politique()
+        return p.decider(DataTransferRequest(fournisseur, frozenset(classes), "agent Mac", getattr(self, "tache_id", None)))
+
+    def garde_claude(self, classes):
+        return self.decision(classes)
+
+    def ia_permise(self):
+        """Claude peut-il servir (même après accord) ? Faux en Local strict : on ne propose alors que le local."""
+        return bool(self.cerveau) and self.decision((D1,)).verdict != DENY
+
+    async def obtenir(self, classes, quoi):
+        """allow → True ; require_confirmation → demande à l'utilisateur, pour cette tâche seulement ; deny → False."""
+        d = self.decision(classes)
+        if d.verdict == ALLOW:
+            return True
+        if d.verdict == DENY:
+            return False
+        ok = await self.demander(quoi)
+        if ok and getattr(self, "tache_id", None):
+            self.politique.accorder_ponctuel("anthropic", self.tache_id, classes)
+        return ok
 
     async def dans(self, pool, f, *a):
         return await asyncio.get_running_loop().run_in_executor(pool, f, *a)
@@ -1373,7 +1401,10 @@ class Pilote:
         self.histoire.append({"qui": qui, "texte": texte})
         depuis = getattr(self, "ordre_le", 0)
         if depuis and qui in ("claude", "action", "systeme", "fin"):
-            log.info("%s après %.1f s : %r", qui, time.monotonic() - depuis, texte[:160])
+            if diagnostic_actif(DOSSIER):     # contenu au journal seulement en diagnostic temporaire
+                log.info("%s après %.1f s : %r", qui, time.monotonic() - depuis, texte[:160])
+            else:
+                log.info("%s après %.1f s", qui, time.monotonic() - depuis)
             if qui in ("claude", "action"):
                 self.ordre_le = 0           # première réaction mesurée
         if self.test_en_cours:
@@ -1419,7 +1450,7 @@ class Pilote:
 
     def etat(self):
         c = self.cerveau
-        return {"t": "etat", "ecrans": self.m.ecrans, "points": self.m.ecran["height"] if self.m.ecran["height"] > 1 else 900, "verrouille": self.verrouille, "actif": self.actif(), "confirmer": self.confirmer, "ia": bool(c), "voix": bool(self.oreille), "inscrit": bool(self.oreille and self.oreille.voix), "suite": len(self.suite),
+        return {"t": "etat", "ecrans": self.m.ecrans, "points": self.m.ecran["height"] if self.m.ecran["height"] > 1 else 900, "verrouille": self.verrouille, "actif": self.actif(), "confirmer": self.confirmer, "ia": bool(c), "confidentialite": self.politique.mode, "voix": bool(self.oreille), "inscrit": bool(self.oreille and self.oreille.voix), "suite": len(self.suite),
                 "cout": round(c.cout, 2) if c and c.cle else None, "proposees": sum(not n["valide"] for n in self.memoire.d["notes"]),
                 "accord": self.accord and {"id": self.accord[0], "texte": self.accord[1]}}
 
@@ -1482,11 +1513,51 @@ class Pilote:
             self.repondre(self.accord[0], False)
         # Voie rapide : un ordre simple s'exécute tout de suite, sans IA et sans coût
         ordres, libre = self.lire_ordres(texte)
-        if ordres and not (self.cerveau and libre):
+        if ordres and not (self.ia_permise() and libre):
             return self.file_main.put_nowait({"t": "ordres", "ordres": ordres})
+        if self.cerveau and not self.ia_permise():
+            return await self.dire("systeme", "Mode Local strict : je ne fais que les commandes locales (ouvrir une appli ou un site, "
+                                              "le son…). Dis « autorise Claude » pour que je passe par Claude d'Anthropic.")
         if not self.cerveau:
             return await self.dire("systeme", f"Pas compris, rien fait. Essaie : {AIDE}")
         self.file_main.put_nowait({"t": "ia", "texte": texte})     # après les ordres en cours
+
+    def reglage_confidentialite(self, s):
+        """Réglages de confidentialité à la voix. Seul l'utilisateur les change : jamais le canal d'essai, jamais l'IA."""
+        s = re.sub(r"^(?:orso|hey orso)[ ,]*", "", s).strip(" .!?")
+        if re.fullmatch(r"(?:quel (?:est le |est ton )?mode(?: de confidentialite)?|confidentialite|mode de confidentialite|"
+                        r"qu'est-ce que tu envoies(?: a claude)?|qu'envoies-tu a claude)", s):
+            return f"Confidentialité : {self.politique.resume()}."
+        voulu = None
+        if re.fullmatch(r"(?:passe en |mode |active le mode )?local strict|(?:ne passe plus|n'utilise plus) (?:par )?claude|"
+                        r"(?:reste|travaille) en local(?: seulement)?", s):
+            voulu = ("mode", "local_strict")
+        elif re.fullmatch(r"(?:passe en |mode )?(?:cloud )?(?:au )?cas par cas|(?:mode )?cloud ponctuel|"
+                          r"demande(?:-moi)? avant (?:d'utiliser |de passer par )?claude", s):
+            voulu = ("mode", "cloud_ponctuel")
+        elif re.fullmatch(r"(?:autorise|active|utilise) claude|(?:passe en |mode )?cloud autorise", s):
+            voulu = ("mode", "cloud_autorise")
+        elif re.fullmatch(r"(?:autorise|accepte) (?:toujours )?les captures(?: d'ecran)?(?: pour claude)?", s):
+            voulu = ("captures", True)
+        elif re.fullmatch(r"(?:interdis|refuse|bloque|n'envoie plus) les captures(?: d'ecran)?(?: (?:pour|a) claude)?", s):
+            voulu = ("captures", False)
+        if not voulu:
+            return None
+        if self.test_en_cours:
+            return "(essai) les réglages de confidentialité ne se changent pas par le canal d'essai."
+        if voulu[0] == "mode":
+            self.politique.choisir_mode(voulu[1])
+            if voulu[1] == "local_strict" and self.cerveau:
+                asyncio.ensure_future(self.cerveau.tuer())      # Claude Code est arrêté tout de suite
+            return {"local_strict": "Local strict : plus rien ne part chez Claude. Je fais seulement les commandes locales.",
+                    "cloud_ponctuel": "Au cas par cas : je te demanderai avant chaque envoi à Claude (Anthropic).",
+                    "cloud_autorise": "Claude autorisé pour tes demandes et le texte des fenêtres. "
+                                      "Les captures d'écran restent soumises à ton accord."}[voulu[1]]
+        if self.politique.mode != "cloud_autorise":
+            self.politique.choisir_mode("cloud_autorise")
+        self.politique.autoriser_captures("anthropic", voulu[1])
+        return ("Captures autorisées pour Claude : je ne te le demande plus." if voulu[1]
+                else "Captures interdites : Claude travaille avec le texte des fenêtres seulement.")
 
     def commande_interne(self, texte):
         """Mémoire, routines, état : réponses immédiates, sans IA. None si ce n'en est pas une."""
@@ -1502,6 +1573,17 @@ class Pilote:
             self.oreille.commencer_inscription()
             return ("D'accord. Dis-moi 4 phrases, une à la fois, avec ta voix normale. "
                     "Par exemple : « Ouvre mes mails », « Quel temps fait-il demain », « Mets de la musique », « Éteins l'écran ».")
+        info = self.reglage_confidentialite(s)
+        if info:
+            return info
+        if re.fullmatch(r"(?:orso[ ,]*)?(?:coupe|eteins|ferme|desactive) (?:le |ton )?micro|micro (?:off|coupe)", s):
+            (DOSSIER / "micro_coupe").touch()       # l'app ferme vraiment le micro (vérifié toutes les 3 s)
+            if self.oreille:
+                self.oreille.fermer_session()
+            return "Micro coupé. Pour le rallumer : menu Orso → Couper le micro, ou « rallume le micro » depuis l'iPhone."
+        if re.fullmatch(r"(?:orso[ ,]*)?(?:rallume|remets|reactive|active) (?:le |ton )?micro|micro on", s):
+            (DOSSIER / "micro_coupe").unlink(missing_ok=True)
+            return "Micro rallumé."
         if s in ("ferme le canal d'essai", "coupe le canal d'essai", "arrete les essais"):
             (DOSSIER / "canal").unlink(missing_ok=True)
             self.canal_ferme = True
@@ -1595,6 +1677,7 @@ class Pilote:
         await self.publier_etat()
         self.m.souris_a, self.refus_le = None, 0.0
         debut, consigne, issue = time.monotonic(), "\n".join(self.prendre_consignes()), "arrêtée"
+        self.tache_id = secrets.token_hex(4)
         self.vue.oublier()
         self.dites = [consigne, *[n["texte"] for n in self.memoire.d["notes"] if n.get("valide")]]
         self.trace, self.rejouable, reussi, corrige = [], True, False, False
@@ -1609,6 +1692,9 @@ class Pilote:
                     issue = "terminée sans IA (procédure apprise)"
                     return await self.dire("fin", f"Fait sans IA en {duree(debut)}, comme la dernière fois.")
                 demande = consigne + "\n\n[Note du système] " + (note or "procédure rejouée en entier.")
+            if not await self.obtenir((D1, D2), "envoyer ta demande et le texte de la fenêtre active à Claude (Anthropic)"):
+                issue = "refusée (confidentialité)"
+                return await self.dire("systeme", "Rien n'a été envoyé à Claude : " + self.decision((D1, D2)).raison + ".")
             contexte = self.memoire.contexte(consigne)
             texte = await self.cerveau.tour(await self.premier_message(contexte, demande))
             while self.messages:            # correction, ou consigne arrivée juste à la fin
@@ -1640,6 +1726,8 @@ class Pilote:
                 asyncio.ensure_future(self.prechauffer())
             for m in reversed(tard):        # dite juste à la fin : devient la tâche suivante
                 self.suite.appendleft(m)
+            self.politique.oublier_tache(self.tache_id)       # un accord ponctuel ne survit pas à sa tâche
+            self.tache_id = None
             self.memoire.noter_tache(consigne, issue)
             if reussi and not corrige and self.rejouable and self.trace and self.recettes.proposer(consigne, self.trace):
                 await self.dire("systeme", "Je peux refaire ça sans IA la prochaine fois : dis « retiens » pour garder la procédure.")
@@ -1659,6 +1747,8 @@ class Pilote:
             texte += f"\n\n[Fenêtre active] illisible en texte : {str(e)[:200]}"
         if photo and not photo.pauvre():
             return texte + "\n\n[Fenêtre active, lue en texte]\n" + photo.texte()
+        if not self.decision((D1, D2, D3)).ok:     # on ne demande pas d'accord ici : Claude le demandera via `voir` s'il en a besoin
+            return texte + "\n\n[Écran] capture non transmise (confidentialité). Travaille avec `regarder`."
         try:
             img = await self.dans(self.capture, self.m.executer, "screenshot", {})
         except Exception:
@@ -1695,13 +1785,17 @@ class Pilote:
             await self.dire("systeme", manque)
             return [{"type": "text", "text": "BLOQUÉ PAR MACOS : " + manque + " Ne dis pas qu'il n'y a pas de fenêtre : tu ne peux "
                      "simplement pas la voir. Dis-le à l'utilisateur en une phrase courte et arrête-toi."}]
+        if nom in ("voir", "zoomer") and not await self.obtenir((D1, D2, D3), "envoyer une capture de l'écran à Claude (Anthropic)"):
+            return [{"type": "text", "text": "BLOQUÉ PAR LA CONFIDENTIALITÉ : l'utilisateur n'a pas autorisé l'envoi de captures. "
+                     "Travaille avec `regarder` (texte) ; si c'est impossible, dis-le en une phrase et arrête-toi."}]
         if nom == "voir":
             return [bloc_image(await self.dans(self.capture, self.m.executer, "screenshot", {}))]
         if nom == "zoomer":
             return [bloc_image(await self.dans(self.capture, self.m.executer, "zoom", a))]
         if nom == "regarder":
             photo = await self.lire_vue()
-            img = [bloc_image(await self.dans(self.capture, self.m.executer, "screenshot", {}))] if photo.pauvre() else []
+            img = [bloc_image(await self.dans(self.capture, self.m.executer, "screenshot", {}))] \
+                if photo.pauvre() and await self.obtenir((D1, D2, D3), "envoyer une capture de l'écran à Claude (Anthropic)") else []
             return [{"type": "text", "text": photo.texte(a.get("filtre"))}, *img]
         if nom == "boutons":
             await self.dans(self.gestes, self.m.refuser_prive)
@@ -2181,7 +2275,8 @@ class Pilote:
                         return
                     # journal local (sur ce Mac uniquement) : ce qui a été compris et quand, pour corriger les erreurs
                     # de transcription et mesurer la lenteur ; la réponse est chronométrée dans tache_finie
-                    log.info("ordre entendu : %r", e["texte"][:200])
+                    log.info("ordre entendu : %r", e["texte"][:200]) if diagnostic_actif(DOSSIER) else \
+                        log.info("ordre entendu (%d caractères)", len(e["texte"]))
                     self.ordre_le = time.monotonic()
                     s = simplifier(e["texte"])
                     # réponse à une demande d'accord : « oui, vas-y », « non attends »…
@@ -2193,7 +2288,7 @@ class Pilote:
                         self.repondre(self.accord[0], False)
                     elif self.accord and oui:
                         # un accord à la voix exige une voix sûre : orbe touchée, ou voix reconnue
-                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix is None):
+                        if e["sur"] or (ws is not None and isinstance(ws, SortieMac) and self.oreille and self.oreille.voix_mac is None):
                             # micro du Mac, voix pas encore apprise : on accepte le « oui » de la personne devant le Mac
                             self.repondre(self.accord[0], True)
                         else:
@@ -2216,7 +2311,7 @@ class Pilote:
                     son("Tink")     # pas de baisse du son ici : l'annulation d'écho s'en charge, et « monte le son » doit rester juste
 
     async def micro_mac(self, source=None):
-        """Le micro du Mac, en mains libres (« Orso, … », ta voix seulement). Se tait quand le téléphone écoute
+        """Le micro du Mac, en écoute mains libres continue. Se tait quand le téléphone écoute
         ou quand le Mac parle, pour ne pas s'entendre lui-même. `source` : le son envoyé par l'app Orso
         (micro d'Apple avec annulation d'écho, 16 kHz mono) ; sinon le micro est ouvert ici."""
         loop, propre = asyncio.get_running_loop(), asyncio.Queue(maxsize=100)
@@ -2236,6 +2331,8 @@ class Pilote:
             flux = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=recu)
             flux.start()
             log.info("micro du Mac ouvert")
+        if self.oreille:
+            self.oreille.mac = True       # profil vocal et chemin audio du micro Mac
         sortie = SortieMac(self)
         ecoute, muet, verifie = asyncio.ensure_future(self.ecouter(sortie, propre)), 0, False
         try:
@@ -2324,7 +2421,7 @@ class Pilote:
         debut, r = time.monotonic(), {"consigne": texte, "heure": time.strftime("%H:%M:%S")}
         if texte == "!etat":
             ax, ecran = autorisations_mac(False)
-            r.update(ia=bool(self.cerveau), claude_connecte=await self.dans(self.capture, claude_connecte), voix=bool(self.oreille),
+            r.update(confidentialite=self.politique.etat(), ia_permise=self.ia_permise(), ia=bool(self.cerveau), claude_connecte=await self.dans(self.capture, claude_connecte), voix=bool(self.oreille),
                      voix_inscrite=bool(self.oreille and self.oreille.voix), accessibilite=ax, ecran=ecran,
                      entendu_sans_nom=list(getattr(self, "entendus", [])),
                      micro_bloque=getattr(self, "micro_bloque", False), ecoute_app=lire_ecoute_app(),
@@ -2374,6 +2471,8 @@ class Pilote:
         return r
 
     async def prechauffer(self):
+        if not self.ia_permise():
+            return
         try:
             await self.cerveau.demarrer()
         except Exception as e:
@@ -2946,8 +3045,7 @@ def main():
             os._exit(0)
         threading.Thread(target=garde_parent, daemon=True).start()
     DOSSIER.mkdir(mode=0o700, exist_ok=True)
-    logging.basicConfig(filename=DOSSIER / "journal.log", level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    installer_journal(DOSSIER / "journal.log")       # caviardage central : secrets, cartes, e-mails, chemins
     logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if o.installer_voix:
@@ -2972,9 +3070,16 @@ def main():
     atexit.register(baisser_son, False)
     pilote = Pilote(Machine(), None, jeton)
     pilote.assistant = assistant
+    deja = (DOSSIER / "confidentialite.json").exists()
+    pilote.politique = Politique.charger(DOSSIER, claude_deja_choisi=not deja and not o.gratuit and bool(trouver_claude())
+                                         and bool(cle or claude_connecte()))
+    log.info("confidentialité : %s", pilote.politique.mode)
     if MAC:
         pilote.voyant = VoyantMac()
         atexit.register(pilote.voyant.fermer)
+        if not deja:        # premier lancement avec la politique : le mode choisi est annoncé, pas caché
+            pilote.voyant.envoyer(bulle="Confidentialité : " + pilote.politique.resume()
+                                  + ". Dis « mode local strict » pour tout garder sur ce Mac.", qui="systeme")
         app_orso = bool(os.environ.get("ORSO_APP"))     # dans l'app, c'est sa fenêtre de bienvenue qui demande
         ax, ecran = autorisations_mac(not app_orso)
         if not (ax and ecran) and not app_orso:

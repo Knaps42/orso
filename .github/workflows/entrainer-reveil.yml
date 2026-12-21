@@ -1,0 +1,71 @@
+name: Entraîner le mot d'activation Orso
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  entrainer:
+    runs-on: macos-15
+    timeout-minutes: 180
+    # confidentialité : aucune voix de l'utilisateur ici, seulement des voix de synthèse ; les clés LiveKit
+    # ne sont visibles que des deux étapes qui en ont besoin, le jeton GitHub que de la publication
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Vérifier les secrets
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        run: |
+          test -n "$LIVEKIT_URL"
+          test -n "$LIVEKIT_API_KEY"
+          test -n "$LIVEKIT_API_SECRET"
+      - name: Installer l'entraîneur
+        run: |
+          uv tool install --python 3.13 "livekit-wakeword[train]==2.2.0"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Générer, entraîner et évaluer « Hey Orso »
+        env:
+          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        run: |
+          # garde-fou : l'entraînement ne lit aucun enregistrement (le dépôt n'en contient pas, et on le vérifie)
+          if git -C "$GITHUB_WORKSPACE" ls-files | grep -Eiq '\.(wav|m4a|mp3|caf|flac|ogg)$'; then
+            echo "Un fichier audio est suivi dans le dépôt : entraînement refusé."; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/hey-orso"
+          cd "$RUNNER_TEMP/hey-orso"
+          livekit-wakeword setup --wakeword "Hey Orso" --language fr --eval --yes \
+            --hard-negative "eh dehors" \
+            --hard-negative "et alors" \
+            --hard-negative "hey rosso" \
+            --hard-negative "orsault"
+          livekit-wakeword train --wakeword "Hey Orso" --type standard
+          livekit-wakeword eval --wakeword "Hey Orso" --json > eval.json
+          MODEL=$(find . -type f -name 'hey_orso.onnx' -print -quit)
+          test -n "$MODEL"
+          cp "$MODEL" hey_orso.onnx
+          python3 -c 'import json; print(json.load(open("eval.json"))["at_threshold"]["threshold"])' > hey_orso.threshold
+          shasum -a 256 hey_orso.onnx > hey_orso.sha256
+          cat hey_orso.threshold
+          cat eval.json
+      - name: Publier le modèle calibré
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/hey-orso"
+          gh release view wakeword-hey-orso >/dev/null 2>&1 || \
+            gh release create wakeword-hey-orso --target "$GITHUB_SHA" --prerelease \
+              --title "Modèle de réveil Hey Orso" --notes "Détecteur ONNX local. Évaluation jointe."
+          gh release upload wakeword-hey-orso hey_orso.onnx hey_orso.sha256 hey_orso.threshold eval.json --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: modele-hey-orso
+          path: |
+            ${{ runner.temp }}/hey-orso/hey_orso.onnx
+            ${{ runner.temp }}/hey-orso/hey_orso.sha256
+            ${{ runner.temp }}/hey-orso/hey_orso.threshold
+            ${{ runner.temp }}/hey-orso/eval.json

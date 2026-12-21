@@ -14,6 +14,8 @@ from typing import Any, AsyncIterator, Protocol
 
 import aiohttp
 
+from confidentialite import D1, D2, DataTransferRequest, Politique
+
 
 class ProviderError(RuntimeError):
     """Erreur exploitable pour décider d'un basculement."""
@@ -55,6 +57,7 @@ class OllamaProvider:
 
     name = "ollama"
     free = True
+    remote = False
 
     def __init__(self, model: str = "qwen2.5:7b", base_url: str = "http://127.0.0.1:11434", timeout: int = 180):
         self.model, self.base_url, self.timeout = model, base_url.rstrip("/"), timeout
@@ -100,6 +103,7 @@ class OpenAICompatibleProvider:
     """Connecteur API standard. Clé facultative ; aucune authentification d'abonnement simulée."""
 
     free = False
+    remote = True
 
     def __init__(self, name: str, model: str, base_url: str, api_key: str, timeout: int = 120):
         if not api_key:
@@ -152,10 +156,20 @@ class OpenAICompatibleProvider:
 class BrainRouter:
     """Routage par disponibilité, priorité et coût, avec basculement sur erreur."""
 
-    def __init__(self, providers: list[Provider], *, prefer_free: bool = True):
+    def __init__(self, providers: list[Provider], *, prefer_free: bool = True, politique: Politique | None = None,
+                 classes=(D1, D2), tache: str | None = None):
         self.providers = list(providers)
         self.prefer_free = prefer_free
         self.last_provider: str | None = None
+        # Sans politique fournie : Local strict. La confidentialité filtre AVANT le routage ;
+        # un fournisseur distant refusé n'est jamais appelé, même en repli.
+        self.politique = politique or Politique()
+        self.classes, self.tache = frozenset(classes), tache
+
+    def permis(self, provider) -> tuple[bool, str]:
+        distant = getattr(provider, "remote", not getattr(provider, "free", False))
+        d = self.politique.decider(DataTransferRequest(provider.name, self.classes, "multi-cerveaux", self.tache, distant))
+        return d.ok, d.raison
 
     @classmethod
     def from_environment(cls) -> "BrainRouter":
@@ -182,6 +196,10 @@ class BrainRouter:
             raise ProviderError("Aucun cerveau configuré. Installe Ollama ou configure explicitement un connecteur API.")
         errors = []
         for provider in self.ordered():
+            ok, raison = self.permis(provider)
+            if not ok:
+                errors.append(f"{provider.name}: bloqué ({raison})")
+                continue
             try:
                 result = await provider.complete(messages, temperature=temperature)
                 self.last_provider = provider.name
@@ -195,6 +213,10 @@ class BrainRouter:
         """Le basculement n'a lieu qu'avant le premier token : pas de réponse doublée après émission."""
         errors = []
         for provider in self.ordered():
+            ok, raison = self.permis(provider)
+            if not ok:
+                errors.append(f"{provider.name}: bloqué ({raison})")
+                continue
             emitted = False
             try:
                 async for token in provider.stream(messages, temperature=temperature):

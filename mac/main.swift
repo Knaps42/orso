@@ -111,6 +111,10 @@ final class Orso: NSObject, NSApplicationDelegate {
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let s = self, !s.quitte else { return }
+            if s.microCoupe {       // coupé par le menu ou à la voix : le micro est vraiment fermé (plus de point orange)
+                if s.ecoute.enMarche { s.ecoute.arreter() }
+                return
+            }
             if !s.ecoute.enMarche && s.moteur?.isRunning == true { s.ecoute.demarrer() }
         }
         appliquerEveil()
@@ -135,6 +139,10 @@ final class Orso: NSObject, NSApplicationDelegate {
         let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
         eveil.state = eveilActif ? .on : .off
         m.addItem(eveil)
+        let micro = NSMenuItem(title: "Couper le micro", action: #selector(basculerMicro(_:)), keyEquivalent: "")
+        micro.state = microCoupe ? .on : .off
+        m.addItem(micro)
+        m.addItem(NSMenuItem(title: "Confidentialité : " + Orso.modeConfidentialite(), action: #selector(expliquerConfidentialite), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Rechercher une mise à jour (version \(maj.versionActuelle))", action: #selector(chercherMaj), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
         m.addItem(.separator())
@@ -339,6 +347,35 @@ final class Orso: NSObject, NSApplicationDelegate {
         minuterieEveil = Timer.scheduledTimer(withTimeInterval: 50, repeats: true) { _ in tic() }
     }
 
+    static let dossierOrso = NSHomeDirectory() + "/.pilote-mac"
+    var microCoupe: Bool { FileManager.default.fileExists(atPath: Orso.dossierOrso + "/micro_coupe") }
+
+    @objc func basculerMicro(_ item: NSMenuItem) {
+        let f = Orso.dossierOrso + "/micro_coupe"
+        if microCoupe {
+            try? FileManager.default.removeItem(atPath: f)
+            bulle.recevoir(["bulle": "Micro rallumé.", "qui": "systeme"])
+        } else {
+            try? FileManager.default.createDirectory(atPath: Orso.dossierOrso, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: f, contents: nil)
+            ecoute.arreter()
+            bulle.recevoir(["bulle": "Micro coupé : je n'entends plus rien.", "qui": "systeme"])
+        }
+        item.state = microCoupe ? .on : .off
+    }
+
+    static func modeConfidentialite() -> String {
+        guard let d = FileManager.default.contents(atPath: dossierOrso + "/confidentialite.json"),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let mode = j["mode"] as? String else { return "Local strict" }
+        return ["local_strict": "Local strict", "cloud_ponctuel": "au cas par cas", "cloud_autorise": "Claude autorisé"][mode] ?? "Local strict"
+    }
+
+    @objc func expliquerConfidentialite() {
+        bulle.recevoir(["bulle": "Dis « mode local strict », « demande-moi avant d'utiliser Claude » ou « autorise Claude ». "
+                        + "Les captures d'écran demandent toujours ton accord, sauf si tu dis « autorise les captures ».", "qui": "systeme"])
+    }
+
     @objc func basculerEveil(_ item: NSMenuItem) {
         eveilActif.toggle()
         item.state = eveilActif ? .on : .off
@@ -423,3 +460,12 @@ let app = NSApplication.shared
 let delegue = Orso()
 app.delegate = delegue
 app.run()
+
+extension Orso: NSMenuItemValidation {
+    // le micro et le mode peuvent changer à la voix : le menu se remet à jour à chaque ouverture
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(basculerMicro(_:)) { item.state = microCoupe ? .on : .off }
+        if item.action == #selector(expliquerConfidentialite) { item.title = "Confidentialité : " + Orso.modeConfidentialite() }
+        return true
+    }
+}
