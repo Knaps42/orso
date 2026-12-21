@@ -108,3 +108,47 @@ public protocol Voyant: AnyObject, Sendable {
     func annoncer(_ a: Annonce)
     func dire(_ texte: String)          // voix d'Orso (synthèse), seulement si demandé
 }
+
+// MARK: - Cerveaux (IA) et outils
+
+/// Un bloc de résultat d'outil ou de message : texte ou image JPEG.
+public enum Bloc: Sendable, Equatable {
+    case texte(String)
+    case image(jpeg: Data)
+}
+
+/// Définition d'un outil donné aux IA (schéma JSON en texte pour rester indépendant des fournisseurs).
+public struct DefinitionOutil: Sendable, Equatable {
+    public var nom: String
+    public var description: String
+    public var schemaJSON: String       // { "type": "object", "properties": …, "required": … }
+    public init(nom: String, description: String, schemaJSON: String) { self.nom = nom; self.description = description; self.schemaJSON = schemaJSON }
+}
+
+/// Les outils d'Orso (implémentés par Agent/, appelés par les cerveaux : directement pour les API,
+/// via le serveur MCP local pour les agents officiels comme Claude Code, Codex ou Gemini CLI).
+/// Toutes les protections (accords, confidentialité, zones privées) sont appliquées DANS `appeler`.
+public protocol Outils: AnyObject, Sendable {
+    var definitions: [DefinitionOutil] { get }
+    func appeler(_ nom: String, argumentsJSON: String) async throws -> [Bloc]
+}
+
+/// Un cerveau : une IA capable de mener une tâche avec les outils.
+/// Une conversation = une session gardée vivante entre les tâches (contexte conservé), fermée après
+/// 10 min sans échange ou sur demande.
+public protocol Cerveau: AnyObject, Sendable {
+    var identifiant: String { get }     // « claude-code », « codex », « ollama:qwen2.5 », « apple »…
+    var nomAffiche: String { get }
+    /// Destinataire réel des données (pour la politique de confidentialité) : nil si tout reste sur le Mac.
+    var fournisseurDistant: String? { get }
+    var prend_images: Bool { get }
+    func disponible() async -> Bool
+    /// Envoie un message de l'utilisateur dans la conversation en cours et attend la fin du travail.
+    /// `surTexte` reçoit les messages intermédiaires de l'IA.
+    func tour(_ message: [Bloc], outils: Outils, surTexte: @escaping @Sendable (String) -> Void) async throws -> String
+    /// Ajoute une précision pendant qu'une tâche tourne (« joue plus vite », « non, l'autre »).
+    func preciser(_ texte: String) async
+    func interrompre() async
+    /// Ferme la conversation (et le processus éventuel).
+    func fermer() async
+}
