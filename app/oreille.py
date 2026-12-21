@@ -277,7 +277,7 @@ class Oreille:
             try:
                 from livekit.wakeword import WakeWordModel
                 self.wakeword = WakeWordModel(models=[str(modele_reveil)], sample_rate=16000)
-                seuil = self.modeles / "hey_orso.threshold"
+                seuil = modele_reveil.parent / "hey_orso.threshold"
                 if seuil.is_file():
                     self.seuil_reveil = min(.99, max(.05, float(seuil.read_text().strip())))
                 log.info("détecteur de réveil local chargé (seuil %.2f)", self.seuil_reveil)
