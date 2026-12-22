@@ -177,6 +177,13 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — voix Piper UPMC à la place de la voix robotique (branche `migr/serveur`)
+- Agent/LLM : Claude (Opus), sous-agent de la migration Swift. Détail : `docs/MIGRATION_SWIFT.md` (section « Voix d'Orso »).
+- Nouveaux : `moteur/Sources/OrsoMoteur/Voix/*`, `scripts/espeak.sh`, `moteur/Tests/OrsoMoteurTests/VoixPiperTests.swift` ;
+  modifiés : `Contrats.swift` (Voyant.taire / interrompre), `Agent/Pilote.swift`, `Agent/PiloteVoix.swift`,
+  `Agent/PasserelleServeur.swift`, `Lancement/MoteurOrso.swift`, `Lancement/ModelesVoix.swift`, `scripts/construire.sh`.
+- Tests : `swift test` 192 tests, 0 échec (2 ignorés, préexistants). Rien de compilé sur macOS ici : `VoixOrso.swift`
+  (AVAudioEngine) et l'étape espeak de `construire.sh` sont à vérifier sur un vrai Mac.
 ### 2026-12-22 — bascule sur le moteur Swift, gestes sans la souris, menu Cerveau, flux iPhone vérifié (`migr/mac`)
 - Gestes : plus de « vraie souris » forcée pour glisser ; accessibilité → événements à l'appli (effet vérifié) → vraie souris en dernier recours seulement si l'appli est devant, 3 s sans toucher la souris, arrêt si l'utilisateur la reprend, remise exacte. Jamais de fenêtre activée ou déplacée sous ses yeux.
 - Bascule : Python, `app/` et `orso-reseau` retirés de l'app et de `construire.sh` ; `moteur_swift` supprimé ; repli : bulle + `orso.log` + 3 essais. `recette.sh` contrôle l'absence de Python.

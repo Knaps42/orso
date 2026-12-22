@@ -131,6 +131,15 @@ public enum Annonce: Sendable, Equatable {
 public protocol Voyant: AnyObject, Sendable {
     func annoncer(_ a: Annonce)
     func dire(_ texte: String)          // voix d'Orso (synthèse), seulement si demandé
+    /// Se taire tout de suite (« stop », arrêt d'urgence).
+    func taire()
+    /// L'utilisateur reprend la parole (`entendu`) : se taire, sauf si c'est l'écho d'Orso lui-même.
+    func interrompre(par entendu: String)
+}
+
+public extension Voyant {
+    func taire() {}
+    func interrompre(par entendu: String) { taire() }
 }
 
 // MARK: - Cerveaux (IA) et outils

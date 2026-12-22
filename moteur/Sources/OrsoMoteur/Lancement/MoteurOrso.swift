@@ -11,14 +11,16 @@ import CoreGraphics
 
 extension MainsMac: MainsReprenables {}
 
-/// Bulle de l'app pour l'affichage, voix du Mac (AVSpeechSynthesizer) pour parler.
+/// Bulle de l'app pour l'affichage, voix d'Orso (Piper UPMC, repli sur la voix du Mac) pour parler.
 final class BulleEtVoix: Voyant, @unchecked Sendable {
     let bulle: Voyant
-    let voix: VoixMac
-    init(bulle: Voyant, voix: VoixMac) { self.bulle = bulle; self.voix = voix }
+    let voix: VoixOrso
+    init(bulle: Voyant, voix: VoixOrso) { self.bulle = bulle; self.voix = voix }
     func annoncer(_ a: Annonce) { bulle.annoncer(a) }
     /// Phrase par phrase (le Pilote ne demande la voix que si la demande était orale et une question, ou si on l'a demandé).
     func dire(_ texte: String) { voix.direPhrases(decouperPhrases(texte)) }
+    func taire() { voix.taire() }
+    func interrompre(par entendu: String) { voix.interrompre(par: entendu) }
 }
 
 /// Images de l'écran montré : capture continue allumée seulement quand un téléphone regarde.
@@ -173,7 +175,22 @@ public final class MoteurOrso: @unchecked Sendable {
 
         let oreille = Oreille(modeles: dossierModeles, dossier: dossier)
         let mains = MainsMac(dossier: dossier)
-        let voix = VoixMac(dossier: dossier)
+        let livres = modeles, telecharges = dossier.appendingPathComponent("modeles", isDirectory: true)
+        let voix = VoixOrso(dossier: dossier, modeles: { ModelesVoix.piper(livres: livres, telecharges: telecharges) })
+        var telechargementVoix: Task<Void, Never>?
+        if ModelesVoix.piper(livres: livres, telecharges: telecharges) != nil {
+            voix.prechauffer()
+        } else {
+            // premier lancement : la voix choisie (≈ 77 Mo, modèle public, empreinte vérifiée) ; d'ici là, la voix du Mac
+            telechargementVoix = Task.detached(priority: .background) {
+                do {
+                    _ = try await ModelesVoix.installerPiper(dans: telecharges)
+                    voix.prechauffer()
+                } catch {
+                    NSLog("Orso : voix Piper non téléchargée (\(error)) ; voix du Mac en attendant")
+                }
+            }
+        }
         let voyant = VoyantTelephones(bulle: BulleEtVoix(bulle: bulle, voix: voix))
         let source = SourceDifferee()
         let pilote = Pilote(mains: mains, voyant: voyant, systeme: SystemeMacReel(), cerveaux: source, oreille: oreille, dossier: dossier)
@@ -247,7 +264,7 @@ public final class MoteurOrso: @unchecked Sendable {
         v.withLock {
             self.pilote = pilote; self.passerelle = passerelle; self.serveur = serveur; self.micro = micro; self.ecran = ecran
             self._choix = choix
-            taches = [surveillance] + (canal.map { [$0] } ?? [])
+            taches = [surveillance] + (canal.map { [$0] } ?? []) + (telechargementVoix.map { [$0] } ?? [])
         }
         let j = await pilote.etatEssaiJSON()
         majEtat(j)

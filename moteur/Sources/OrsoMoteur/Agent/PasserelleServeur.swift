@@ -68,6 +68,8 @@ public final class VoyantTelephones: Voyant, @unchecked Sendable {
         }
     }
     public func dire(_ texte: String) { bulle?.dire(texte) }
+    public func taire() { bulle?.taire() }
+    public func interrompre(par entendu: String) { bulle?.interrompre(par: entendu) }
 }
 
 // MARK: - oreille sur une file unique
