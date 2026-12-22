@@ -107,7 +107,7 @@ public func reponseImmediate(_ s0: String) -> String? {
         return "Oui, je t'entends. Vas-y."
     }
     if Motif(#"(?:merci|merci beaucoup|merci bien|super merci|parfait merci|c'est parfait|nickel|top)"#).entier(s) { return "Avec plaisir." }
-    if Motif(#"(?:salut|coucou|bonjour|bonsoir|hello|yo)"#).entier(s) { return "Salut ! Je t'écoute." }
+    if Motif(#"(?:salut|coucou|bonjour|bonsoir|hello|yo)"#).entier(s) { return "Salut ! Je fais quoi ?" }
     if Motif(#"(?:ca va|comment ca va|tu vas bien|ca roule)"#).entier(s) { return "Nickel. Et toi, je fais quoi ?" }
     if Motif(#"(?:qui es-tu|t'es qui|tu es qui|c'est quoi ton nom|comment tu t'appelles)"#).entier(s) {
         return "Orso, ton assistant sur ce Mac."
@@ -262,4 +262,48 @@ public func appliProche(_ nom: String, choix: [String]) -> String? {
     guard let premier = notes.first, premier.0 >= 0.8 else { return nil }
     if notes.dropFirst().contains(where: { $0.0 > premier.0 - 0.06 && $0.1 != premier.1 }) { return nil }
     return premier.1
+}
+
+// MARK: - avis, analyse, suite de conversation (journal réel du 22/12)
+
+/// Une demande d'avis ou d'analyse : réponse complète, aucune modification.
+public enum DemandeAvis {
+    static let AVIS = Motif(#"\b(?:analyse|analyser|analyses|ton avis|avis sur|qu'est-ce que tu en penses|qu'en penses-tu|tu en penses quoi|"#
+        + #"que penses-tu|tu penses quoi|dis-moi ce que|dis-moi si|dis moi ce que|explique(?:-moi)?|evalue|evaluer|critique|juge|"#
+        + #"donne-moi ton|c'est bien|ca rend bien|c'est reussi|ca va comme ca|tu trouves|qu'est-ce qui va|qu'est-ce qui ne va pas|"#
+        + #"points forts|points faibles|note sur 10)\b"#)
+    /// Verbes qui demandent un changement : ce n'est plus seulement un avis (mais chaque modification reste soumise à accord).
+    static let CHANGER = Motif(#"\b(?:ameliore|ameliorer|amelioree?s?|change|changer|modifie|modifier|corrige|corriger|reecris|reecrire|refais|refaire|"#
+        + #"mets a jour|mettre a jour|remplace|remplacer|ecris|ecrire|redige|rediger|enregistre|publie|envoie|supprime|reordonne|reorganise|"#
+        + #"deplace|ajoute|retire)\b"#)
+    public static func estAvis(_ s: String) -> Bool { AVIS.trouve(s) && !CHANGER.trouve(s) }
+}
+
+/// « et après », « pourquoi » : la suite de la conversation en cours (une question, pas une nouvelle action).
+public let SUITE_COURTE = Motif(#"(?:et (?:apres|ensuite|puis|alors|la suite|maintenant|toi|sinon)|pourquoi(?: ca| pas)?|comment ca|c'est a dire|"#
+    + #"c'est tout|quoi d'autre|autre chose|et la suite|et du coup|du coup|ah bon|vraiment|tu en penses quoi|continue|vas-y|vas y|go|"#
+    + #"et donc|alors|ensuite|la suite|et le reste|et les photos|et la bio)\s*\??"#)
+/// …parmi elles, celles qui demandent de poursuivre l'action en cours.
+public let SUITE_ACTION = Motif(#"(?:continue|vas-y|vas y|go)\s*\??"#)
+
+/// Découpe un texte en phrases pour la voix (aux . ! ? : suivis d'un blanc), sans hacher : un morceau trop
+/// court est rattaché au suivant. Les signes de mise en forme sont retirés.
+public func decouperPhrases(_ texte: String) -> [String] {
+    let propre = Motif(#"[*_`#>\[\]]"#).remplacer(texte, par: "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    var phrases: [String] = []
+    var courant = ""
+    let car = Array(propre)
+    for (i, c) in car.enumerated() {
+        courant.append(c)
+        let fin = ".!?:…".contains(c) && (i + 1 == car.count || car[i + 1] == " ")
+        if fin {
+            let p = courant.trimmingCharacters(in: .whitespaces)
+            if p.count >= 12 || phrases.isEmpty && i + 1 == car.count { phrases.append(p); courant = "" }
+        }
+    }
+    let reste = courant.trimmingCharacters(in: .whitespaces)
+    if !reste.isEmpty {
+        if reste.count < 12, let d = phrases.popLast() { phrases.append(d + " " + reste) } else { phrases.append(reste) }
+    }
+    return phrases
 }

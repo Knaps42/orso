@@ -108,6 +108,7 @@ final class FausseEcoute: OreilleDuPilote {
     var occupe = false
     var attendAccord = false
     var voixConnue = false
+    var enSession = false
     var sessions: [TimeInterval] = []
     var fermees = 0
     func ouvrirSession(_ secondes: TimeInterval) { sessions.append(secondes) }
@@ -586,8 +587,12 @@ final class PiloteTests: XCTestCase {
         b.horloge.avancer(2 * 60)
         await b.pilote.entretenir()
         XCTAssertEqual(c.fermetures, 1)
+        XCTAssertTrue(texteDesBlocs(c.messages[1]).contains("Résume-la"))           // résumé demandé au cerveau (permis)
+        XCTAssertEqual(b.pilote.souvenirs.conversations.count, 1)
         await b.dire("Et maintenant la météo ?")
-        XCTAssertTrue(texteDesBlocs(c.messages[1]).contains("[Demande]"))
+        let nouveau = texteDesBlocs(c.messages[2])
+        XCTAssertTrue(nouveau.contains("[Demande]"))
+        XCTAssertTrue(nouveau.contains("Conversation en cours"))                  // la nouvelle session reçoit le fil
         await b.pilote.evenementVoix(.finSession)
         XCTAssertEqual(c.fermetures, 2)
         let s = await b.pilote.session

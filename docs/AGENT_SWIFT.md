@@ -59,3 +59,18 @@ Tests : `PasserelleTests.swift` (5, de bout en bout sur vrai ServeurOrso POSIX).
 - `Agent/Terminal.swift` : lancement depuis un fil au masque de signaux vide, `waitpid` sur Linux, SIGKILL 2 s après SIGTERM.
 - `MainsReprenables` : le Pilote relance les mains (MainsMac.reprendre) après un arrêt.
 Limite : les consignes données aux agents CLI sont figées au lancement du moteur (mode de confidentialité de ce moment).
+
+## Mémoire de conversation et compréhension (22/12, d'après le journal réel)
+- `Agent/Souvenirs.swift` : fil en cours (`fil.json`, 30 échanges, tâche, dernière appli/page/résultat ; sauvegardé à chaque échange,
+  rechargé au démarrage, redonné à toute nouvelle session de cerveau s'il a moins de 30 min) ; résumé à la fermeture de la session
+  (10 min sans échange, « nouvelle conversation ») par le cerveau si la politique le permet sans demander, sinon extractif local ;
+  archive `conversations.json` ; recherche BM25 (Swift pur) : 3 passages pertinents à chaque tâche, « reviens à ce qu'on faisait »,
+  « tu te souviens de… » (répondu localement sans IA). « oublie ça » efface la conversation en cours ; « efface ma mémoire » supprime
+  fil, conversations, notes et tâches. Textes caviardés, fichiers 0600.
+- Compréhension : `DemandeAvis` (analyse/avis → mode analyse : aucune écriture, aucun enregistrement, aucun glisser ; réponse trop
+  courte redemandée une fois) ; contenu personnel (bio, profil, message… ou appli personnelle) écrit seulement après accord montrant le
+  texte exact, « Enregistrer » et glisser-déposer dans une appli personnelle avec accord ; abandon après un essai → une relance vers
+  d'autres voies ; « retiens » seulement après une action réussie ; `SUITE_COURTE` (« et après », « pourquoi ») = suite, sans nouvelle action.
+- Bulle : état « ecoute » tant que la conversation est ouverte (vérifié toutes les 2 s, annoncé au changement), plus de texte « je t'écoute »,
+  plus de messages intermédiaires de l'IA ; réponse finale entière. Voix phrase par phrase (`decouperPhrases`, `VoixMac.direPhrases`),
+  seulement pour une question orale ou sur demande.

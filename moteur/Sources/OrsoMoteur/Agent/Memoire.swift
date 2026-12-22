@@ -93,11 +93,18 @@ public final class Memoire: @unchecked Sendable {
         return "Oublié : \(c[0].texte)"
     }
 
+    /// « Efface ma mémoire » : notes et tâches récentes effacées pour de bon.
+    public func toutEffacer() {
+        notes = []
+        taches = []
+        try? FileManager.default.removeItem(at: f)
+    }
+
     public func noterTache(_ demande: String, issue: String) {
         if Memoire.SECRET.trouve(demande) || Memoire.SECRET.trouve(issue) { return }
         // le résumé gardé reste court : la réponse de l'IA peut décrire ce qui était à l'écran
         let i = String(Motif(#"\d(?:[ .-]?\d){5,}"#).remplacer(issue, par: "•••").prefix(160))
-        taches = Array((taches + [Tache(date: jour(horloge()), demande: String(demande.prefix(300)), issue: i)]).suffix(50))
+        taches = Array((taches + [Tache(date: jour(horloge()), demande: String(caviarder(demande).prefix(300)), issue: caviarder(i))]).suffix(50))
         ecrire()
     }
 
@@ -332,7 +339,7 @@ public final class Recettes: @unchecked Sendable {
             if let cle = retenir() { return "Procédure « \(cle) » retenue : la prochaine fois, je la refais sans IA." }
             return "Rien à retenir pour l'instant."
         }
-        if ["oublie cette procedure", "oublie la derniere procedure", "n'apprends pas ca", "oublie ca"].contains(s) {
+        if ["oublie cette procedure", "oublie la derniere procedure", "n'apprends pas ca"].contains(s) {
             if let v = derniere, d.removeValue(forKey: v) != nil {
                 ecrire()
                 derniere = nil

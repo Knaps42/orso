@@ -70,6 +70,22 @@ public final class VoixMac: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Dit des phrases à la suite, une par énoncé (intonation naturelle, sans hacher) ; coupe ce qui était en cours.
+    public func direPhrases(_ phrases: [String]) {
+        let liste = phrases.map { String($0.prefix(600)) }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !liste.isEmpty else { return }
+        let id: String? = { verrou.lock(); defer { verrou.unlock() }; return actuelle.map { voix[$0].identifiant } }()
+        DispatchQueue.main.async { [synthese] in
+            if synthese.isSpeaking { synthese.stopSpeaking(at: .immediate) }
+            for p in liste {
+                let u = AVSpeechUtterance(string: p)
+                u.voice = id.flatMap { AVSpeechSynthesisVoice(identifier: $0) } ?? AVSpeechSynthesisVoice(language: "fr-FR")
+                u.postUtteranceDelay = 0.12
+                synthese.speak(u)
+            }
+        }
+    }
+
     public func taire() {
         DispatchQueue.main.async { [synthese] in
             if synthese.isSpeaking { synthese.stopSpeaking(at: .immediate) }

@@ -36,15 +36,15 @@ extension Pilote {
         case .stop:
             await arreter()
         case .presence:
-            voyant.annoncer(.etat("ecoute"))
-            voyant.annoncer(.pense("Oui ? Je t'écoute."))
+            signaler()                           // l'orbe seule dit qu'il écoute
         case .finSession:
             // « ne m'écoute plus » : la conversation (et la session du cerveau) se ferme
             await fermerConversation()
-            dire(.systeme, "D'accord, je ne t'écoute plus. Dis « Orso » pour reprendre.")
+            dire(.systeme, "D'accord, je ne t'écoute plus. Dis « Orso » pour reprendre.", bulle: false)
+            signaler()
         case .enSuspens:
             paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
-            voyant.annoncer(.etat("ecoute"))
+            signaler()
         case .ignore(let t):
             entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
             if entendus.count > 5 { entendus.removeFirst() }
