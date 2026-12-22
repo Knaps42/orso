@@ -14,6 +14,10 @@ d'accessibilité) et de `app/ecran.py` (lecture texte), plus la voix de synthès
 | `Applis.swift` | oui | `open` (`-g` en arrière-plan), `lsappinfo`, `mdfind`, quitter proprement, attendre la fenêtre |
 | `Curseur.swift` | oui | curseur d'Orso : `NSPanel` non activant, transparent, ignore la souris, anneau irisé tournant, onde au clic, un par tâche (`Curseurs.partage`) |
 | `VoixMac.swift` | oui | `AVSpeechSynthesizer`, voix françaises triées (Premium, Améliorée, Thomas/Audrey/Amélie), « change de voix », choix gardé dans `~/.pilote-mac/voix.txt` |
+| `FluxLogique.swift` | non (testé sur Linux) | zones privées en pixels, `noircir` (BGRA), AVCC → Annex B, débit H.264 d'après le crf, rythme de capture, `Reechantillonneur` (passe-bas 7,2 kHz + 16 kHz, sans couture), `DetecteurSilence` |
+| `SystemeMacReel.swift` | oui | `SystemeMacReel: SystemeMac` (autorisations, appli devant, applis installées + noms affichés, volume, multimédia, quitter, nom sous un point, dialogue, écran montré `EcranMontre`, éteindre Orso) |
+| `FluxEcran.swift` | oui | `ImageMac: ImageEcran` (CVPixelBuffer BGRA déjà masqué), `SourceEcranMac` (SCStream, repli captures répétées ; zones privées noircies avant publication), `FilmeurMac: Filmeur` (morceau + redimensionnement, H.264 VideoToolbox basse latence Annex B, sinon JPEG ImageIO) |
+| `MicroMac.swift` | oui | micro en direct : AVAudioEngine + traitement vocal, 1er canal, 16 kHz Float → `surSon`, repli sans traitement après 3 s de zéro absolu, `ecoute.json` |
 | `MainsMac.swift` | oui | `MainsMac: Mains` (une instance par tâche) + `obeir` (Siri), `executer` (outil « computer »), `lister`/`cliquerNom`/`confirmerClic`, `volume`, `quitter` |
 
 ## Noms partagés avec Agent/ (après fusion)
