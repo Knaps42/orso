@@ -1,0 +1,257 @@
+import Foundation
+
+// Voix (événements de l'Oreille), ordres locaux sans IA, gestes faits à la main depuis le téléphone,
+// et canal d'essai (consignes .txt déposées dans un dossier, compte rendu JSON).
+
+let NON_VOIX = Motif(#"^(?:non|nan|no|nope|refuse|je refuse|annule|surtout pas|pas ca|attends|attendez|stop)\b"#)
+// la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
+let OUI_VOIX = Motif(#"^(?:oui|ouais|ouai|wi|we|yes|yeah|ok|okay|vas-y|vas y|d'accord|c'est bon|autorise|j'autorise|je confirme|valide)\b"#)
+
+public enum Micro: Sendable { case mac, iphone }
+
+extension Pilote {
+
+    // MARK: voix
+
+    /// Un événement de l'oreille (micro du Mac ou de l'iPhone) : même traitement pour tous.
+    public func evenementVoix(_ e: Oreille.Evenement, micro: Micro = .mac) async {
+        switch e {
+        case .ordre(let texte, let sur, _):
+            paroleLe = .distantPast
+            journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "ordre entendu : \(texte.prefix(200))" : "ordre entendu (\(texte.count) caractères)")
+            let s = simplifier(texte)
+            let oui = OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5
+            if let a = accord, NON_VOIX.trouve(s) {
+                repondre(a.id, false)
+            } else if let a = accord, oui {
+                // un accord à la voix exige une voix sûre ; micro du Mac sans voix encore apprise : la personne devant le Mac
+                if sur || (micro == .mac && !(ecoute?.voixConnue ?? false)) {
+                    repondre(a.id, true)
+                } else {
+                    dire(.systeme, "Je n'ai pas reconnu ta voix avec certitude : touche « Oui » pour autoriser.")
+                }
+            } else {
+                await instruction(texte, parVoix: true)
+            }
+        case .stop:
+            await arreter()
+        case .presence:
+            voyant.annoncer(.etat("ecoute"))
+            voyant.annoncer(.pense("Oui ? Je t'écoute."))
+        case .finSession:
+            // « ne m'écoute plus » : la conversation (et la session du cerveau) se ferme
+            await fermerConversation()
+            dire(.systeme, "D'accord, je ne t'écoute plus. Dis « Orso » pour reprendre.")
+        case .enSuspens:
+            paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
+            voyant.annoncer(.etat("ecoute"))
+        case .ignore(let t):
+            entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
+            if entendus.count > 5 { entendus.removeFirst() }
+        case .voixApprise:
+            dire(.systeme, "C'est bon, je reconnais ta voix.")
+        case .autre:
+            break
+        }
+    }
+
+    // MARK: ordres locaux
+
+    func executerOrdres(_ ordres: [Ordre]) async throws {
+        if actif { await arreter("Tu as repris la main : Orso s'est arrêté.") }
+        arrete = false
+        let debut = Date()
+        for (i, o) in ordres.enumerated() {
+            if i > 0 {          // laisse l'appli ou la page s'ouvrir avant l'ordre suivant
+                switch ordres[i - 1] {
+                case .appli, .url, .clic: try await pause(1.5)
+                default: try await pause(0.25)
+                }
+            }
+            try verifier()
+            switch o {
+            case .voir: continue
+            case .texte(let t): _ = try await mains.agir(.ecrire(t))
+            case .touche(let k):
+                if k == "Return", await systeme.dialogueOuvert(), !(await demander("appuyer sur Entrée dans une boîte de dialogue")) {
+                    throw ErreurOutil("refusé")
+                }
+                _ = try await mains.agir(.touches(k))
+            case .defiler(let s): _ = try await mains.agir(.defiler(nil, dx: 0, dy: s == "down" ? -8 : 8))
+            case .media(let m): try await systeme.media(m)
+            case .volume(let v): try await systeme.volume(v)
+            case .quitter(let a): try await systeme.quitter(a)
+            case .url(let u): _ = try await mains.ouvrir(u)
+            case .appli(let a): _ = try await mains.ouvrir(a)
+            case .elements:
+                let p = try await lireVue()
+                let b = p.actifs.filter { !$0.nom.isEmpty }
+                if b.isEmpty { throw ErreurOutil("cette fenêtre n'expose aucun bouton") }
+                voyant.annoncer(.systeme(b.prefix(30).map { "[\($0.ref)] \($0.nom.prefix(30))" }.joined(separator: " · ")))
+            case .clic(let nom): try await cliquerNom(nom)
+            }
+        }
+        dire(.action, String(format: "Fait en %.1f s, sans IA.", Date().timeIntervalSince(debut)))
+    }
+
+    /// « clique sur Lecture », « clique sur 3 » : jamais un contraire, jamais au hasard entre homonymes.
+    func cliquerNom(_ cible0: String) async throws {
+        let cible = simplifier(cible0)
+        var choisi: (Noeud, VueFenetre)?
+        if let ref = Int(cible) {
+            guard vus[ref] != nil else { throw ErreurOutil("numéro inconnu ou périmé : redemande « montre les boutons »") }
+            choisi = try await retrouver(ref)
+        } else {
+            for essai in 0..<3 {
+                let v = try await mains.lireFenetre()
+                if v.privee { throw ErreurOutil("fenêtre privée au premier plan : seul toi peux y agir") }
+                let notes = Photo(v).actifs.map { (ressemblanceBouton(cible, simplifier($0.nom)), $0) }.filter { $0.0 > 0 }
+                if let mieux = notes.map(\.0).max() {
+                    let gagnants = notes.filter { $0.0 == mieux }.map(\.1)
+                    if gagnants.count > 1 {
+                        montrer(Photo(v))
+                        throw ErreurOutil("plusieurs « \(cible) » : dis le numéro (\(gagnants.prefix(6).map { String($0.ref) }.joined(separator: ", ")))")
+                    }
+                    choisi = (gagnants[0], v)
+                    break
+                }
+                if essai < 2 { try await pause(0.5) }       // une page peut finir de se charger
+            }
+        }
+        guard let (n, v) = choisi else { throw ErreurOutil("aucun bouton de ce nom : essaie « montre les boutons »") }
+        if SENSIBLE.trouve(simplifier(n.nom)), !(await demander("cliquer sur « \(n.nom.prefix(60)) »")) {
+            throw ErreurOutil("refusé")
+        }
+        _ = try await mains.agirSur(EtapeElement(ref: n.ref, action: "clic"), vue: v)
+    }
+
+    // MARK: gestes du téléphone
+
+    public func geste(_ g: Geste) { envoyer(.geste(g)) }
+
+    func faireGeste(_ g: Geste) async throws {
+        if actif { await arreter("Tu as repris la main : Orso s'est arrêté.") }
+        arrete = false
+        let e = await systeme.ecran()
+        func pt(_ x: Double, _ y: Double) -> Point {
+            Point(x: e.x + min(max(x, 0), 1) * e.l, y: e.y + min(max(y, 0), 1) * e.h)
+        }
+        switch g {
+        case .clic(let x, let y, let type):
+            let fois = type == "double" || type == "second" ? 2 : 1
+            _ = try await mains.agir(.clic(pt(x, y), bouton: type == "droit" ? "right" : "left", fois: fois))
+        case .defiler(let x, let y, let n, let m):
+            // le contenu suit le doigt, comme sur iPhone
+            _ = try await mains.agir(.defiler(pt(x, y), dx: -max(-40, min(40, m)), dy: max(-40, min(40, n))))
+        case .glisser(let de, let a):
+            _ = try await mains.agir(.glisser(de: pt(de.x, de.y), vers: pt(a.x, a.y)))
+        case .ecranSuivant:
+            await systeme.ecranSuivant()
+        case .ecrire(let t):
+            _ = try await mains.agir(.ecrire(String(t.prefix(5000))))
+        case .touche(let t, let fois):
+            for _ in 0..<min(max(fois, 1), 100) { _ = try await mains.agir(.touches(t)) }
+        }
+    }
+
+    /// Ordres directs envoyés par le téléphone (boutons de la page).
+    public func ordres(_ o: [Ordre]) { envoyer(.ordres(o)) }
+
+    // MARK: canal d'essai
+
+    /// Une passe sur le dossier d'essai. Faux : canal fermé (drapeau absent, expiré ou fermé à la voix).
+    @discardableResult
+    public func traiterCanal(_ d: URL) async -> Bool {
+        let fm = FileManager.default
+        let drapeau = dossier.appendingPathComponent("canal")
+        guard !canalFerme, let attr = try? fm.attributesOfItem(atPath: drapeau.path) else { return false }
+        if let m = attr[.modificationDate] as? Date, horloge().timeIntervalSince(m) > 48 * 3600 {      // il expire seul au bout de 48 h
+            try? fm.removeItem(at: drapeau)
+            voyant.annoncer(.systeme("Canal d'essai fermé (48 h écoulées)."))
+            return false
+        }
+        var estDossier: ObjCBool = false
+        guard fm.fileExists(atPath: d.path, isDirectory: &estDossier), estDossier.boolValue else { return true }
+        let resultats = d.appendingPathComponent("resultats")
+        for vieux in (try? fm.contentsOfDirectory(at: resultats, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            if let m = (try? vieux.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               horloge().timeIntervalSince(m) > 24 * 3600 { try? fm.removeItem(at: vieux) }   // comptes rendus effacés au bout de 24 h
+        }
+        let txt = ((try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "txt" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for f in txt {
+            guard let a = try? fm.attributesOfItem(atPath: f.path) else { continue }
+            if let m = a[.modificationDate] as? Date, horloge().timeIntervalSince(m) < 1.5 { continue }   // peut-être encore en cours d'écriture
+            if ((a[.size] as? NSNumber)?.intValue ?? 0) > 4000 {
+                try? fm.moveItem(at: f, to: f.deletingPathExtension().appendingPathExtension("trop_long"))
+                continue
+            }
+            guard let texte = try? String(contentsOf: f, encoding: .utf8) else { continue }
+            try? fm.moveItem(at: f, to: f.deletingPathExtension().appendingPathExtension("lu"))
+            let r = await consigneEssai(texte.trimmingCharacters(in: .whitespacesAndNewlines))
+            try? fm.createDirectory(at: resultats, withIntermediateDirectories: true)
+            let sortie = resultats.appendingPathComponent(f.deletingPathExtension().lastPathComponent + ".json")
+            if let data = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: sortie)
+            }
+        }
+        return true
+    }
+
+    /// Canal d'essai : chaque fichier .txt déposé dans `d` est une consigne, traitée comme si tu l'avais dite.
+    /// Toute demande d'accord y est refusée. Effacer le drapeau ~/.pilote-mac/canal coupe le canal.
+    public func canal(_ d: URL) async {
+        journal.ecrire("canal d'essai ouvert")
+        while await traiterCanal(d) {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if Task.isCancelled { break }
+        }
+        journal.ecrire("canal d'essai fermé")
+    }
+
+    func consigneEssai(_ texte: String) async -> [String: Any] {
+        let debut = Date()
+        var r: [String: Any] = ["consigne": texte, "heure": ISO8601DateFormatter().string(from: horloge())]
+        if texte == "!etat" {
+            let c = await cerveauDisponible("état")
+            r["confidentialite"] = politique.etat()
+            r["ia_permise"] = iaPermise(c)
+            r["cerveau"] = c?.nomAffiche ?? NSNull()
+            r["conversation"] = ["ouverte": session != nil, "cerveau": session?.nomAffiche ?? NSNull(),
+                                 "inactive_depuis_s": session == nil ? NSNull() : Int(horloge().timeIntervalSince(derniereActivite))] as [String: Any]
+            r["voix"] = ecoute != nil
+            r["voix_inscrite"] = ecoute?.voixConnue ?? false
+            r["autorisations"] = await systeme.autorisationManquante(outil: "voir") ?? "ok"
+            r["entendu_sans_nom"] = entendus
+            r["procedures"] = recettes.d.keys.sorted()
+            r["journal"] = histoire.suffix(15).map { ["qui": $0.qui, "texte": $0.texte] }
+            return r
+        }
+        if texte.hasPrefix("!") {
+            r["erreur"] = "commande d'essai inconnue du moteur Swift (« !assistant » et « !mesure » restent côté app)"
+            return r
+        }
+        var attente = 0
+        while occupe && attente < 600 {          // attend la fin de la tâche précédente
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            attente += 1
+        }
+        journalEssai = []
+        essaiDebut = horloge()
+        testEnCours = true
+        let confirmer = confirmerTout
+        confirmerTout = false                    // essai en autonome : seul le sensible demande (et est refusé)
+        await instruction(texte)
+        try? await Task.sleep(nanoseconds: UInt64(max(0.05, rythme) * 1e9))
+        while occupe && Date().timeIntervalSince(debut) < 300 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        if occupe { await arreter("Arrêté : essai trop long (5 min).") }
+        testEnCours = false
+        confirmerTout = confirmer
+        if let v = try? await mains.lireFenetre() {
+            r["apres"] = v.privee ? ["appli": "(privée)"] : ["appli": v.appli, "fenetre": String(v.titre.prefix(120)), "elements": v.elements.count] as [String: Any]
+        }
+        r["duree_s"] = (Date().timeIntervalSince(debut) * 10).rounded() / 10
+        r["evenements"] = journalEssai
+        return r
+    }
+}

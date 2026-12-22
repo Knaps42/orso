@@ -1,0 +1,722 @@
+import Foundation
+
+// Le cœur d'Orso : comprend les phrases, exécute les ordres locaux, mène les tâches avec un cerveau (IA),
+// applique la confidentialité et les accords. Port de la classe `Pilote` de app/pilote_mac.py, sans AppKit :
+// le Mac est derrière `Mains` et `SystemeMac`, les IA derrière `Cerveau` (fournis par `SourceCerveaux`).
+//
+// Nouveautés (journal réel de l'utilisateur, 21/12/2026) :
+// - conversation continue : UNE session de cerveau pour toute la conversation, fermée après 10 min sans
+//   échange ou sur « ne m'écoute plus » ; une phrase dite pendant une tâche part tout de suite en précision ;
+// - plus de « Pas compris » : ce qui n'est pas une commande locale évidente part au cerveau, si la
+//   confidentialité le permet, sinon une explication claire ;
+// - outil `terminal`, codes SMS dictés, « suivant » multimédia seulement si on écoute quelque chose.
+
+// MARK: - ce dont le Pilote a besoin
+
+/// Le routeur de cerveaux (dossier Cerveaux/) : choisit l'IA pour une tâche, sous la politique de confidentialité.
+public protocol SourceCerveaux: AnyObject, Sendable {
+    func cerveauPour(tache: String) async -> Cerveau?
+}
+
+public struct AppliDevant: Sendable, Equatable {
+    public var nom: String, titre: String, bundle: String
+    public init(nom: String, titre: String = "", bundle: String = "") { self.nom = nom; self.titre = titre; self.bundle = bundle }
+}
+
+/// Appels système du Mac dont le Pilote a besoin en plus de `Mains` (implémentés par Mac/, faux en test).
+public protocol SystemeMac: AnyObject, Sendable {
+    /// Vrai sur le Mac (une appli inconnue n'y est jamais un ordre direct).
+    var surMac: Bool { get }
+    /// Phrase à dire si macOS bloque encore ce dont l'outil a besoin (accessibilité, enregistrement de l'écran), sinon nil.
+    func autorisationManquante(outil: String) async -> String?
+    func appliDevant() async -> AppliDevant?
+    /// Applis installées : noms des paquets ET noms affichés dans la langue du Mac.
+    func applisInstallees() async -> [String]
+    func volume(_ v: String) async throws          // "+", "-", "0"…"100"
+    func media(_ touche: String) async throws      // play_pause, next, previous
+    func quitter(_ appli: String) async throws     // comme cmd+Q : l'appli demande elle-même s'il faut enregistrer
+    /// Nom du bouton situé à ce point de l'écran (pour repérer un clic sensible par coordonnées).
+    func nomSous(_ p: Point) async -> String
+    /// Une boîte de dialogue attend : Entrée y déclencherait le bouton par défaut.
+    func dialogueOuvert() async -> Bool
+    /// Cadre de l'écran montré (points), pour les gestes du téléphone.
+    func ecran() async -> Rectangle
+    func ecranSuivant() async
+    /// « Éteins-toi » : quitte Orso (l'app).
+    func eteindreOrso() async
+}
+
+/// Ce que le Pilote demande à l'oreille (Oreille s'y conforme).
+public protocol Ecoute: AnyObject {
+    var occupe: Bool { get set }
+    var attendAccord: Bool { get set }
+    var voixConnue: Bool { get }
+    func ouvrirSession(_ secondes: TimeInterval)
+    func fermerSession()
+}
+
+extension Oreille: Ecoute {
+    public var occupe: Bool {
+        get { attention.occupe }
+        set { attention.occupe = newValue }
+    }
+    public func ouvrirSession(_ secondes: TimeInterval) { attention.ouvrirSession(secondes) }
+    public func fermerSession() { attention.fermerSession() }
+}
+
+/// L'utilisateur a demandé l'arrêt.
+public struct Interrompu: Error {}
+
+/// Une demande d'accord en attente (oui/non à la voix, bouton de la bulle ou de l'iPhone).
+final class Attente: @unchecked Sendable {
+    let id: String, texte: String
+    private var suite: CheckedContinuation<Bool, Never>?
+    private var reponse: Bool?
+    private let verrou = NSLock()
+    init(id: String, texte: String) { self.id = id; self.texte = texte }
+    func attendre() async -> Bool {
+        await withCheckedContinuation { c in
+            verrou.lock()
+            if let r = reponse { verrou.unlock(); c.resume(returning: r) } else { suite = c; verrou.unlock() }
+        }
+    }
+    func repondre(_ ok: Bool) {
+        verrou.lock()
+        guard reponse == nil else { verrou.unlock(); return }
+        reponse = ok
+        let c = suite
+        suite = nil
+        verrou.unlock()
+        c?.resume(returning: ok)
+    }
+}
+
+/// Un geste fait à la main depuis le téléphone (coordonnées de 0 à 1 sur l'écran montré).
+public enum Geste: Sendable, Equatable {
+    case clic(x: Double, y: Double, type: String?)        // type : nil, "droit", "double", "second"
+    case defiler(x: Double, y: Double, n: Int, m: Int)
+    case glisser(de: Point, a: Point)
+    case ecranSuivant
+    case ecrire(String)
+    case touche(String, fois: Int)
+}
+
+enum Travail: Sendable {
+    case ordres([Ordre])
+    case ia(String)
+    case geste(Geste)
+}
+
+public enum Qui: String, Sendable { case toi, claude, action, systeme, fin }
+
+// MARK: - le Pilote
+
+public actor Pilote: Outils {
+    public static let SESSION_CERVEAU: TimeInterval = 600       // conversation fermée après 10 min sans échange
+    public static let PATIENCE: TimeInterval = 3600             // sans réponse à une demande d'accord pendant une heure, c'est non
+
+    let mains: Mains
+    let voyant: Voyant
+    let systeme: SystemeMac
+    let cerveaux: SourceCerveaux
+    let ecoute: Ecoute?
+    let dossier: URL
+    let maison: URL
+    let executeur: ExecuteurCommandes
+    let horloge: @Sendable () -> Date
+    nonisolated public let politique: Politique
+    nonisolated public let memoire: Memoire
+    nonisolated public let routines: Routines
+    nonisolated public let recettes: Recettes
+    let journal: Journal
+
+    // conversation
+    public private(set) var session: Cerveau?
+    var premierTourFait = false
+    public private(set) var derniereActivite = Date.distantPast
+    // tâche
+    var tache: Task<Void, Never>?
+    public private(set) var actif = false
+    var enTour = false
+    var arrete = false
+    var tacheId: String?
+    var dites: [String] = []                 // ce que l'utilisateur a dit (+ souvenirs validés) : garde-fou anti-fuite
+    var paroles: [String] = []               // ce que l'utilisateur a dit, lui seul : codes SMS dictés
+    var precisions: [String] = []            // précisions pas encore vues par le cerveau via un outil
+    var corrige = false
+    var trace: [EtapeRecette] = []
+    var rejouable = false
+    var suite: [String] = []
+    var accord: Attente?
+    var refusLe = Date.distantPast
+    var paroleLe = Date.distantPast
+    var enOutil = 0
+    // fenêtre et écran
+    var vueDerniere: Photo?
+    var vus: [Int: Point] = [:]
+    var derniereCapture: Capture?
+    var applis: (liste: [String], le: Date) = ([], .distantPast)
+    // réglages et affichage
+    public var confirmerTout = false             // « valider chaque action » (bouton de l'iPhone)
+    var voixDemandee = false, voixToujours = false, parVoix = false
+    var derniereReponse = ""
+    var histoire: [(qui: String, texte: String)] = []
+    var entendus: [String] = []
+    var patience = Pilote.PATIENCE
+    var rythme = 1.0                         // pauses entre actions (réduites en test)
+    // travail en file (ordres locaux, gestes, tâches IA), un à la fois
+    let file: AsyncStream<Travail>
+    let entree: AsyncStream<Travail>.Continuation
+    var enFile = 0
+    var boucles: [Task<Void, Never>] = []
+    // canal d'essai
+    var testEnCours = false
+    var journalEssai: [[String: Any]] = []
+    var essaiDebut = Date()
+    var canalFerme = false
+
+    public init(mains: Mains, voyant: Voyant, systeme: SystemeMac, cerveaux: SourceCerveaux, oreille: Ecoute? = nil,
+                dossier: URL, maison: URL = FileManager.default.homeDirectoryForCurrentUser,
+                executeur: ExecuteurCommandes = ExecuteurProcessus(), claudeDejaChoisi: Bool = false,
+                horloge: @escaping @Sendable () -> Date = { Date() }) {
+        self.mains = mains; self.voyant = voyant; self.systeme = systeme; self.cerveaux = cerveaux; self.ecoute = oreille
+        self.dossier = dossier; self.maison = maison; self.executeur = executeur; self.horloge = horloge
+        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        politique = Politique.charger(dossier, claudeDejaChoisi: claudeDejaChoisi)
+        memoire = Memoire(dossier, horloge: horloge)
+        routines = Routines(dossier.appendingPathComponent("routines.json"))
+        recettes = Recettes(dossier.appendingPathComponent("recettes.json"), horloge: horloge)
+        journal = Journal(dossier.appendingPathComponent("journal.log"))
+        (file, entree) = AsyncStream<Travail>.makeStream()
+    }
+
+    nonisolated public var definitions: [DefinitionOutil] { Consignes.outils }
+
+    /// Consignes système à donner au cerveau de la conversation (mode de confidentialité à jour).
+    public func consignes(pour c: Cerveau) -> String { Consignes.texte(mode: politique.resume(), cerveau: c.nomAffiche) }
+
+    /// Lance la file de travail et l'entretien de la conversation. À appeler une fois.
+    public func demarrer() {
+        guard boucles.isEmpty else { return }
+        boucles.append(Task { [weak self] in await self?.boucleTravail() })
+        boucles.append(Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await self?.entretenir()
+            }
+        })
+        if politique.capturesMigrees {
+            dire(.systeme, "Captures d'écran autorisées pour Claude, comme tu l'as demandé. « Interdis les captures » pour revenir en arrière.")
+        }
+    }
+
+    public func arreterBoucles() {
+        boucles.forEach { $0.cancel() }
+        boucles.removeAll()
+        entree.finish()
+    }
+
+    /// Réglages de test : pauses réduites, attente d'accord courte.
+    public func regler(rythme: Double? = nil, patience: TimeInterval? = nil) {
+        if let r = rythme { self.rythme = r }
+        if let p = patience { self.patience = p }
+    }
+
+    public var occupe: Bool { actif || enFile > 0 }
+
+    /// Attend que tout soit fini (file vide, aucune tâche). Pour les essais.
+    public func attendreRepos(maxi: TimeInterval = 30) async {
+        let fin = Date().addingTimeInterval(maxi)
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        while occupe && Date() < fin { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    // MARK: affichage
+
+    func dire(_ qui: Qui, _ texte: String) {
+        histoire.append((qui.rawValue, texte))
+        if histoire.count > 150 { histoire.removeFirst(histoire.count - 150) }
+        if testEnCours {
+            journalEssai.append(["t": (horloge().timeIntervalSince(essaiDebut) * 10).rounded() / 10, "qui": qui.rawValue, "texte": texte])
+        }
+        if qui != .toi {
+            journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "\(qui.rawValue) : \(texte.prefix(160))" : "\(qui.rawValue) (\(texte.count) caractères)")
+        }
+        switch qui {
+        case .action:
+            voyant.annoncer(.action(texte))
+        case .claude:
+            derniereReponse = texte
+            let court = phraseCourte(texte)
+            voyant.annoncer(actif ? .pense(court) : .reponse(court))
+            if (voixDemandee && parVoix) || voixToujours { voyant.dire(court) }
+        case .fin:
+            voyant.annoncer(.reponse(phraseCourte(derniereReponse.isEmpty ? "C'est fait." : derniereReponse)))
+            derniereReponse = ""
+        case .systeme:
+            voyant.annoncer(.systeme(phraseCourte(texte, limite: 140)))
+        case .toi:
+            voyant.annoncer(.toi(texte))
+        }
+    }
+
+    func signaler() {
+        voyant.annoncer(.etat(accord != nil ? "accord" : (actif || enFile > 0 ? "agit" : "repos")))
+    }
+
+    public var dernieresLignes: [(qui: String, texte: String)] { histoire }
+
+    // MARK: confidentialité
+
+    func decision(_ c: Cerveau?, _ classes: Set<ClasseDonnees>) -> Decision {
+        guard let f = c?.fournisseurDistant else { return Decision(verdict: .allow, raison: "traitement local") }
+        return politique.decider(DemandeTransfert(f, classes, tache: tacheId))
+    }
+
+    /// allow → vrai ; require_confirmation → demande à l'utilisateur, pour cette tâche seulement ; deny → faux.
+    func obtenir(_ classes: Set<ClasseDonnees>, _ c: Cerveau?, _ quoi: String) async -> Bool {
+        let d = decision(c, classes)
+        switch d.verdict {
+        case .allow: return true
+        case .deny: return false
+        case .requireConfirmation:
+            let ok = await demander(quoi)
+            if ok, let t = tacheId, let f = c?.fournisseurDistant { politique.accorderPonctuel(f, tache: t, classes) }
+            return ok
+        }
+    }
+
+    func iaPermise(_ c: Cerveau?) -> Bool { c != nil && decision(c, [.d1]).verdict != .deny }
+
+    // MARK: conversation
+
+    /// Le cerveau de la conversation en cours, ou celui que le routeur propose pour cette demande.
+    func cerveauDisponible(_ texte: String) async -> Cerveau? {
+        await entretenir()
+        if let s = session, iaPermise(s) { return s }
+        return await cerveaux.cerveauPour(tache: texte)
+    }
+
+    /// Ferme la conversation après 10 minutes sans échange.
+    public func entretenir() async {
+        if session != nil, !actif, horloge().timeIntervalSince(derniereActivite) > Pilote.SESSION_CERVEAU {
+            await fermerConversation()
+        }
+    }
+
+    public func fermerConversation() async {
+        guard let s = session else { return }
+        session = nil
+        premierTourFait = false
+        await s.fermer()
+    }
+
+    // MARK: accords
+
+    public func demander(_ texte: String) async -> Bool {
+        if testEnCours {           // canal d'essai : rien de sensible ne passe, jamais
+            refusLe = horloge()
+            dire(.systeme, "(essai) accord refusé : \(texte)")
+            return false
+        }
+        accord?.repondre(false)            // une seule question à la fois : la précédente vaut refus
+        let a = Attente(id: hexAleatoire(), texte: texte)
+        accord = a
+        voyant.annoncer(.accord(id: a.id, texte: "Je peux \(texte) ? Dis oui ou non."))
+        if parVoix { voyant.dire("Je peux \(texte) ?") }
+        ecoute?.ouvrirSession(30)          // « oui » ou « non » tout court suffit, sans redire son nom
+        ecoute?.attendAccord = true
+        signaler()
+        let delai = patience
+        let minuteur = Task { [weak a] in
+            try? await Task.sleep(nanoseconds: UInt64(delai * 1e9))
+            a?.repondre(false)
+        }
+        let ok = await a.attendre()
+        minuteur.cancel()
+        if accord === a {
+            accord = nil
+            ecoute?.attendAccord = false
+        }
+        if !ok { refusLe = horloge() }
+        signaler()
+        return ok
+    }
+
+    /// Réponse à une demande d'accord (bouton de la bulle, de l'iPhone, ou voix sûre).
+    public func repondre(_ id: String, _ ok: Bool) {
+        guard let a = accord, a.id == id else { return }
+        accord = nil
+        ecoute?.attendAccord = false
+        a.repondre(ok)
+    }
+
+    public var accordEnAttente: (id: String, texte: String)? { accord.map { ($0.id, $0.texte) } }
+
+    // MARK: arrêt
+
+    public func arreter(_ raison: String = "Arrêté.") async {
+        suite.removeAll()
+        arrete = true
+        mains.arretUrgence()
+        if let a = accord { repondre(a.id, false) }
+        if actif {
+            tache?.cancel()
+            await session?.interrompre()
+            dire(.systeme, raison)
+        }
+        signaler()
+    }
+
+    func verifier() throws {
+        if arrete { throw Interrompu() }
+    }
+
+    func pause(_ s: Double) async throws {
+        try verifier()
+        if s * rythme > 0 { try? await Task.sleep(nanoseconds: UInt64(s * rythme * 1e9)) }
+        try verifier()
+    }
+
+    // MARK: une phrase de l'utilisateur
+
+    public func instruction(_ brut: String, parVoix voix: Bool = false) async {
+        let texte = String(brut.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8000))
+        guard !texte.isEmpty else { return }
+        parVoix = voix
+        let s = simplifier(texte)
+        if Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#).entier(s) {
+            voixToujours = true
+            return dire(.systeme, "D'accord, je te réponds à voix haute.")
+        }
+        if Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#).entier(s) {
+            voixToujours = false
+            return dire(.systeme, "D'accord, je réponds par écrit.")
+        }
+        voixDemandee = QUESTION_ORALE.trouve(s)
+        dire(.toi, texte)
+        if let vite = reponseImmediate(s), !actif {
+            dire(.claude, vite)              // pas besoin d'une IA pour « tu m'entends ? »
+            return signaler()
+        }
+        if let info = await commandeInterne(texte) {
+            signaler()
+            return dire(.systeme, info)
+        }
+        let ensuite = Motif(#"(?is)^(?:ensuite|après ça|apres ca|quand tu as fini)\b[ ,:]*(.+)$"#).groupes(texte)
+        if actif, ensuite.count > 1, let t = ensuite[1] {
+            suite.append(t)
+            return dire(.systeme, "Noté, à faire ensuite (\(suite.count) en attente).")
+        }
+        if actif {
+            await preciser(texte)
+            return
+        }
+        if let a = accord { repondre(a.id, false) }     // un nouvel ordre vaut refus de la question en attente
+        let ctx = await contexteLocal()
+        let (ordres, libre) = lireOrdres(texte, ctx)
+        let cerveau = await cerveauDisponible(texte)
+        let permise = iaPermise(cerveau)
+        // voie rapide : un ordre simple s'exécute tout de suite, sans IA et sans coût
+        if let o = ordres, !(permise && libre) { return envoyer(.ordres(o)) }
+        guard let c = cerveau else {
+            return dire(.systeme, "Je n'ai aucune IA disponible pour cette demande : aucun cerveau n'est installé ou joignable. "
+                        + "Sans IA, je fais les commandes locales (ouvrir une appli ou un site, le son, cliquer sur un bouton…).")
+        }
+        guard permise else {
+            let nom = c.fournisseurDistant.map(nomFournisseur) ?? c.nomAffiche
+            return dire(.systeme, "Mode \(politique.mode.nom) : je ne peux pas envoyer ta demande à \(nom). Je fais seulement les "
+                        + "commandes locales (ouvrir une appli ou un site, le son…). Dis « autorise Claude » pour passer par Claude d'Anthropic, "
+                        + "ou « demande-moi avant d'utiliser Claude ».")
+        }
+        _ = c
+        envoyer(.ia(texte))
+    }
+
+    /// Une phrase dite pendant une tâche : précision envoyée tout de suite au cerveau (jamais jetée).
+    func preciser(_ texte: String) async {
+        if let a = accord { repondre(a.id, false) }     // répondre par une phrase = refuser et corriger
+        if enTour, let s = session {
+            precisions.append(texte)
+            paroles.append(texte)
+            dites.append(texte)
+            corrige = true
+            await s.preciser(texte)
+        } else {
+            suite.insert(texte, at: 0)                   // arrivée entre deux : devient la tâche suivante
+        }
+    }
+
+    func contexteLocal() async -> ContexteLocal {
+        if horloge().timeIntervalSince(applis.le) > 600 || applis.liste.isEmpty {
+            applis = (await systeme.applisInstallees(), horloge())
+        }
+        let d = await systeme.appliDevant()
+        return ContexteLocal(surMac: systeme.surMac, applis: applis.liste, devant: d.map { "\($0.nom) \($0.titre)" } ?? "")
+    }
+
+    /// (ordres directs ou nil, phrase trop libre pour s'en contenter ?)
+    func lireOrdres(_ texte: String, _ ctx: ContexteLocal) -> ([Ordre]?, Bool) {
+        let routine = routines.developper(texte)
+        let ordres = decouper(routine, ctx)
+        // avec l'IA, les phrases libres (« écris un mail à Paul », « ouvre X et fais Y ») lui reviennent
+        let libre = routine == texte && ordres.contains { o in
+            guard let o else { return true }
+            switch o {
+            case .texte: return true
+            case .url(let u): return u.contains("/search?q=")
+            case .appli(let a): return a.split(separator: " ").count > 3
+            default: return false
+            }
+        }
+        return (ordres.contains(where: { $0 == nil }) ? nil : ordres.compactMap { $0 }, libre)
+    }
+
+    // MARK: commandes internes (sans IA)
+
+    func commandeInterne(_ texte: String) async -> String? {
+        let s = simplifier(texte)
+        if Motif(#"^(?:prends|mets|utilise|change|changer|essaie)(?: de)?(?: la| une| ta)? voix(?: .+)?$"#).entier(s) {
+            return "Pour changer de voix : menu Orso → Voix."
+        }
+        if Motif(#"^(?:apprends|retiens|enregistre|reconnais)(?: bien)? ma voix$"#).entier(s) {
+            return "J'apprends ta voix tout seul : dis simplement « Orso, … » quelques fois, je n'ai besoin de rien d'autre."
+        }
+        if let info = reglageConfidentialite(s) {
+            if politique.mode == .localStrict, session?.fournisseurDistant != nil { await fermerConversation() }
+            return info
+        }
+        if Motif(#"(?:orso[ ,]*)?(?:coupe|eteins|ferme|desactive) (?:le |ton )?micro|micro (?:off|coupe)"#).entier(s) {
+            _ = FileManager.default.createFile(atPath: dossier.appendingPathComponent("micro_coupe").path, contents: nil)
+            ecoute?.fermerSession()
+            return "Micro coupé. Pour le rallumer : menu Orso → Couper le micro, ou « rallume le micro » depuis l'iPhone."
+        }
+        if Motif(#"(?:orso[ ,]*)?(?:rallume|remets|reactive|active) (?:le |ton )?micro|micro on"#).entier(s) {
+            try? FileManager.default.removeItem(at: dossier.appendingPathComponent("micro_coupe"))
+            return "Micro rallumé."
+        }
+        if ["ferme le canal d'essai", "coupe le canal d'essai", "arrete les essais"].contains(s) {
+            try? FileManager.default.removeItem(at: dossier.appendingPathComponent("canal"))
+            canalFerme = true
+            return "Canal d'essai fermé : plus aucune consigne ne passe par le dossier."
+        }
+        if ["eteins toi", "eteins-toi", "eteins pilote", "arrete pilote", "ferme pilote", "quitte pilote", "desactive toi", "eteins orso", "quitte orso"].contains(s) {
+            if testEnCours { return "(essai) Orso ne s'éteint pas par le canal d'essai." }
+            try? FileManager.default.removeItem(at: dossier.appendingPathComponent("actif"))      // le gardien ne le relance plus
+            Task { await systeme.eteindreOrso() }
+            return "Orso s'éteint. Pour le rallumer, ouvre l'app Orso."
+        }
+        if ["nouvelle conversation", "efface la conversation", "oublie la conversation", "on recommence a zero"].contains(s) {
+            await fermerConversation()
+            return "Nouvelle conversation : j'oublie ce qu'on vient de se dire (ta mémoire validée reste)."
+        }
+        if ["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
+            let fait = histoire.last(where: { $0.qui == "claude" || $0.qui == "action" })?.texte ?? "rien pour l'instant"
+            let debut = accord.map { "J'attends ton accord : " + $0.texte } ?? (actif ? "En cours" : "Terminé")
+            return "\(debut). Dernier point : \(fait.prefix(200))"
+        }
+        if let m = memoire.gerer(texte) { return m }
+        let ctx = await contexteLocal()
+        return routines.gerer(texte, ctx) ?? recettes.gerer(texte)
+    }
+
+    /// Réglages de confidentialité à la voix. Seul l'utilisateur les change : jamais le canal d'essai, jamais l'IA.
+    func reglageConfidentialite(_ s0: String) -> String? {
+        let s = Motif(#"^(?:orso|hey orso)[ ,]*"#).remplacer(s0, par: "").trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        if Motif(#"(?:quel (?:est le |est ton )?mode(?: de confidentialite)?|confidentialite|mode de confidentialite|"#
+                 + #"qu'est-ce que tu envoies(?: a claude)?|qu'envoies-tu a claude)"#).entier(s) {
+            return "Confidentialité : \(politique.resume())."
+        }
+        enum Voulu { case mode(ModeConfidentialite), captures(Bool) }
+        var voulu: Voulu?
+        if Motif(#"(?:passe en |mode |active le mode )?local strict|(?:ne passe plus|n'utilise plus) (?:par )?claude|(?:reste|travaille) en local(?: seulement)?"#).entier(s) {
+            voulu = .mode(.localStrict)
+        } else if Motif(#"(?:passe en |mode )?(?:cloud )?(?:au )?cas par cas|(?:mode )?cloud ponctuel|demande(?:-moi)? avant (?:d'utiliser |de passer par )?claude"#).entier(s) {
+            voulu = .mode(.cloudPonctuel)
+        } else if Motif(#"(?:autorise|active|utilise) claude|(?:passe en |mode )?cloud autorise"#).entier(s) {
+            voulu = .mode(.cloudAutorise)
+        } else if Motif(#"(?:autorise|accepte) (?:toujours )?les captures(?: d'ecran)?(?: pour claude)?"#).entier(s) {
+            voulu = .captures(true)
+        } else if Motif(#"(?:interdis|refuse|bloque|n'envoie plus) les captures(?: d'ecran)?(?: (?:pour|a) claude)?"#).entier(s) {
+            voulu = .captures(false)
+        }
+        guard let v = voulu else { return nil }
+        if testEnCours { return "(essai) les réglages de confidentialité ne se changent pas par le canal d'essai." }
+        switch v {
+        case .mode(let m):
+            politique.choisirMode(m)
+            switch m {
+            case .localStrict: return "Local strict : plus rien ne part chez Claude. Je fais seulement les commandes locales."
+            case .cloudPonctuel: return "Au cas par cas : je te demanderai avant chaque envoi à Claude (Anthropic)."
+            case .cloudAutorise: return "Claude autorisé pour tes demandes et le texte des fenêtres. Les captures d'écran restent soumises à ton accord."
+            }
+        case .captures(let oui):
+            if politique.mode != .cloudAutorise { politique.choisirMode(.cloudAutorise) }
+            politique.autoriserCaptures("anthropic", oui)
+            return oui ? "Captures autorisées pour Claude : je ne te le demande plus."
+                       : "Captures interdites : Claude travaille avec le texte des fenêtres seulement."
+        }
+    }
+
+    // MARK: file de travail
+
+    func envoyer(_ t: Travail) {
+        enFile += 1
+        signaler()
+        entree.yield(t)
+    }
+
+    func boucleTravail() async {
+        for await t in file {
+            do {
+                switch t {
+                case .ia(let texte): await commencer(texte)
+                case .ordres(let o): try await executerOrdres(o)
+                case .geste(let g): try await faireGeste(g)
+                }
+            } catch is Interrompu {
+            } catch {
+                dire(.systeme, "Pas fait : \(error)")
+            }
+            enFile -= 1
+            signaler()
+        }
+    }
+
+    /// Une demande pour le cerveau : tâche neuve, ou précision si une tâche tourne déjà.
+    func commencer(_ texte: String) async {
+        if actif { return await preciser(texte) }
+        guard let c = await cerveauDisponible(texte), iaPermise(c) else {
+            return dire(.systeme, "Pas d'IA permise pour cette demande en mode \(politique.mode.nom).")
+        }
+        actif = true                 // avant la tâche : une phrase qui arrive maintenant est une précision
+        ecoute?.occupe = true
+        tache = Task { await self.lancer(texte, c) }
+    }
+
+    // MARK: une tâche avec le cerveau
+
+    func lancer(_ consigne: String, _ candidat: Cerveau) async {
+        actif = true
+        ecoute?.occupe = true
+        arrete = false
+        let id = hexAleatoire()
+        tacheId = id
+        dites = [consigne] + memoire.notes.filter(\.valide).map(\.texte)
+        paroles = [consigne]
+        trace = []; rejouable = true; precisions = []; corrige = false
+        vueDerniere = nil; vus = [:]
+        derniereReponse = ""
+        var issue = "arrêtée", reussi = false
+        signaler()
+        do {
+            var demande = consigne
+            if !consigne.contains("\n"), let (cle, etapes) = recettes.trouver(consigne) {
+                rejouable = false
+                let note = try await rejouer(cle, etapes)
+                if note == nil && precisions.isEmpty {
+                    derniereReponse = "Fait sans IA, comme la dernière fois."
+                    dire(.fin, "")
+                    return await finir(id, consigne, "terminée sans IA (procédure apprise)", reussi: false)
+                }
+                demande = consigne + "\n\n[Note du système] " + (note ?? "procédure rejouée en entier.")
+            }
+            let cerveau = await prendreSession(candidat)
+            if let f = cerveau.fournisseurDistant {
+                guard await obtenir([.d1, .d2], cerveau, "envoyer ta demande et le texte de la fenêtre active à \(nomFournisseur(f))") else {
+                    dire(.systeme, "Rien n'a été envoyé à \(nomFournisseur(f)) : " + decision(cerveau, [.d1, .d2]).raison + ".")
+                    return await finir(id, consigne, "refusée (confidentialité)", reussi: false)
+                }
+            }
+            let contexte = premierTourFait ? "" : memoire.contexte(consigne)
+            let message = try await premierMessage(contexte, demande, cerveau)
+            // dernière barrière : une image ne part que si la politique la permet pour CE cerveau
+            if message.contains(where: { if case .image = $0 { return true }; return false }), !decision(cerveau, [.d1, .d2, .d3]).ok {
+                throw ErreurOutil("Confidentialité : capture non autorisée. Rien n'a été envoyé.")
+            }
+            enTour = true
+            derniereActivite = horloge()
+            let texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
+                Task { await self?.recu(t) }
+            })
+            enTour = false
+            premierTourFait = true
+            derniereActivite = horloge()
+            try verifier()
+            if !texte.isEmpty && texte != derniereReponse { dire(.claude, texte) }
+            if texte.trimmingCharacters(in: .whitespaces).hasSuffix("?") {
+                // Orso pose une question : la réponse arrive sans redire son nom, dans la même conversation
+                ecoute?.ouvrirSession(Attention.SESSION)
+                if parVoix { voyant.dire(phraseCourte(texte)) }
+            }
+            issue = texte.isEmpty ? "terminée" : texte
+            reussi = true
+            dire(.fin, "")
+        } catch is Interrompu {
+        } catch is CancellationError {
+        } catch {
+            enTour = false
+            issue = "échec : \(error)"
+            if !arrete {
+                dire(.systeme, "Arrêt : \(String(describing: error).prefix(400))")
+                await fermerConversation()       // la conversation repartira avec le contexte de la mémoire locale
+            }
+        }
+        await finir(id, consigne, issue, reussi: reussi)
+    }
+
+    func recu(_ t: String) {
+        if enTour && !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dire(.claude, t) }
+    }
+
+    /// Garde la conversation en cours (contexte conservé) ; en ouvre une avec le candidat sinon.
+    func prendreSession(_ candidat: Cerveau) async -> Cerveau {
+        if let s = session {
+            if iaPermise(s) { return s }
+            await fermerConversation()
+        }
+        session = candidat
+        premierTourFait = false
+        return candidat
+    }
+
+    func finir(_ id: String, _ consigne: String, _ issue: String, reussi: Bool) async {
+        enTour = false
+        if issue == "arrêtée" { precisions.removeAll() }
+        politique.oublierTache(id)               // un accord ponctuel ne survit pas à sa tâche
+        tacheId = nil
+        memoire.noterTache(consigne, issue: issue)
+        if reussi && !corrige && rejouable && !trace.isEmpty && recettes.proposer(consigne, trace) != nil {
+            dire(.systeme, "Je peux refaire ça sans IA la prochaine fois : dis « retiens » pour garder la procédure.")
+        }
+        actif = false
+        ecoute?.occupe = false
+        tache = nil
+        derniereActivite = horloge()
+        if !suite.isEmpty && !arrete { envoyer(.ia(suite.removeFirst())) }
+        signaler()
+    }
+
+    func premierMessage(_ contexte: String, _ demande: String, _ c: Cerveau) async throws -> [Bloc] {
+        var texte = (contexte.isEmpty ? "" : "[Contexte]\n\(contexte)\n\n") + "[Demande]\n\(demande)"
+        var photo: Photo?
+        do {
+            photo = try await lireVue()
+        } catch is Interrompu {
+            throw Interrompu()
+        } catch {
+            texte += "\n\n[Fenêtre active] illisible en texte : \(String(describing: error).prefix(200))"
+        }
+        if let p = photo, !p.pauvre { return [.texte(texte + "\n\n[Fenêtre active, lue en texte]\n" + p.texte())] }
+        // on ne demande pas d'accord ici : le cerveau le demandera via `voir` s'il en a besoin
+        guard decision(c, [.d1, .d2, .d3]).ok, c.prend_images else {
+            return [.texte(texte + (photo.map { "\n\n[Fenêtre active, lue en texte]\n" + $0.texte() } ?? "")
+                           + "\n\n[Écran] capture non transmise (confidentialité). Travaille avec `regarder`.")]
+        }
+        guard let img = try? await mains.capturer(zone: nil) else { return [.texte(texte)] }
+        derniereCapture = img
+        return [.texte(texte + "\n\n[Écran actuel]"), .image(jpeg: img.jpeg)]
+    }
+
+    public var etatConversation: (ouverte: Bool, cerveau: String?) { (session != nil, session?.nomAffiche) }
+}
