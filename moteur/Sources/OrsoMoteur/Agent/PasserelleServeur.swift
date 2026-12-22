@@ -92,6 +92,7 @@ enum Envoi: Sendable {
 
 struct Son: @unchecked Sendable {
     var octets: Data
+    var echantillons: [Float]? = nil      // déjà en Float 16 kHz (MicroMac)
     var telephone: ClientTelephone?      // nil : micro de l'app Orso (Mac)
 }
 
@@ -130,8 +131,8 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         self.oreille = oreille.map(FileOreille.init); self.ecran = ecran; self.services = services
         self.assistant = assistant; self.secretMCP = secretMCP
         (envois, entreeEnvois) = AsyncStream<Envoi>.makeStream()
-        // Mac trop lent : on sacrifie le son le plus ancien (100 paquets de 100 ms au plus)
-        (sons, entreeSons) = AsyncStream<Son>.makeStream(bufferingPolicy: .bufferingNewest(100))
+        // Mac trop lent : on sacrifie le son le plus ancien (500 paquets au plus)
+        (sons, entreeSons) = AsyncStream<Son>.makeStream(bufferingPolicy: .bufferingNewest(500))
         voyant.passerelle = self
     }
 
@@ -344,7 +345,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
     func boucleSons() async {
         guard let fo = oreille else { return }
         for await s in sons {
-            let x = PasserelleServeur.echantillons(s.octets)
+            let x = s.echantillons ?? PasserelleServeur.echantillons(s.octets)
             let evts: [Oreille.Evenement]
             do {
                 evts = try await fo.faire { try $0.entendre(x) }
@@ -432,6 +433,10 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
 
     public func sonMicroApp(_ octets: Data) async { entreeSons.yield(Son(octets: octets, telephone: nil)) }
     public func fermerMicroApp() async {}
+
+    /// Micro du Mac en direct (MicroMac, 16 kHz Float) : même file série que le reste de l'oreille.
+    /// Appelé depuis le fil audio : ne bloque pas (le son le plus ancien est sacrifié si la file déborde).
+    public func sonMac(_ x: [Float]) { entreeSons.yield(Son(octets: Data(), echantillons: x, telephone: nil)) }
 
     // MARK: Siri
 

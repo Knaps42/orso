@@ -1,0 +1,272 @@
+#if os(macOS)
+import AppKit
+import ApplicationServices
+import CoreGraphics
+
+// Le moteur d'Orso tout assemblé, pour l'app (mac/main.swift) :
+//   let m = MoteurOrso(dossier: ~/.pilote-mac, modeles: modèles livrés, ressources: dossier de page.html et mac.html,
+//                      bulle: voyant de l'app, jeton: jeton du téléphone, version: version de l'app)
+//   try await m.demarrer() … m.etatJSON … m.niveauMicro … m.session("basculer") … await m.arreter()
+// Tout reste sur le Mac sauf ce que la politique de confidentialité autorise (Agent/Confidentialite.swift).
+
+extension MainsMac: MainsReprenables {}
+
+/// Bulle de l'app pour l'affichage, voix du Mac (AVSpeechSynthesizer) pour parler.
+final class BulleEtVoix: Voyant, @unchecked Sendable {
+    let bulle: Voyant
+    let voix: VoixMac
+    init(bulle: Voyant, voix: VoixMac) { self.bulle = bulle; self.voix = voix }
+    func annoncer(_ a: Annonce) { bulle.annoncer(a) }
+    func dire(_ texte: String) { voix.dire(texte) }
+}
+
+/// Images de l'écran montré : capture continue allumée seulement quand un téléphone regarde.
+final class SourceEcranOrso: SourceEcran, @unchecked Sendable {
+    let source: SourceEcranMac
+    private var veille: Task<Void, Never>?
+    init(_ s: SourceEcranMac) { source = s }
+
+    func imageCourante() -> (version: Int, image: (any ImageEcran)?) { source.imageCourante() }
+    func nouveauFilmeur() -> (any Filmeur)? { FilmeurMac() }
+    var ecrans: Int { max(CaptureEcran.ecrans().count, 1) }
+    var points: Double { Double(EcranMontre.partage.choisi().1.height) }
+    var verrouille: Bool {
+        guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if let b = d["CGSSessionScreenIsLocked"] as? Bool { return b }
+        if let n = d["CGSSessionScreenIsLocked"] as? Int { return n != 0 }
+        return false
+    }
+
+    func demarrer(telephones: Telephones) async {
+        veille?.cancel()
+        veille = Task { [source] in
+            var allumee = false
+            while !Task.isCancelled {
+                let regardent = await telephones.regardent()
+                if regardent != allumee {
+                    allumee = regardent
+                    if regardent { source.demarrer() } else { source.arreter() }
+                }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            if allumee { source.arreter() }
+        }
+    }
+
+    func arreter() {
+        veille?.cancel()
+        source.arreter()
+    }
+}
+
+/// Presse-papiers, capture annotée pour Siri, adresse du réseau privé.
+final class ServicesMacOrso: ServicesServeur, @unchecked Sendable {
+    let mains: MainsMac
+    let dossier: URL
+    init(mains: MainsMac, dossier: URL) { self.mains = mains; self.dossier = dossier }
+
+    func pressePapiers() async -> String {
+        await MainActor.run { NSPasteboard.general.string(forType: .string) ?? "" }
+    }
+
+    func captureSiri(message: String, numeros: Bool) async -> Data? {
+        if numeros { return try? await mains.captureNumerotee(message: message).jpeg }
+        guard let c = try? await mains.capturer(zone: nil) else { return nil }
+        return CaptureEcran.bandeau(c, message).jpeg
+    }
+
+    func adresseReseau() async -> String? {
+        guard let d = try? Data(contentsOf: dossier.appendingPathComponent("reseau/etat.json")),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return AssistantInstallationOrso.adresse(j)
+    }
+}
+
+/// Autorisations et actions de l'assistant d'installation sur macOS.
+final class SondesMac: SondesAssistant, @unchecked Sendable {
+    func permissions() -> (ecran: Bool, acces: Bool) {
+        (CGPreflightScreenCaptureAccess() || SondesMac.nomsDeFenetresVisibles(), AXIsProcessTrusted())
+    }
+
+    /// La réponse de CGPreflightScreenCaptureAccess reste figée dans le processus : le nom des fenêtres des
+    /// autres applis n'est visible qu'avec l'autorisation d'enregistrer l'écran, et se lit à l'instant.
+    static func nomsDeFenetresVisibles() -> Bool {
+        let moi = ProcessInfo.processInfo.processIdentifier
+        guard let liste = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        return liste.contains { w in
+            ((w[kCGWindowOwnerPID as String] as? Int32) ?? moi) != moi
+                && ((w[kCGWindowLayer as String] as? Int) ?? 1) == 0
+                && !((w[kCGWindowName as String] as? String) ?? "").isEmpty
+        }
+    }
+
+    func demanderEcran() { _ = CGRequestScreenCaptureAccess() }
+
+    func demanderAccessibilite() {
+        let cle = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([cle: true] as CFDictionary)
+    }
+
+    func ouvrir(_ adresse: String) {
+        guard let u = URL(string: adresse) else { return }
+        DispatchQueue.main.async { _ = NSWorkspace.shared.open(u) }
+    }
+
+    func relancer() {
+        // code 76 : l'app se relance entière (comme le moteur Python)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { exit(76) }
+    }
+}
+
+public final class MoteurOrso: @unchecked Sendable {
+    public let dossier: URL
+    public let modeles: URL
+    public let ressources: URL
+    public let version: String
+    let bulle: Voyant
+    let jeton: String
+    public static let PORT: UInt16 = 8765
+
+    private let v = NSLock()
+    private var pilote: Pilote?
+    private var passerelle: PasserelleServeur?
+    private var serveur: ServeurOrso?
+    private var micro: MicroMac?
+    private var ecran: SourceEcranOrso?
+    private var taches: [Task<Void, Never>] = []
+    private var etatCache = "{}"
+
+    public init(dossier: URL, modeles: URL, ressources: URL, bulle: Voyant, jeton: String, version: String) {
+        self.dossier = dossier; self.modeles = modeles; self.ressources = ressources
+        self.bulle = bulle; self.jeton = jeton; self.version = version
+    }
+
+    /// Modèles de la voix : ceux de l'app, sinon ceux téléchargés par l'assistant.
+    var dossierModeles: URL { ModelesVoix.dossier(livres: modeles, telecharges: dossier.appendingPathComponent("modeles", isDirectory: true)) }
+
+    public func demarrer() async throws {
+        guard v.withLock({ serveur == nil }) else { return }
+        let fm = FileManager.default
+        try fm.createDirectory(at: dossier, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let secret = Securite.jetonURL(32)
+
+        let oreille = Oreille(modeles: dossierModeles, dossier: dossier)
+        let mains = MainsMac(dossier: dossier)
+        let voix = VoixMac(dossier: dossier)
+        let voyant = VoyantTelephones(bulle: BulleEtVoix(bulle: bulle, voix: voix))
+        let source = SourceDifferee()
+        let pilote = Pilote(mains: mains, voyant: voyant, systeme: SystemeMacReel(), cerveaux: source, oreille: oreille, dossier: dossier)
+        mains.surCession = { [weak pilote] t in Task { await pilote?.dire(.systeme, t) } }
+
+        // cerveaux : capacités détectées + ~/.pilote-mac/cerveaux.json, sous la vraie politique
+        let politique = PolitiqueAgent()
+        politique.pilote = pilote
+        let transport = TransportURLSession()
+        let capacites = await DetectionCapacites.detecter()
+        let reglages = ReglagesCerveaux.lire(dossier)
+        var ollama: [String] = []
+        if capacites.ollama { ollama = await AssemblageCerveaux.modelesOllama(TransportURLSession(delai: 3)) }
+        let pol = pilote.politique
+        let contexte = ContexteCerveaux(dossier: dossier, mcpURL: "http://127.0.0.1:\(MoteurOrso.PORT)/mcp", mcpJeton: secret,
+                                        consignes: { nom in Consignes.texte(mode: pol.resume(), cerveau: nom) },
+                                        coffre: CoffreTrousseau(), transport: transport)
+        let (entrees, notes) = AssemblageCerveaux.entrees(capacites: capacites, reglages: reglages, contexte: contexte, modelesOllama: ollama)
+        let routeur = AssemblageCerveaux.routeur(entrees, reglages: reglages, politique: politique) { [weak pilote] m in
+            Task { await pilote?.dire(.systeme, m) }
+        }
+        source.source = routeur
+
+        let ecran = SourceEcranOrso(SourceEcranMac(dossier: dossier))
+        let assistant = AssistantInstallationOrso(dossier: dossier, jeton: jeton, port: Int(MoteurOrso.PORT), modelesLivres: modeles, sondes: SondesMac())
+        let passerelle = PasserelleServeur(pilote: pilote, voyant: voyant, jeton: jeton, oreille: oreille, ecran: ecran,
+                                           services: ServicesMacOrso(mains: mains, dossier: dossier), assistant: assistant, secretMCP: secret)
+        let serveur = ServeurOrso(moteur: passerelle, ressources: ressources)
+        try await serveur.demarrer(hote: "127.0.0.1", port: MoteurOrso.PORT)
+        for n in notes { await pilote.dire(.systeme, n) }
+
+        // micro du Mac en direct : même file série que l'oreille (passerelle), coupé par ~/.pilote-mac/micro_coupe
+        let micro = MicroMac(dossier: dossier)
+        micro.surSon = { [weak passerelle] x in passerelle?.sonMac(x) }
+        let coupe = dossier.appendingPathComponent("micro_coupe")
+        let surveillance = Task { [weak self] in
+            var allume = false
+            while !Task.isCancelled {
+                let voulu = !FileManager.default.fileExists(atPath: coupe.path) && Oreille.installes(self?.dossierModeles ?? URL(fileURLWithPath: "/"))
+                if voulu != allume {
+                    allume = voulu
+                    if voulu { micro.demarrer() } else { micro.arreter() }
+                }
+                if let p = self?.piloteCourant {
+                    let j = await p.etatEssaiJSON()
+                    self?.majEtat(j)
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+            micro.arreter()
+        }
+
+        // réseau privé Tailscale intégré (bibliothèque Go liée dans l'app)
+        #if canImport(CReseau)
+        let reseau = dossier.appendingPathComponent("reseau", isDirectory: true)
+        try? fm.createDirectory(at: reseau.appendingPathComponent("tailscale"), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = ReseauPrive.demarrer(dossier: reseau.appendingPathComponent("tailscale"), etat: reseau.appendingPathComponent("etat.json"),
+                                 port: Int(MoteurOrso.PORT))
+        #endif
+
+        // canal d'essai : ~/.pilote-mac/canal contient le chemin du dossier des consignes
+        var canal: Task<Void, Never>?
+        if let c = try? String(contentsOf: dossier.appendingPathComponent("canal"), encoding: .utf8) {
+            let chemin = c.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !chemin.isEmpty { canal = Task { await pilote.canal(URL(fileURLWithPath: (chemin as NSString).expandingTildeInPath)) } }
+        }
+
+        v.withLock {
+            self.pilote = pilote; self.passerelle = passerelle; self.serveur = serveur; self.micro = micro; self.ecran = ecran
+            taches = [surveillance] + (canal.map { [$0] } ?? [])
+        }
+        let j = await pilote.etatEssaiJSON()
+        majEtat(j)
+    }
+
+    public func arreter() async {
+        let (s, t, e) = v.withLock { () -> (ServeurOrso?, [Task<Void, Never>], SourceEcranOrso?) in
+            let r = (serveur, taches, ecran)
+            serveur = nil; taches = []; ecran = nil; pilote = nil; passerelle = nil
+            return r
+        }
+        t.forEach { $0.cancel() }
+        micro?.arreter()
+        e?.arreter()
+        await s?.arreter()          // arrête la tâche, ferme le cerveau (extinction de la passerelle)
+        #if canImport(CReseau)
+        ReseauPrive.arreter()
+        #endif
+    }
+
+    var piloteCourant: Pilote? { v.withLock { pilote } }
+
+    private func majEtat(_ j: String) {
+        var texte = j
+        if var d = (try? JSONSerialization.jsonObject(with: Data(j.utf8))) as? [String: Any] {
+            d["version"] = version
+            d["micro"] = ["en_marche": micro?.enMarche ?? false, "probleme": micro?.probleme ?? NSNull()] as [String: Any]
+            if let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]) { texte = String(decoding: data, as: UTF8.self) }
+        }
+        v.withLock { etatCache = texte }
+    }
+
+    /// Le même état que « !etat » du canal d'essai (rafraîchi toutes les 3 s), pour le menu de l'app.
+    public var etatJSON: String { v.withLock { etatCache } }
+
+    /// Niveau instantané du micro du Mac (0…1), pour animer la bulle.
+    public var niveauMicro: Float { v.withLock { micro }?.niveauInstant ?? 0 }
+
+    /// Raccourcis clavier de l'app : « ouvrir », « fermer », « basculer » la conversation, ou « stop ».
+    public func session(_ quoi: String) {
+        guard let p = v.withLock({ passerelle }) else { return }
+        Task { _ = await p.session(quoi) }
+    }
+}
+#endif

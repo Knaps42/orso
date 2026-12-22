@@ -45,3 +45,17 @@ par `Pilote.observer`, dans l'ordre, via une file unique. Dépendances Mac injec
 écrans/points/verrouillé), `ServicesServeur` (presse-papiers, capture Siri annotée, adresse Tailscale), `AssistantInstallation`.
 Limites : les « defiler » successifs ne sont plus additionnés ; « inscrire » répond que la voix s'apprend seule ; `direct` (orbe) ignoré.
 Tests : `PasserelleTests.swift` (5, de bout en bout sur vrai ServeurOrso POSIX).
+
+## Assemblage (`moteur/Sources/OrsoMoteur/Lancement/`)
+- `Assemblage.swift` (Linux) : `PolitiqueAgent: PolitiqueDonnees` (décision prise par l'acteur du Pilote, accord ponctuel de la tâche en
+  cours compris ; Local strict tant que le Pilote n'est pas branché), `extension RouteurCerveaux: SourceCerveaux`, `SourceDifferee`,
+  `ReglagesCerveaux` (~/.pilote-mac/cerveaux.json : ordre, agents, apple, ollama, lmstudio, api, plafond_usd), `AssemblageCerveaux.entrees`
+  (défaut : agents CLI détectés + IA locales ; API seulement activées, avec tarif ET plafond pour une API payante), `ContexteCerveaux`
+  (ConfigAgent : http://127.0.0.1:8765/mcp, secret MCP de la passerelle, serveur `mac`, consignes d'Orso), routeur `confirmationParAppelant: true`.
+- `ModelesVoix.swift` (Linux) : SHA-256 maison, téléchargement vérifié des modèles (mêmes adresses et empreintes que app/oreille.py).
+- `AssistantInstallation.swift` (Linux, sondes macOS injectées) : port d'app/assistant.py pour mac/bienvenue.swift (mêmes clés, mêmes actions).
+- `MoteurOrso.swift` (macOS) : API de l'app — `init(dossier:modeles:ressources:bulle:jeton:version:)`, `demarrer() async throws`,
+  `arreter() async`, `etatJSON`, `niveauMicro`, `session(_:)` ; adaptateurs `SourceEcranOrso`, `ServicesMacOrso`, `SondesMac`, `BulleEtVoix`.
+- `Agent/Terminal.swift` : lancement depuis un fil au masque de signaux vide, `waitpid` sur Linux, SIGKILL 2 s après SIGTERM.
+- `MainsReprenables` : le Pilote relance les mains (MainsMac.reprendre) après un arrêt.
+Limite : les consignes données aux agents CLI sont figées au lancement du moteur (mode de confidentialité de ce moment).

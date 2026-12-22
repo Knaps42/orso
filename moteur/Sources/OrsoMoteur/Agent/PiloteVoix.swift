@@ -59,7 +59,7 @@ extension Pilote {
 
     func executerOrdres(_ ordres: [Ordre]) async throws {
         if actif { await arreter("Tu as repris la main : Orso s'est arrêté.") }
-        arrete = false
+        repartir()
         let debut = Date()
         for (i, o) in ordres.enumerated() {
             if i > 0 {          // laisse l'appli ou la page s'ouvrir avant l'ordre suivant
@@ -131,7 +131,7 @@ extension Pilote {
 
     func faireGeste(_ g: Geste) async throws {
         if actif { await arreter("Tu as repris la main : Orso s'est arrêté.") }
-        arrete = false
+        repartir()
         let e = await systeme.ecran()
         func pt(_ x: Double, _ y: Double) -> Point {
             Point(x: e.x + min(max(x, 0), 1) * e.l, y: e.y + min(max(y, 0), 1) * e.h)

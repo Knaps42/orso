@@ -64,6 +64,11 @@ extension Oreille: OreilleDuPilote {
     public func fermerSession() { attention.fermerSession() }
 }
 
+/// Des mains qui restent arrêtées après `arretUrgence` jusqu'à ce qu'on les relance (MainsMac).
+public protocol MainsReprenables: AnyObject {
+    func reprendre()
+}
+
 /// L'utilisateur a demandé l'arrêt.
 public struct Interrompu: Error {}
 
@@ -374,6 +379,12 @@ public actor Pilote: Outils {
         signaler()
     }
 
+    /// Nouvelle tâche, nouvel ordre ou geste après un arrêt : les mains repartent.
+    func repartir() {
+        arrete = false
+        (mains as? MainsReprenables)?.reprendre()
+    }
+
     func verifier() throws {
         if arrete { throw Interrompu() }
     }
@@ -613,7 +624,7 @@ public actor Pilote: Outils {
     func lancer(_ consigne: String, _ candidat: Cerveau) async {
         actif = true
         ecoute?.occupe = true
-        arrete = false
+        repartir()
         let id = hexAleatoire()
         tacheId = id
         dites = [consigne] + memoire.notes.filter(\.valide).map(\.texte)
