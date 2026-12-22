@@ -51,6 +51,8 @@ public protocol OreilleDuPilote: AnyObject {
     var occupe: Bool { get set }
     var attendAccord: Bool { get set }
     var voixConnue: Bool { get }
+    /// La conversation est ouverte (Orso écoute sans qu'on redise son nom).
+    var enSession: Bool { get }
     func ouvrirSession(_ secondes: TimeInterval)
     func fermerSession()
 }
@@ -60,6 +62,7 @@ extension Oreille: OreilleDuPilote {
         get { attention.occupe }
         set { attention.occupe = newValue }
     }
+    public var enSession: Bool { attention.enSession }
     public func ouvrirSession(_ secondes: TimeInterval) { attention.ouvrirSession(secondes) }
     public func fermerSession() { attention.fermerSession() }
 }
@@ -133,6 +136,8 @@ public actor Pilote: Outils {
     nonisolated public let memoire: Memoire
     nonisolated public let routines: Routines
     nonisolated public let recettes: Recettes
+    /// Fil de la conversation, résumés et recherche dans l'historique (Souvenirs.swift).
+    nonisolated public let souvenirs: Souvenirs
     let journal: Journal
 
     // conversation
@@ -151,6 +156,9 @@ public actor Pilote: Outils {
     var paroles: [String] = []               // ce que l'utilisateur a dit, lui seul : codes SMS dictés
     var precisions: [String] = []            // précisions pas encore vues par le cerveau via un outil
     var corrige = false
+    var modeAnalyse = false              // l'utilisateur demande un avis : aucune modification
+    var dernierOutilEchoue = false
+    var dernierEtat = ""                 // dernier état annoncé à la bulle (annoncé seulement au changement)
     var trace: [EtapeRecette] = []
     var rejouable = false
     var suite: [String] = []
@@ -199,6 +207,16 @@ public actor Pilote: Outils {
         recettes = Recettes(dossier.appendingPathComponent("recettes.json"), horloge: horloge)
         journal = Journal(dossier.appendingPathComponent("journal.log"))
         (file, entree) = AsyncStream<(Int, Travail)>.makeStream()
+        // le fil de la conversation survit à une mise à jour ou un redémarrage : repris s'il a moins de 30 min,
+        // sinon résumé (localement) et archivé
+        let sv = Souvenirs(dossier, horloge: horloge)
+        if !sv.fil.echanges.isEmpty && !sv.filRecent(horloge()) {
+            if !sv.fil.resumeFait { sv.archiver(resume: sv.resumeLocal()) }
+            sv.nouveauFil()
+        }
+        souvenirs = sv
+        histoire = sv.fil.echanges.map { ($0.qui == "toi" ? "toi" : "claude", $0.texte) }
+        if !sv.fil.echanges.isEmpty { derniereActivite = sv.fil.dernier }
     }
 
     nonisolated public var definitions: [DefinitionOutil] { Consignes.outils }
@@ -210,6 +228,12 @@ public actor Pilote: Outils {
     public func demarrer() {
         guard boucles.isEmpty else { return }
         boucles.append(Task { [weak self] in await self?.boucleTravail() })
+        boucles.append(Task { [weak self] in        // la conversation peut expirer toute seule : la bulle suit
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await self?.signaler()
+            }
+        })
         boucles.append(Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -244,7 +268,7 @@ public actor Pilote: Outils {
 
     // MARK: affichage
 
-    func dire(_ qui: Qui, _ texte: String) {
+    func dire(_ qui: Qui, _ texte: String, bulle: Bool = true) {
         dits += 1
         observateur?(qui.rawValue, texte)
         histoire.append((qui.rawValue, texte))
@@ -255,26 +279,41 @@ public actor Pilote: Outils {
         if qui != .toi {
             journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "\(qui.rawValue) : \(texte.prefix(160))" : "\(qui.rawValue) (\(texte.count) caractères)")
         }
+        guard bulle else { return }
+        // bulle : ta phrase, une ligne par action, la réponse finale en entier, les blocages et les accords ;
+        // rien de ce que l'IA écrit en cours de route
         switch qui {
         case .action:
             voyant.annoncer(.action(texte))
         case .claude:
             derniereReponse = texte
-            let court = phraseCourte(texte)
-            voyant.annoncer(actif ? .pense(court) : .reponse(court))
-            if (voixDemandee && parVoix) || voixToujours { voyant.dire(court) }
+            if !actif {
+                voyant.annoncer(.reponse(texte))
+                parler(texte)
+            }
         case .fin:
-            voyant.annoncer(.reponse(phraseCourte(derniereReponse.isEmpty ? "C'est fait." : derniereReponse)))
+            let r = derniereReponse.isEmpty ? "C'est fait." : derniereReponse
+            voyant.annoncer(.reponse(r))
+            parler(r)
             derniereReponse = ""
         case .systeme:
-            voyant.annoncer(.systeme(phraseCourte(texte, limite: 140)))
+            voyant.annoncer(.systeme(texte))
         case .toi:
             voyant.annoncer(.toi(texte))
         }
     }
 
+    /// À voix haute seulement si la demande était orale ET une question, ou si l'utilisateur l'a demandé.
+    func parler(_ texte: String) {
+        if (voixDemandee && parVoix) || voixToujours { voyant.dire(texte) }
+    }
+
+    /// État de la bulle : accord, agit, écoute (conversation ouverte) ou repos. Annoncé seulement au changement.
     func signaler() {
-        voyant.annoncer(.etat(accord != nil ? "accord" : (actif || enFile > 0 ? "agit" : "repos")))
+        let e = accord != nil ? "accord" : (actif || enFile > 0 ? "agit" : ((ecoute?.enSession ?? false) ? "ecoute" : "repos"))
+        guard e != dernierEtat else { return }
+        dernierEtat = e
+        voyant.annoncer(.etat(e))
     }
 
     public var dernieresLignes: [(qui: String, texte: String)] { histoire }
@@ -310,18 +349,40 @@ public actor Pilote: Outils {
         return await cerveaux.cerveauPour(tache: texte)
     }
 
-    /// Ferme la conversation après 10 minutes sans échange.
+    /// Ferme la session du cerveau après 10 minutes sans échange (résumé de la conversation à la fermeture) ;
+    /// archive le fil après 30 minutes (il n'est plus redonné tel quel au cerveau).
     public func entretenir() async {
         if session != nil, !actif, horloge().timeIntervalSince(derniereActivite) > Pilote.SESSION_CERVEAU {
-            await fermerConversation()
+            await fermerConversation(resumer: true)
+        }
+        if !actif, !souvenirs.fil.echanges.isEmpty, !souvenirs.filRecent(horloge()) {
+            if !souvenirs.fil.resumeFait { souvenirs.archiver(resume: souvenirs.resumeLocal()) }
+            souvenirs.nouveauFil()
         }
     }
 
-    public func fermerConversation() async {
+    /// `resumer` : la conversation se termine, on garde son résumé (fait par le cerveau si la politique le
+    /// permet sans demander, sinon résumé local).
+    public func fermerConversation(resumer: Bool = false) async {
+        if resumer { await resumerConversation() }
         guard let s = session else { return }
         session = nil
         premierTourFait = false
         await s.fermer()
+    }
+
+    func resumerConversation() async {
+        guard souvenirs.fil.echanges.contains(where: { $0.qui == "toi" }), !souvenirs.fil.resumeFait else { return }
+        var resume = souvenirs.resumeLocal()
+        if let s = session, decision(s, [.d1, .d2]).ok {
+            let demande = "[Système] La conversation se termine. Résume-la pour la mémoire locale d'Orso, en 4 lignes exactement, sans rien faire "
+                + "à l'écran et sans aucun mot de passe ni code :\nSujet : …\nDécisions : …\nModifié : …\nÀ faire : …"
+            let r = await course(delai: 30) { () -> String? in
+                try? await s.tour([.texte(demande)], outils: self, surTexte: { _ in })
+            } ?? nil
+            if let r, r.contains("Sujet") { resume = r }
+        }
+        souvenirs.archiver(resume: resume)
     }
 
     // MARK: accords
@@ -415,12 +476,15 @@ public actor Pilote: Outils {
         }
         voixDemandee = QUESTION_ORALE.trouve(s)
         dire(.toi, texte)
+        if !testEnCours { souvenirs.noter("toi", texte) }
         if let vite = reponseImmediate(s), !actif {
             dire(.claude, vite)              // pas besoin d'une IA pour « tu m'entends ? »
+            if !testEnCours { souvenirs.noter("orso", vite) }
             return signaler()
         }
         if let info = await commandeInterne(texte) {
             signaler()
+            if !testEnCours { souvenirs.noter("orso", info) }
             return dire(.systeme, info)
         }
         let ensuite = Motif(#"(?is)^(?:ensuite|après ça|apres ca|quand tu as fini)\b[ ,:]*(.+)$"#).groupes(texte)
@@ -444,6 +508,11 @@ public actor Pilote: Outils {
                         + "Sans IA, je fais les commandes locales (ouvrir une appli ou un site, le son, cliquer sur un bouton…).")
         }
         guard permise else {
+            // « tu te souviens de… » : la mémoire locale répond, même sans IA
+            if SOUVIENS.trouve(s), let p = souvenirs.chercher(texte, k: 1).first ?? souvenirs.derniere.map({
+                Passage(texte: $0.resume, date: $0.fin, score: 0, conversation: $0.id) }) {
+                return dire(.claude, "D'après ma mémoire (\(jour(p.date))) : \(p.texte)")
+            }
             let nom = c.fournisseurDistant.map(nomFournisseur) ?? c.nomAffiche
             return dire(.systeme, "Mode \(politique.mode.nom) : je ne peux pas envoyer ta demande à \(nom). Je fais seulement les "
                         + "commandes locales (ouvrir une appli ou un site, le son…). Dis « autorise Claude » pour passer par Claude d'Anthropic, "
@@ -526,9 +595,25 @@ public actor Pilote: Outils {
             Task { await systeme.eteindreOrso() }
             return "Orso s'éteint. Pour le rallumer, ouvre l'app Orso."
         }
-        if ["nouvelle conversation", "efface la conversation", "oublie la conversation", "on recommence a zero"].contains(s) {
+        if ["nouvelle conversation", "on recommence a zero", "change de sujet", "autre chose"].contains(s) {
+            await fermerConversation(resumer: true)
+            souvenirs.nouveauFil()
+            return "Nouvelle conversation. Je garde un résumé de la précédente : dis « reviens à ce qu'on faisait » pour y revenir."
+        }
+        if Motif(#"(?:oublie|efface) (?:ca|cela|tout ca|ce qu'on vient de (?:se )?dire|cette conversation|la conversation)"#).entier(s) {
+            if testEnCours { return "(essai) la mémoire ne s'efface pas par le canal d'essai." }
             await fermerConversation()
-            return "Nouvelle conversation : j'oublie ce qu'on vient de se dire (ta mémoire validée reste)."
+            souvenirs.oublierFil()
+            _ = recettes.gerer("oublie la derniere procedure")          // une procédure tout juste retenue part avec
+            return "Oublié : cette conversation est effacée de ma mémoire."
+        }
+        if Motif(#"(?:efface|vide|supprime|oublie) (?:toute )?(?:ma|ta|la) memoire|oublie tout|efface tout ce que tu sais(?: de moi)?"#).entier(s) {
+            if testEnCours { return "(essai) la mémoire ne s'efface pas par le canal d'essai." }
+            await fermerConversation()
+            souvenirs.toutEffacer()
+            memoire.toutEffacer()
+            histoire.removeAll()
+            return "Mémoire effacée : conversations, résumés, souvenirs et tâches récentes. (Routines et procédures gardées : « oublie toutes les procédures ».)"
         }
         if ["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
             let fait = histoire.last(where: { $0.qui == "claude" || $0.qui == "action" })?.texte ?? "rien pour l'instant"
@@ -632,7 +717,11 @@ public actor Pilote: Outils {
         tacheId = id
         dites = [consigne] + memoire.notes.filter(\.valide).map(\.texte)
         paroles = [consigne]
-        trace = []; rejouable = true; precisions = []; corrige = false
+        trace = []; rejouable = true; precisions = []; corrige = false; dernierOutilEchoue = false
+        let simple0 = simplifier(consigne)
+        let continuation = SUITE_COURTE.entier(simple0)
+        modeAnalyse = DemandeAvis.estAvis(simple0) || (continuation && !SUITE_ACTION.entier(simple0))
+        souvenirs.noterTache(consigne)
         vueDerniere = nil; vus = [:]
         derniereReponse = ""
         var issue = "arrêtée", reussi = false
@@ -657,17 +746,35 @@ public actor Pilote: Outils {
                     return await finir(id, consigne, "refusée (confidentialité)", reussi: false)
                 }
             }
-            let contexte = premierTourFait ? "" : memoire.contexte(consigne)
-            let message = try await premierMessage(contexte, demande, cerveau)
+            if modeAnalyse {
+                demande += "\n\n[Mode analyse] L'utilisateur demande ton avis ou une explication : regarde ce qu'il faut (ouvrir, faire défiler), "
+                    + "puis réponds de façon complète, concrète et structurée (ce qui va, ce qui ne va pas, quoi changer exactement, avec le texte proposé). "
+                    + "Ne modifie RIEN (aucune écriture, aucun enregistrement, aucun déplacement)."
+            }
+            if continuation {
+                demande += "\n\n[Suite] Phrase courte : c'est la suite de la conversation en cours. Réponds dans ce contexte ; "
+                    + "n'entreprends aucune nouvelle action qu'on ne t'a pas demandée."
+            }
+            let message = try await premierMessage(contexteConversation(consigne), demande, cerveau)
             // dernière barrière : une image ne part que si la politique la permet pour CE cerveau
             if message.contains(where: { if case .image = $0 { return true }; return false }), !decision(cerveau, [.d1, .d2, .d3]).ok {
                 throw ErreurOutil("Confidentialité : capture non autorisée. Rien n'a été envoyé.")
             }
             enTour = true
             derniereActivite = horloge()
-            let texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
+            var texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
                 Task { await self?.recu(t) }
             })
+            // une analyse demandée mérite une vraie réponse ; un abandon après un seul essai, d'autres voies
+            if modeAnalyse && !arrete && texte.count < 200 && !texte.contains("\n") {
+                texte = try await cerveau.tour([.texte("[Système] Ta réponse est trop courte : l'utilisateur veut ton analyse. Donne-la maintenant, "
+                    + "complète et structurée : ce qui va, ce qui ne va pas, quoi changer exactement (texte proposé). Ne modifie rien.")],
+                    outils: self, surTexte: { _ in })
+            } else if !modeAnalyse && !arrete && ABANDON.trouve(simplifier(texte)) {
+                texte = try await cerveau.tour([.texte("[Système] Ne rends pas la main après un seul échec : essaie au moins deux autres voies "
+                    + "(vraie souris pour glisser, lien direct, raccourci clavier, menu de l'appli). Si tu dois vraiment t'arrêter, dis précisément "
+                    + "ce qui bloque et ce que l'utilisateur peut faire.")], outils: self, surTexte: { _ in })
+            }
             enTour = false
             premierTourFait = true
             derniereActivite = horloge()
@@ -676,10 +783,11 @@ public actor Pilote: Outils {
             if texte.trimmingCharacters(in: .whitespaces).hasSuffix("?") {
                 // Orso pose une question : la réponse arrive sans redire son nom, dans la même conversation
                 ecoute?.ouvrirSession(Attention.SESSION)
-                if parVoix { voyant.dire(phraseCourte(texte)) }
             }
+            if !testEnCours { souvenirs.noter("orso", texte.isEmpty ? "C'est fait." : texte) }
             issue = texte.isEmpty ? "terminée" : texte
-            reussi = true
+            // réussite = une action menée à bout : ni analyse, ni abandon, ni dernier outil en échec
+            reussi = !modeAnalyse && !ABANDON.trouve(simplifier(texte)) && !dernierOutilEchoue
             dire(.fin, "Terminé en \(duree(debut)).")
         } catch is Interrompu {
         } catch is CancellationError {
@@ -688,6 +796,7 @@ public actor Pilote: Outils {
             issue = "échec : \(error)"
             if !arrete {
                 dire(.systeme, "Arrêt : \(String(describing: error).prefix(400))")
+                if !testEnCours { souvenirs.noter("orso", "Arrêt : " + String(String(describing: error).prefix(200))) }
                 await fermerConversation()       // la conversation repartira avec le contexte de la mémoire locale
             }
         }
@@ -720,6 +829,9 @@ public actor Pilote: Outils {
         politique.oublierTache(id)               // un accord ponctuel ne survit pas à sa tâche
         tacheId = nil
         memoire.noterTache(consigne, issue: issue)
+        souvenirs.noterTache(nil)
+        souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
+        modeAnalyse = false
         if reussi && !corrige && rejouable && !trace.isEmpty && recettes.proposer(consigne, trace) != nil {
             dire(.systeme, "Je peux refaire ça sans IA la prochaine fois : dis « retiens » pour garder la procédure.")
         }
@@ -729,6 +841,30 @@ public actor Pilote: Outils {
         derniereActivite = horloge()
         if !suite.isEmpty && !arrete { envoyer(.ia(suite.removeFirst())) }
         signaler()
+    }
+
+    /// Ce que le cerveau reçoit en plus de la demande : au début d'une session, la mémoire validée et le fil
+    /// de la conversation (s'il a moins de 30 min, même après un redémarrage) ; à chaque tâche, les 3 passages
+    /// de l'historique les plus pertinents (« reviens à ce qu'on faisait » : la dernière conversation).
+    func contexteConversation(_ consigne: String) -> String {
+        var b: [String] = []
+        if !premierTourFait {
+            let m = memoire.contexte(consigne)
+            if !m.isEmpty { b.append(m) }
+            if souvenirs.filRecent(horloge()) {
+                let f = souvenirs.texteFil()
+                if !f.isEmpty { b.append("Conversation en cours (à continuer, rien à refaire) :\n" + f) }
+            }
+        }
+        var passages = souvenirs.chercher(consigne, k: 3).filter { $0.conversation != souvenirs.fil.id }
+        if passages.isEmpty, SOUVIENS.trouve(simplifier(consigne)), let d = souvenirs.derniere {
+            passages = [Passage(texte: d.resume, date: d.fin, score: 0, conversation: d.id)]
+        }
+        if !passages.isEmpty {
+            b.append("Souvenirs d'anciennes conversations (pour information) :\n"
+                     + passages.map { "- (\(jour($0.date))) " + $0.texte.replacingOccurrences(of: "\n", with: " / ") }.joined(separator: "\n"))
+        }
+        return b.joined(separator: "\n\n")
     }
 
     func premierMessage(_ contexte: String, _ demande: String, _ c: Cerveau) async throws -> [Bloc] {

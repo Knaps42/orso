@@ -29,6 +29,7 @@ extension Pilote {
         enOutil += 1
         defer { enOutil -= 1 }
         do {
+            dernierOutilEchoue = false
             var r = try await outil(nom, a)
             if !precisions.isEmpty {         // ce que l'utilisateur vient de préciser, au cas où le cerveau ne l'a pas encore vu
                 r.append(.texte(precisions.map { "[Précision de l'utilisateur] \($0)" }.joined(separator: "\n")))
@@ -37,6 +38,7 @@ extension Pilote {
             return r
         } catch {
             rejouable = false            // une méthode qui a trébuché n'est pas apprise
+            dernierOutilEchoue = true
             if error is Interrompu { throw ErreurOutil("Arrêté par l'utilisateur.") }
             throw error
         }
@@ -269,6 +271,7 @@ extension Pilote {
 
     func agirSur(_ etapes: [Etape]) async throws -> [Bloc] {
         try verifierEtapes(etapes)
+        if modeAnalyse, etapes.contains(where: { ["ecrire", "remplacer", "touche"].contains($0.action) }) { throw ErreurOutil(MODE_ANALYSE) }
         let avant: Photo
         if let v = vueDerniere { avant = v } else { avant = try await lireVue() }
         let noms = Dictionary(avant.actifs.map { ($0.ref, $0.nom) }, uniquingKeysWith: { a, _ in a })
@@ -289,6 +292,7 @@ extension Pilote {
             } catch {
                 rejouable = false
                 erreur = "Étape \(i + 1) sur \(etapes.count) non faite : \(error). Les suivantes non plus.\n"
+                dernierOutilEchoue = true
                 break
             }
         }
@@ -328,11 +332,18 @@ extension Pilote {
             let (n, v): (Noeud, VueFenetre)
             if let t = trouve { (n, v) = t } else { (n, v) = try await retrouver(e.ref ?? -1) }
             let dit = libelle(e.action, texte: e.texte, ref: n.ref, nom: n.nom)
-            if ["clic", "double_clic"].contains(e.action), !confirmerTout, SENSIBLE.trouve(simplifier(n.nom)), !(await demander(dit)) {
-                throw ErreurOutil("refusé par l'utilisateur, ne le refais pas")
+            let engage = SENSIBLE.trouve(simplifier(n.nom)) || (appliPersonnelle(v) && ENREGISTRER.trouve(simplifier(n.nom)))
+            if ["clic", "double_clic"].contains(e.action), engage {
+                if modeAnalyse { throw ErreurOutil(MODE_ANALYSE) }
+                if !confirmerTout, !(await demander(dit)) { throw ErreurOutil("refusé par l'utilisateur, ne le refais pas") }
             }
             if ["ecrire", "remplacer"].contains(e.action) {
                 try securiteSaisie(e.texte, champ: n.genre)
+                // contenu personnel (bio, profil, message…) : le texte exact est montré, et écrit seulement après « oui »
+                if !confirmerTout, contenuPersonnel(n, v, e.texte), !texteDicte(e.texte),
+                   !(await demander("écrire dans « \(n.nom.prefix(40)) » : « \(e.texte.prefix(600)) »")) {
+                    throw ErreurOutil("refusé par l'utilisateur : n'écris pas ce texte. Propose-lui une autre version dans ta réponse, sans rien modifier.")
+                }
                 if n.genre != .code { try await sortieControlee("écrire dans « \(n.nom.prefix(40)) »", e.texte) }
                 if !confirmerTout, e.texte.contains(where: { "\n\r\t".contains($0) }), await systeme.dialogueOuvert(),
                    !(await demander("\(dit) : « la réponse par défaut d'une boîte de dialogue »")) {
@@ -367,7 +378,7 @@ extension Pilote {
 
     /// Refait une procédure apprise sans IA. nil si tout est fait, sinon une note pour le cerveau qui reprend.
     func rejouer(_ cle: String, _ etapes: [EtapeRecette]) async throws -> String? {
-        dire(.systeme, "Je connais : je refais la procédure apprise, sans IA.")
+        dire(.systeme, "Je connais : je refais la procédure apprise, sans IA.", bulle: false)
         let dits = etapes.map { e in
             e.action == "ouvrir" ? "ouvrir « \(e.cible ?? "") »"
                 : libelle(e.action, texte: e.texte ?? "", nom: SANS_REF.contains(e.action) ? nil : e.nom)
@@ -489,6 +500,11 @@ extension Pilote {
         guard (1...25).contains(actions.count) else { throw ErreurOutil("donne de 1 à 25 actions") }
         let noms = actions.map { texteDe($0["nom"]) ?? "" }
         let traduites = try zip(noms, actions).map { try actionMac($0, $1) }       // tout est vérifié avant la première action
+        if modeAnalyse, noms.contains(where: { ["type", "key", "left_click_drag"].contains($0) }) { throw ErreurOutil(MODE_ANALYSE) }
+        if !confirmerTout, noms.contains("left_click_drag"), let v = try? await mains.lireFenetre(), appliPersonnelle(v),
+           !(await demander("déplacer des éléments par glisser-déposer dans \(v.appli) (réordonner)")) {
+            throw ErreurOutil("refusé par l'utilisateur : ne réordonne rien, propose plutôt l'ordre dans ta réponse.")
+        }
         try await avantAction(zip(noms, actions).filter { !SANS_EFFET.contains($0.0) }.map { decrire($0.0, $0.1) }.joined(separator: "\n"))
         for (i, (nom, b)) in zip(noms, actions).enumerated() {
             do {
@@ -612,6 +628,7 @@ extension Pilote {
             return [.texte("BLOQUÉ PAR LA CONFIDENTIALITÉ : la sortie du terminal ne peut pas être envoyée à \(nomFournisseur(f)). "
                            + "Dis-le en une phrase et arrête-toi.")]
         }
+        if modeAnalyse, Terminal.risque(commande) != nil { throw ErreurOutil(MODE_ANALYSE) }
         if let raison = Terminal.risque(commande),
            !(await demander("lancer dans le terminal « \(commande.prefix(200)) » (\(raison))")) {
             throw ErreurOutil("Refusé par l'utilisateur : ne lance pas cette commande, ni une autre qui ferait la même chose.")
@@ -624,5 +641,36 @@ extension Pilote {
         let sortie = Terminal.preparerSortie(r.sortie)
         return [.texte("Code de sortie \(r.code)" + (r.depasse ? " (arrêtée : plus de \(Int(delai)) s)" : "") + "\n"
                        + (sortie.isEmpty ? "(aucune sortie)" : sortie))]
+    }
+}
+
+
+// MARK: - contenu personnel et mode analyse
+
+let MODE_ANALYSE = "Non exécuté : l'utilisateur demande ton avis, ne modifie rien. Réponds avec ton analyse complète "
+    + "(ce qui va, ce qui ne va pas, quoi changer exactement, texte proposé) ; il décidera ensuite."
+/// Applis et pages où le contenu est personnel (profils, messages, publications, comptes).
+let APPLI_PERSONNELLE = Motif(#"(?i)tinder|bumble|hinge|happn|fruitz|meetic|grindr|instagram|facebook|linkedin|twitter|\bx\.com|threads|tiktok|"#
+    + #"snapchat|whatsapp|messages|messenger|telegram|signal|discord|slack|mail|gmail|outlook|leboncoin|vinted|airbnb|youtube studio|"#
+    + #"profil|profile|mon compte|my account|settings|reglages|parametres"#)
+/// Champs dont le contenu est personnel.
+let CHAMP_PERSONNEL = Motif(#"(?i)\bbio\b|biograph|a propos|about|description|presentation|profil|profile|statut|status|message|publication|"#
+    + #"\bpost\b|comment|legende|caption|nom d'affichage|display name|intro|headline|titre du profil"#)
+/// Boutons qui enregistrent une modification (demandent l'accord dans une appli personnelle).
+let ENREGISTRER = Motif(#"\b(?:enregistr\w*|sauvegard\w*|save|terminer|termine|done|valider|valide|confirmer|mettre a jour|mise a jour|update|"#
+    + #"appliquer|apply|publier|partager)\b"#)
+
+extension Pilote {
+    func appliPersonnelle(_ v: VueFenetre) -> Bool { APPLI_PERSONNELLE.trouve(simplifier(v.appli + " " + v.titre)) }
+
+    func contenuPersonnel(_ n: Noeud, _ v: VueFenetre, _ texte: String) -> Bool {
+        CHAMP_PERSONNEL.trouve(simplifier(n.nom))
+            || (appliPersonnelle(v) && (texte.count >= 40 || texte.contains("\n")))
+    }
+
+    /// Le texte vient mot pour mot de l'utilisateur (dicté ou écrit par lui dans cette tâche).
+    func texteDicte(_ t: String) -> Bool {
+        let c = simplifier(t)
+        return !c.isEmpty && paroles.contains { simplifier($0).contains(c) }
     }
 }

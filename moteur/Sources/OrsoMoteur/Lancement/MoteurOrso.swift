@@ -17,7 +17,8 @@ final class BulleEtVoix: Voyant, @unchecked Sendable {
     let voix: VoixMac
     init(bulle: Voyant, voix: VoixMac) { self.bulle = bulle; self.voix = voix }
     func annoncer(_ a: Annonce) { bulle.annoncer(a) }
-    func dire(_ texte: String) { voix.dire(texte) }
+    /// Phrase par phrase (le Pilote ne demande la voix que si la demande était orale et une question, ou si on l'a demandé).
+    func dire(_ texte: String) { voix.direPhrases(decouperPhrases(texte)) }
 }
 
 /// Images de l'écran montré : capture continue allumée seulement quand un téléphone regarde.
