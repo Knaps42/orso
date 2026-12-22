@@ -20,7 +20,7 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 | # | Morceau | État |
 |---|---|---|
 | 1 | Voix : Silero, Parakeet, CAM++ via l'API C ; Attention (« Orso » une seule fois, tout passe en conversation ; tâche en cours = conversation ouverte) ; phrases en suspens recollées ; phrases de 60 s ; empreinte apprise seule | fait, testé sur Linux |
-| 2 | Serveur local HTTP + WebSocket (page iPhone, MCP pour les agents, Siri) | à faire |
+| 2 | Serveur local HTTP + WebSocket (page iPhone, MCP pour les agents, Siri) | code + tests Linux faits (`moteur/Sources/OrsoMoteur/Serveur/`, branche `migr/serveur`) ; transport Network.framework à compiler et essayer sur Mac ; `MoteurServeur` à implémenter par Agent/ |
 | 3 | Pilotage du Mac (accessibilité, clavier/souris, captures) ; curseur propre à Orso, clics envoyés à l'appli sans bouger la souris de l'utilisateur | à faire |
 | 4 | Agent : session continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | à faire |
 | 5 | Cerveaux : agents officiels (Claude Code, Codex, Gemini CLI), toutes les API (clés au trousseau), IA locales, Apple Foundation Models (Mac Apple Silicon + macOS 26), Siri sur iPhone | à faire |
@@ -28,3 +28,21 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 | 7 | Réseau Tailscale (Go en bibliothèque statique), vidéo vers l'iPhone | à faire |
 | 8 | Bascule, suppression de Python | à faire |
 | 9 | Démarrer avant la fin de la phrase (reconnaissance en direct) | après la bascule |
+
+## Étape 2 — serveur local (dossier `Serveur/`)
+- Sans dépendance : HTTP/1.1 (keep-alive, Content-Length, chunked, 100-continue, limites 16 Kio d'en-têtes / 4 Mio de corps),
+  WebSocket RFC 6455 (SHA-1 maison testé RFC 3174, trames 7/16/64 bits, fragments, ping/pong, battement 20 s, fermeture avec code,
+  64 Kio par message texte ou binaire), routeur méthode + chemin (`{param}`, `*`, HEAD), JSON strict (`ValeurJSON`).
+- Transports : `EcouteurPOSIX`/`FluxPOSIX` (Linux et macOS), `EcouteurNetwork`/`FluxNetwork` (`#if canImport(Network)`, 127.0.0.1
+  + interface de bouclage). Entrée générique `ServeurOrso.servir(flux, locale: false)` pour le futur réseau Tailscale intégré :
+  une connexion non locale est refusée par les routes réservées à ce Mac, quel que soit `Host`.
+- Routes portées de `application()` : `/`, `/micro.js`, `/icone.png` (PNG dessiné sans PIL), `/ws`, `/siri`, `/session`, `/entendu`,
+  `/micro_app`, `/raccourci`, `/raccourci/{code}/Orso.shortcut` (plist à l'identique, signé par `shortcuts sign`), `/mcp`,
+  `/mac`, `/mac/etat`, `/mac/action`. Pages servies depuis le dossier de ressources (page.html, mac.html inchangées).
+- Sécurité conservée : Origin = Host pour /ws, jeton ≥ 32 caractères en temps constant, 1 s puis fermeture 4401 « jeton »,
+  Bearer pour Siri/raccourci (1 s d'attente si faux), Bearer secret + aucun Origin pour MCP, /session /entendu /micro_app /mac*
+  depuis ce Mac seulement (+ pas d'en-tête Tailscale-User-Login pour /mac*). Journal : événements techniques seulement.
+- Logique métier derrière le protocole `MoteurServeur` (Serveur/MoteurServeur.swift) ; MCP sur le protocole `Outils`.
+- Images vers le téléphone : contrôle de flux de `video.py` porté (`FluxImages` : zone, niveaux réseau, confirmations, en-tête
+  `>BI4H`) ; l'encodage (H.264 PyAV ou JPEG) est derrière le protocole `Filmeur`, **à écrire** (VideoToolbox / ImageIO sur Mac).
+- Essai d'interopérabilité fait avec un vrai client aiohttp 3.14 et curl (WebSocket, 4401, images, MCP en flux).
