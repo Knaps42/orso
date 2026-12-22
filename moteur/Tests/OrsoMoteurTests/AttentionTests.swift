@@ -40,8 +40,8 @@ final class AttentionTests: XCTestCase {
         var t: TimeInterval = 0
         let a = Attention(nom: "Orso"); a.horloge = { t }
         XCTAssertTrue(a.analyser("Orso, ouvre Safari").pourMoi)
-        t = 500
-        XCTAssertFalse(a.analyser("Tu dois jouer vite").pourMoi)      // conversation expirée
+        t = 1000
+        XCTAssertFalse(a.analyser("Tu dois jouer vite").pourMoi)      // conversation expirée (15 min)
         a.occupe = true
         XCTAssertTrue(a.analyser("Tu dois jouer vite").pourMoi)       // mais une tâche tourne : c'est pour Orso
     }
@@ -67,5 +67,28 @@ final class AttentionTests: XCTestCase {
         XCTAssertFalse(phraseInachevee("Ouvre le site de la météo."))
         XCTAssertTrue(estArret("Stop stop"))
         XCTAssertFalse(lisible("У"))
+    }
+}
+
+final class AttentionSansNomTests: XCTestCase {
+    func testTaVoixSansNom() {
+        let a = Attention(nom: "Orso")
+        XCTAssertTrue(a.analyser("Tu peux me montrer mes mails ?", voixSure: true).pourMoi)
+        XCTAssertTrue(a.enSession)
+        let b = Attention(nom: "Orso")
+        XCTAssertTrue(b.analyser("C'est quoi la météo demain", voixSure: true).pourMoi)
+        XCTAssertTrue(Attention(nom: "Orso").analyser("Regarde mon profil et dis-moi ce qui ne va pas", voixSure: true).pourMoi)
+    }
+    func testAutreVoixOuPhraseQuiNeLuiParlePas() {
+        XCTAssertFalse(Attention(nom: "Orso").analyser("Tu peux me montrer mes mails ?", voixSure: false).pourMoi)
+        XCTAssertFalse(Attention(nom: "Orso").analyser("Hier j'ai mangé des pâtes", voixSure: true).pourMoi)
+        XCTAssertFalse(Attention(nom: "Orso").analyser("Il est parti tôt ce matin", voixSure: true).pourMoi)
+    }
+    func testConversationQuinzeMinutes() {
+        var t: TimeInterval = 0
+        let a = Attention(nom: "Orso"); a.horloge = { t }
+        XCTAssertTrue(a.analyser("Orso, ouvre Safari").pourMoi)
+        t = 600
+        XCTAssertTrue(a.analyser("Et mets le son plus fort").pourMoi)   // 10 min après : toujours ouverte
     }
 }

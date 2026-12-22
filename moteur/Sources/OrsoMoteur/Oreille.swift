@@ -137,7 +137,8 @@ public final class Oreille {
         guard !texte.isEmpty else { return [] }
         if ARRETS.contains(simple(texte)) || estArret(texte) { return [.stop] }
         guard lisible(texte) else { return [] }
-        let avis = attention.analyser(texte)
+        let sureDeVoix = note.map { $0 >= (duree >= 1.2 ? Oreille.SEUIL : Oreille.SEUIL_COURT) } ?? false
+        let avis = attention.analyser(texte, voixSure: sureDeVoix)
         if avis.finSession { enAttente = nil; return [.finSession] }
         guard avis.pourMoi else { return [.ignore(texte)] }
         var evts: [Evenement] = []

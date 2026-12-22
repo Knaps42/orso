@@ -10,7 +10,8 @@ import Foundation
 ///   « oui » sûr et à écarter une autre voix quand ta voix est connue (voir Oreille).
 /// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après.
 public final class Attention {
-    public static let SESSION: TimeInterval = 180
+    /// La conversation reste ouverte 15 min après le dernier échange (3 min avant : trop court, il fallait redire « Orso »).
+    public static let SESSION: TimeInterval = 900
 
     let cible: String
     let variantes: Set<String>
@@ -59,7 +60,14 @@ public final class Attention {
         public var finSession = false
     }
 
-    public func analyser(_ texte: String) -> Avis {
+    /// Une phrase qui s'adresse visiblement à un assistant : demande, question, consigne à la 2ᵉ personne.
+    public static let ADRESSEE = Motif(#"^(?:(?:oui|ouais|ok|bon|alors|euh|et|mais|allez)[ ,]+)*(?:est-ce que |dis-moi|dis moi|explique|montre|aide-moi|aide moi|"#
+        + #"tu |t'|peux-tu|pourrais-tu|qu'est-ce|c'est quoi|quel |quelle |quels |quelles |comment |pourquoi |combien |ou est|ou sont|quand |"#
+        + #"il faut que tu|je veux que tu|je voudrais|j'aimerais|fais |regarde|lis |cherche|trouve|ouvre|ferme|lance|mets|va )"#)
+
+    /// `voixSure` : la voix reconnue est la tienne. Alors une phrase qui s'adresse à un assistant passe SANS
+    /// « Orso » et ouvre la conversation (comme Skydive) ; une autre voix ou une phrase qui ne lui parle pas reste ignorée.
+    public func analyser(_ texte: String, voixSure: Bool = false) -> Avis {
         let brut = texte.trimmingCharacters(in: .whitespacesAndNewlines)
         let s = simple(brut)
         let net = brut.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
@@ -97,6 +105,10 @@ public final class Attention {
             }
         }
         if enSession && !s.isEmpty {
+            ouvrirSession()
+            return Avis(pourMoi: true, phrase: net, nomme: false)
+        }
+        if voixSure && (Attention.ADRESSEE.debut(s) || (brut.hasSuffix("?") && !TIERS.debut(s))) {
             ouvrirSession()
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }

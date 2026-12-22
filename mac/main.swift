@@ -143,7 +143,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         titre.isEnabled = false
         m.addItem(titre)
         m.addItem(.separator())
-        m.addItem(NSMenuItem(title: "Parler à Orso   (⌥ droite deux fois)", action: #selector(parler), keyEquivalent: ""))
+        m.addItem(NSMenuItem(title: "Parler à Orso   (⌘ droite deux fois)", action: #selector(parler), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Réglages et iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
         let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
         eveil.state = eveilActif ? .on : .off
@@ -302,12 +302,13 @@ final class Orso: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Comme Skydive : ⌥ droite deux fois ouvre (ou ferme) la conversation, sans dire « Orso ».
+    // Comme Skydive : ⌘ droite deux fois ouvre (ou ferme) la conversation, sans dire « Orso ».
+    // (⌥ deux fois est pris par l'app Claude.)
     // Échap deux fois arrête tout. Rien n'est intercepté : on observe seulement les touches.
     func installerRaccourcis() {
         let gerer: (NSEvent) -> Void = { [weak self] e in
             guard let s = self else { return }
-            if e.type == .flagsChanged && e.keyCode == 61 && e.modifierFlags.contains(.option) {
+            if e.type == .flagsChanged && e.keyCode == 54 && e.modifierFlags.contains(.command) {
                 if Date().timeIntervalSince(s.dernierOption) < 0.4 {
                     s.dernierOption = .distantPast
                     s.envoyerSession("basculer")
