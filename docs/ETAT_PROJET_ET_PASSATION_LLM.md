@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — moteur Swift : tous les cerveaux (branche `migr/cerveaux`)
+
+- Objectif : cerveaux IA du moteur Swift derrière `Cerveau`, routeur sous politique de confidentialité.
+- Fait : Claude Code (session vivante), Codex CLI, Gemini CLI, Antigravity CLI, API compatibles OpenAI (OpenAI, Mistral, xAI, DeepSeek, Groq, OpenRouter, Ollama, LM Studio, llama.cpp), Claude API, Gemini API, Apple FoundationModels, détection des capacités, coffre (trousseau), `RouteurCerveaux` + `PolitiqueDonnees` + `CerveauGarde`. Détails et état réel : `docs/CERVEAUX_SWIFT.md`.
+- Tests : `swift test` → 32 tests, 0 échec (2 tests de l'oreille sautés : sons absents), dont 21 `CerveauxTests`.
+- Limites : FoundationModels non compilé ici ; options Codex/Gemini/Antigravity à vérifier sur le Mac ; Gemini CLI ne sert plus les comptes grand public depuis le 18/06/2026.
+- Suite : raccorder `RouteurCerveaux` au Pilote (Agent/) et la politique réelle ; essai sur le Mac.
+
 ### 2026-12-21 — blocages relevés dans les essais vocaux de l'utilisateur (journal)
 - Phrases coupées par une pause (« Sur Netflix, je t'ai demandé… », « …que tu avances sur ») : silence de fin de phrase 0,55 → 0,8 s, et une phrase qui finit en suspens (de, que, sur, je t'ai demandé…) attend 2,5 s la suite puis les deux morceaux sont recollés (`phrase_inachevee`, `finir_phrase`).
 - « Puis lance Netflix » → « introuvable sur ce Mac » : sites connus (`SITES` : Netflix, YouTube, Gmail…) ouverts dans le navigateur ; une appli qui n'existe pas sur le Mac n'est plus un ordre direct mais part à l'IA.

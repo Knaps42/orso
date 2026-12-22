@@ -23,7 +23,7 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 | 2 | Serveur local HTTP + WebSocket (page iPhone, MCP pour les agents, Siri) | à faire |
 | 3 | Pilotage du Mac (accessibilité, clavier/souris, captures) ; curseur propre à Orso, clics envoyés à l'appli sans bouger la souris de l'utilisateur | à faire |
 | 4 | Agent : session continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | à faire |
-| 5 | Cerveaux : agents officiels (Claude Code, Codex, Gemini CLI), toutes les API (clés au trousseau), IA locales, Apple Foundation Models (Mac Apple Silicon + macOS 26), Siri sur iPhone | à faire |
+| 5 | Cerveaux : agents officiels (Claude Code, Codex, Gemini CLI, Antigravity), toutes les API (clés au trousseau), IA locales, Apple Foundation Models, routeur sous politique — voir `docs/CERVEAUX_SWIFT.md` | fait, testé sur Linux (21 tests) ; à essayer sur le Mac (Apple non compilé) |
 | 6 | Terminal (accord pour supprimer, installer, sudo, publier) | à faire |
 | 7 | Réseau Tailscale (Go en bibliothèque statique), vidéo vers l'iPhone | à faire |
 | 8 | Bascule, suppression de Python | à faire |
