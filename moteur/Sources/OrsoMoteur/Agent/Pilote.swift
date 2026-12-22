@@ -47,7 +47,7 @@ public protocol SystemeMac: AnyObject, Sendable {
 }
 
 /// Ce que le Pilote demande à l'oreille (Oreille s'y conforme).
-public protocol Ecoute: AnyObject {
+public protocol OreilleDuPilote: AnyObject {
     var occupe: Bool { get set }
     var attendAccord: Bool { get set }
     var voixConnue: Bool { get }
@@ -55,7 +55,7 @@ public protocol Ecoute: AnyObject {
     func fermerSession()
 }
 
-extension Oreille: Ecoute {
+extension Oreille: OreilleDuPilote {
     public var occupe: Bool {
         get { attention.occupe }
         set { attention.occupe = newValue }
@@ -119,7 +119,7 @@ public actor Pilote: Outils {
     let voyant: Voyant
     let systeme: SystemeMac
     let cerveaux: SourceCerveaux
-    let ecoute: Ecoute?
+    let ecoute: OreilleDuPilote?
     let dossier: URL
     let maison: URL
     let executeur: ExecuteurCommandes
@@ -175,7 +175,7 @@ public actor Pilote: Outils {
     var essaiDebut = Date()
     var canalFerme = false
 
-    public init(mains: Mains, voyant: Voyant, systeme: SystemeMac, cerveaux: SourceCerveaux, oreille: Ecoute? = nil,
+    public init(mains: Mains, voyant: Voyant, systeme: SystemeMac, cerveaux: SourceCerveaux, oreille: OreilleDuPilote? = nil,
                 dossier: URL, maison: URL = FileManager.default.homeDirectoryForCurrentUser,
                 executeur: ExecuteurCommandes = ExecuteurProcessus(), claudeDejaChoisi: Bool = false,
                 horloge: @escaping @Sendable () -> Date = { Date() }) {

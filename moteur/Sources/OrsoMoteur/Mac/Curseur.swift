@@ -153,11 +153,11 @@ public final class CurseurOrso {
         if duree > 0 {
             let cadre = NSRect(origin: origine(cible), size: panneau.frame.size)
             let p = panneau
-            NSAnimationContext.runAnimationGroup { ctx in
+            NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = duree
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 MainActor.assumeIsolated { p.animator().setFrame(cadre, display: true) }
-            }
+            }, completionHandler: nil)
             try? await Task.sleep(nanoseconds: UInt64(duree * 1_000_000_000))
         }
         panneau.setFrameOrigin(origine(cible))

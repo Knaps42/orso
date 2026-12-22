@@ -104,7 +104,7 @@ final class FausseSource: SourceCerveaux, @unchecked Sendable {
     func cerveauPour(tache: String) async -> Cerveau? { demandes += 1; return cerveau }
 }
 
-final class FausseEcoute: Ecoute {
+final class FausseEcoute: OreilleDuPilote {
     var occupe = false
     var attendAccord = false
     var voixConnue = false
