@@ -242,10 +242,17 @@ public struct FenetreVisible: Sendable, Equatable {
 public func zonesPrivees(_ fenetres: [FenetreVisible], nomActif: String, mots: [String], ecran: Rectangle) -> ([Rectangle], Bool) {
     let motif = motifPrive(mots)
     let prives = fenetres.map { motif.trouve(simple($0.nom)) }
-    var devant = zip(fenetres, prives).first { f, _ in f.couche == 0 && f.cadre.l > 80 && f.cadre.h > 80 }?.1 ?? false
+    var devant = false
+    for (f, p) in zip(fenetres, prives) where f.couche == 0 && f.cadre.l > 80 && f.cadre.h > 80 {
+        devant = p
+        break
+    }
     if !devant { devant = motif.trouve(simple(nomActif)) }
     let grand = 0.6 * ecran.l * ecran.h
-    let zones = zip(fenetres, prives).filter { f, p in p && (f.couche == 0 || f.cadre.l * f.cadre.h < grand) }.map { $0.0.cadre }
+    var zones: [Rectangle] = []
+    for (f, p) in zip(fenetres, prives) where p && (f.couche == 0 || f.cadre.l * f.cadre.h < grand) {
+        zones.append(f.cadre)
+    }
     return (zones, devant)
 }
 

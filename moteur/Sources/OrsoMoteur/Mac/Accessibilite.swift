@@ -313,7 +313,7 @@ func arbreMac(_ a: AppliVisee, limite: Int = 2500, delai: Double = 2.0) -> (Stri
         if visible || role == "AXMenuBarItem" || role == "AXMenuItem" {
             let titre = AX.nettoyer(AX.texte(v[2])), desc = AX.nettoyer(AX.texte(v[3])), invite = AX.nettoyer(AX.texte(v[5]))
             bruts.append(NoeudBrut(ax: secret ? "AXSecureTextField" : role, nom: !titre.isEmpty ? titre : !desc.isEmpty ? desc : invite,
-                                   valeur: secret ? nil : valeur, x: p?.x ?? 0, y: p?.y ?? 0, l: t?.width ?? 0, h: t?.height ?? 0,
+                                   valeur: secret ? nil : valeur, x: Double(p?.x ?? 0), y: Double(p?.y ?? 0), l: Double(t?.width ?? 0), h: Double(t?.height ?? 0),
                                    parent: parent, focus: AX.nombre(v[10])?.boolValue == true, secret: secret,
                                    inactif: AX.nombre(v[9])?.boolValue == false, el: el))
             i = bruts.count - 1

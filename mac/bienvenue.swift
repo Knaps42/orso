@@ -197,7 +197,7 @@ struct BoutonOrso: ButtonStyle {
     }
 }
 
-struct Etape: View {
+struct EtapeInstallation: View {
     let fait: Bool
     let titre: String
     let detail: String
