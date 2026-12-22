@@ -96,12 +96,32 @@ final class Evenements: @unchecked Sendable {
         souris(.leftMouseDown, a, .left, flags: flags, clics: 1, voie: voie)
         var dernier = a
         defer { souris(.leftMouseUp, dernier, .left, flags: flags, clics: 1, voie: voie) }
-        for i in 1...20 {
+        // geste humain : appui tenu, petit décollage (seuil des bibliothèques de tri), trajet progressif
+        // avec accélération puis freinage, arrêt sur la cible avant de lâcher (sinon le site l'ignore)
+        Thread.sleep(forTimeInterval: 0.18)
+        let n = Int(max(30, min(90, hypot(b.x - a.x, b.y - a.y) / 6)))
+        for i in 1...4 {
             guard continuer() else { return }
-            dernier = CGPoint(x: a.x + (b.x - a.x) * CGFloat(i) / 20, y: a.y + (b.y - a.y) * CGFloat(i) / 20)
+            dernier = CGPoint(x: a.x + CGFloat(i) * 2, y: a.y + CGFloat(i))
+            souris(.leftMouseDragged, dernier, .left, flags: flags, voie: voie)
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        Thread.sleep(forTimeInterval: 0.12)
+        let depart = dernier
+        for i in 1...n {
+            guard continuer() else { return }
+            let t = Double(i) / Double(n)
+            let k = CGFloat(t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2)
+            dernier = CGPoint(x: depart.x + (b.x - depart.x) * k, y: depart.y + (b.y - depart.y) * k)
             souris(.leftMouseDragged, dernier, .left, flags: flags, voie: voie)
             Thread.sleep(forTimeInterval: 0.012)
         }
+        for d in [CGFloat(1), -1, 0] {         // petit frémissement sur la cible : déclenche le survol de la zone de dépôt
+            dernier = CGPoint(x: b.x + d, y: b.y)
+            souris(.leftMouseDragged, dernier, .left, flags: flags, voie: voie)
+            Thread.sleep(forTimeInterval: 0.08)
+        }
+        Thread.sleep(forTimeInterval: 0.2)
     }
 
     /// Défilement en lignes : dy > 0 vers le haut, dx > 0 vers la droite.

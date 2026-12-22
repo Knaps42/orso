@@ -264,9 +264,9 @@ public final class MainsMac: Mains, @unchecked Sendable {
 
     /// Geste de souris au point : à l'appli visée (curseur immobile), ou, en dernier recours, avec le
     /// curseur global remis ensuite à sa place.
-    func gesteSouris(_ p: CGPoint, pid: pid_t?, _ geste: (Evenements.Voie) throws -> Void) throws -> String {
+    func gesteSouris(_ p: CGPoint, pid: pid_t?, forcerGlobale: Bool = false, _ geste: (Evenements.Voie) throws -> Void) throws -> String {
         let pidVise = pid ?? receveur(p)?.pid
-        if let pv = pidVise, !besoinSourisGlobale(pv) {
+        if let pv = pidVise, !forcerGlobale, !besoinSourisGlobale(pv) {
             try geste(.pid(pv, fenetre: fenetreDe(pv, sous: p)?.numero))
             return "envoyé à \(NSRunningApplication(processIdentifier: pv)?.localizedName ?? "l'appli") (ta souris n'a pas bougé)"
         }
@@ -412,7 +412,9 @@ public final class MainsMac: Mains, @unchecked Sendable {
             await curseur(a)
             async let suivre: Void = curseur(b)
             let r = try await surFile {
-                try self.gesteSouris(a, pid: self.receveur(a)?.pid) { v in
+                // un glisser-déposer (photos à réordonner, fichiers…) n'est reconnu par les navigateurs et le Finder
+                // qu'avec la vraie souris : Orso attend que tu ne bouges plus, glisse, puis remet ta souris à sa place
+                try self.gesteSouris(a, pid: self.receveur(a)?.pid, forcerGlobale: true) { v in
                     self.ev.glisser(a, b, voie: v) { !self.stop && (v.estPid || !self.utilisateurActif) }
                 }
             }

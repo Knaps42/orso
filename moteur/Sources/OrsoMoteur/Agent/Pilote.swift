@@ -139,6 +139,8 @@ public actor Pilote: Outils {
     public private(set) var session: Cerveau?
     var premierTourFait = false
     public private(set) var derniereActivite = Date.distantPast
+    /// Dernière demande venue de l'utilisateur lui-même (voix, iPhone, Siri), pas du canal d'essai.
+    public private(set) var derniereParoleUtilisateur = Date.distantPast
     // tâche
     var tache: Task<Void, Never>?
     public private(set) var actif = false
@@ -401,6 +403,7 @@ public actor Pilote: Outils {
         let texte = String(brut.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8000))
         guard !texte.isEmpty else { return }
         parVoix = voix
+        if !testEnCours { derniereParoleUtilisateur = horloge() }
         let s = simplifier(texte)
         if Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#).entier(s) {
             voixToujours = true

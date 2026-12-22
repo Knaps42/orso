@@ -212,6 +212,11 @@ extension Pilote {
     func consigneEssai(_ texte: String) async -> [String: Any] {
         let debut = Date()
         var r: [String: Any] = ["consigne": texte, "heure": ISO8601DateFormatter().string(from: horloge())]
+        // l'utilisateur parle à Orso (ou vient de le faire) : une consigne d'essai ne doit pas se mêler à sa conversation
+        if !texte.hasPrefix("!"), horloge().timeIntervalSince(derniereParoleUtilisateur) < 600 || (actif && !testEnCours) {
+            r["refus"] = "l'utilisateur utilise Orso : consigne d'essai non envoyée (réessaie plus tard)"
+            return r
+        }
         if texte == "!etat" {
             let c = await cerveauDisponible("état")
             r["confidentialite"] = politique.etat()
