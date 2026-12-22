@@ -19,14 +19,14 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 ## Étapes
 | # | Morceau | État |
 |---|---|---|
-| 1 | Voix : Silero, Parakeet, CAM++ via l'API C ; Attention (« Orso » une seule fois, tout passe en conversation ; tâche en cours = conversation ouverte) ; phrases en suspens recollées ; phrases de 60 s ; empreinte apprise seule | fait, testé sur Linux |
-| 3 | Pilotage du Mac (accessibilité, clavier/souris, captures) ; curseur propre à Orso, clics envoyés à l'appli sans bouger la souris de l'utilisateur | écrit (branche `migr/mac`) : logique testée sur Linux, code macOS à compiler sur Mac — voir `docs/PILOTAGE_MAC_SWIFT.md` |
-| 2 | Serveur local HTTP + WebSocket (page iPhone, MCP pour les agents, Siri) | code + tests Linux faits (`moteur/Sources/OrsoMoteur/Serveur/`, branche `migr/serveur`) ; transport Network.framework à compiler et essayer sur Mac ; `MoteurServeur` à implémenter par Agent/ |
-| 4 | Agent : session continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | fait, 52 tests Linux — voir `docs/AGENT_SWIFT.md` |
-| 5 | Cerveaux : agents officiels (Claude Code, Codex, Gemini CLI), toutes les API (clés au trousseau), IA locales, Apple Foundation Models (Mac Apple Silicon + macOS 26), Siri sur iPhone | à faire |
-| 6 | Terminal (accord pour supprimer, installer, sudo, publier) | fait dans Agent/ (outil `terminal`) |
-| 7 | Réseau Tailscale (Go en bibliothèque statique), vidéo vers l'iPhone | réseau lié et compilé sur Mac ; encodage vidéo (Filmeur) à faire |
-| 8 | Bascule, suppression de Python | à faire |
+| 1 | Voix : Silero, Parakeet, CAM++ via l'API C ; Attention (« Orso » une seule fois) ; phrases recollées ; 60 s ; empreinte apprise seule | fait, testé sur Linux et compilé sur Mac |
+| 2 | Serveur local HTTP + WebSocket (page iPhone, MCP, Siri) | fait (`Serveur/`), compilé sur Mac ; `MoteurServeur` implémenté par Agent/ (en cours) |
+| 3 | Pilotage du Mac ; curseur propre à Orso ; clics sans prendre la souris | fait (`Mac/`, `docs/PILOTAGE_MAC_SWIFT.md`), compilé sur Mac ; SystemeMac, Filmeur, micro en cours |
+| 4 | Agent : conversation continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | fait (`Agent/`, `docs/AGENT_SWIFT.md`), compilé sur Mac |
+| 5 | Cerveaux : Claude Code, Codex, Gemini CLI, Antigravity, API (OpenAI-compatibles, Anthropic, Gemini), IA locales, Apple FoundationModels | fait (`Cerveaux/`, `docs/CERVEAUX_SWIFT.md`) ; Apple jamais compilé (SDK macOS 26) |
+| 6 | Terminal (accord pour supprimer, installer, sudo, publier) | fait dans Agent/ |
+| 7 | Réseau Tailscale (Go en bibliothèque liée), vidéo vers l'iPhone | réseau lié et compilé ; vidéo en cours |
+| 8 | Assemblage dans l'app (deux moteurs côte à côte), essai sur le Mac, puis suppression de Python | à faire |
 | 9 | Démarrer avant la fin de la phrase (reconnaissance en direct) | après la bascule |
 
 ## Étape 2 — serveur local (dossier `Serveur/`)

@@ -69,8 +69,29 @@ echo "== Réseau privé intégré (Tailscale tsnet)"
 [ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
 ( cd "$ICI/reseau" && CGO_ENABLED=0 GOOS=darwin GOARCH=$GA go build -trimpath -ldflags "-s -w" -o "$R/orso-reseau" . )
 
-echo "== App de barre des menus"
-swiftc -O -target "$PUCE-apple-macos$MINOS" -o "$APP/Contents/MacOS/Orso" "$ICI/mac/main.swift" "$ICI/mac/bienvenue.swift" "$ICI/mac/ecoute.swift" "$ICI/mac/bulle.swift" "$ICI/mac/miseajour.swift"
+echo "== Moteur Swift : bibliothèque vocale sherpa-onnx (API C, même version que les modèles)"
+FW="$APP/Contents/Frameworks"; mkdir -p "$FW"
+ROUE="$SORTIE/roue-sherpa"; rm -rf "$ROUE"; mkdir -p "$ROUE"
+"$PY" -m pip download -q sherpa-onnx-core==2.0.4 --no-deps --only-binary=:all: --platform "macosx_${MINOS/./_}_$PUCE" \
+      --python-version 3.12 -d "$ROUE"
+( cd "$ROUE" && unzip -qo ./*.whl )
+cp "$ROUE/sherpa_onnx/lib/libsherpa-onnx-c-api.dylib" "$ROUE/sherpa_onnx/lib/libonnxruntime.dylib" "$FW/"
+
+echo "== Moteur Swift : réseau privé en bibliothèque liée"
+RL="$SORTIE/reseau-lib"; mkdir -p "$RL"
+( cd "$ICI/reseau" && CGO_ENABLED=1 GOOS=darwin GOARCH=$GA CC="clang -arch $PUCE -mmacosx-version-min=$MINOS" \
+    go build -buildmode=c-archive -trimpath -ldflags "-s -w" -o "$RL/libreseau.a" . )
+printf 'module CReseau {\n  header "%s/libreseau.h"\n  link "reseau"\n  export *\n}\n' "$RL" > "$RL/module.modulemap"
+
+echo "== App de barre des menus (avec le moteur Swift)"
+swiftc -O -target "$PUCE-apple-macos$MINOS" -module-name Orso -o "$APP/Contents/MacOS/Orso" \
+  -I "$ICI/moteur/Sources/CSherpa" -I "$RL" -L "$FW" -L "$RL" -lsherpa-onnx-c-api \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  -Xlinker -framework -Xlinker CoreFoundation -Xlinker -framework -Xlinker Security -Xlinker -lresolv \
+  "$ICI"/mac/*.swift "$ICI"/moteur/Sources/OrsoMoteur/*.swift "$ICI"/moteur/Sources/OrsoMoteur/*/*.swift
+otool -L "$APP/Contents/MacOS/Orso" | grep -E "sherpa|onnx|@rpath"
+mkdir -p "$R/web"; cp "$ICI/app/page.html" "$ICI/app/mac.html" "$R/web/" 2>/dev/null || true
+rm -rf "$ROUE" "$RL"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__MINOS__/$MINOS/g" "$ICI/mac/Info.plist" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 
@@ -107,7 +128,7 @@ if [ -n "${ORSO_CERT_P12:-}" ]; then
 else
   echo "== Signature ad hoc (tes amis feront « Ouvrir quand même » une fois)"
 fi
-find "$R" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s "$ID" {} \;
+find "$R" "$APP/Contents/Frameworks" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s "$ID" {} \;
 codesign --force -s "$ID" "$R/orso-reseau" "$R/python/bin/python3.12"
 codesign --force -s "$ID" --identifier app.orso.mac "$APP"
 codesign -dr - "$APP" 2>&1 | tail -1
