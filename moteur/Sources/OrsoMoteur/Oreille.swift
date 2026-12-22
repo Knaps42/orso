@@ -22,6 +22,8 @@ public final class Oreille {
         case ignore(String)            // entendu mais pas pour Orso (jamais gardé)
         case autre                     // une autre voix que la tienne, jamais transcrite
         case enSuspens(String)         // phrase inachevée : on attend la suite
+        /// Transcription provisoire pendant que tu parles (jamais une phrase finale) : sert à commencer tôt.
+        case partiel(String)
         case voixApprise
         case finSession
     }
@@ -41,8 +43,20 @@ public final class Oreille {
     var passe: [Float] = []        // son récent, pour reprendre le début des mots
     var base = 0                   // index absolu du premier échantillon de `passe`
     var reste: [Float] = []
-    var enAttente: (texte: String, quand: TimeInterval, sur: Bool, nomme: Bool)?
+    var enAttente: (texte: String, quand: TimeInterval, sur: Bool, nomme: Bool, longue: Bool)?
     var refusNommes = 0
+    /// Une empreinte vocale périmée vient d'être oubliée (pour le journal des irritants).
+    public var surRepliVoix: (() -> Void)?
+    // transcription en direct (pendant que tu parles)
+    public static let PAS_PARTIEL = 0.7            // secondes de son entre deux transcriptions provisoires
+    public static let PARTIEL_MAX = 15.0           // au-delà, le début est connu : plus de transcription provisoire
+    public static let ATTENTE_SUITE = 4.0          // phrase en suspens : temps laissé pour la compléter
+    public var partielsActifs = true
+    var debutParole: Int?                          // index absolu du début de la phrase en cours
+    var dernierPartiel = 0
+    var pasPartiel = Oreille.PAS_PARTIEL
+    var derniereParoleT: TimeInterval = 0
+    public private(set) var dernierTextePartiel = ""
 
     public init(modeles: URL, dossier: URL, nom: String = "Orso") {
         self.modeles = modeles
@@ -94,20 +108,61 @@ public final class Oreille {
         }
         reste.removeFirst(n)
         var evts: [Evenement] = []
-        for seg in vad.segments() {
+        let fin = base + passe.count
+        let parle = vad.parleEnCe
+        if parle { derniereParoleT = attention.horloge() }
+        let segs = vad.segments()
+        if !segs.isEmpty {
+            // la phrase en cours est finie (ou coupée à 60 s : la suite repart d'ici)
+            debutParole = parle ? fin - 3200 : nil
+            dernierPartiel = fin
+            dernierTextePartiel = ""
+        }
+        for seg in segs {
             // le détecteur réagit avec retard : on reprend 0,35 s avant et 0,2 s après
             let debut = seg.debut - base
             let a = max(0, debut - 5600), b = min(passe.count, debut + seg.echantillons.count + 3200)
             let x = a < b ? Array(passe[a..<b]) : seg.echantillons
             evts += phrase(x, duree: Double(seg.echantillons.count) / 16000)
         }
-        if let p = enAttente, attention.horloge() - p.quand > 2.5, !vad.parleEnCe {
+        if segs.isEmpty, parle { evts += partiel(fin) }
+        if !parle && segs.isEmpty && debutParole != nil && attention.horloge() - derniereParoleT > 1.5 { debutParole = nil }
+        if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !vad.parleEnCe {
             enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
             evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme))
         }
         let trop = passe.count - 75 * 16000
         if trop > 0 { passe.removeFirst(trop); base += trop }
         return evts
+    }
+
+    /// Pendant que tu parles : retranscrit le début de la phrase toutes les ~0,7 s (plus si le Mac est lent).
+    /// Rien n'est rendu si la phrase ne s'adresse visiblement pas à Orso. Jamais une phrase finale.
+    func partiel(_ fin: Int) -> [Evenement] {
+        if debutParole == nil {
+            debutParole = max(base, fin - 13600)        // le détecteur réagit avec ~0,5 s de retard, plus 0,35 s de marge
+            dernierPartiel = fin
+            return []
+        }
+        guard partielsActifs, !attendAccord, let d = debutParole,
+              Double(fin - d) / 16000 <= Oreille.PARTIEL_MAX,
+              Double(fin - dernierPartiel) / 16000 >= pasPartiel else { return [] }
+        dernierPartiel = fin
+        let a = max(0, d - base)
+        guard a < passe.count else { return [] }
+        let texte = transcrire(Array(passe[a...]))
+        // le Mac est lent : on espace les transcriptions provisoires plutôt que de prendre du retard
+        pasPartiel = max(Oreille.PAS_PARTIEL, 1.5 * derniereMesure.calcul)
+        guard !texte.isEmpty, lisible(texte), texte != dernierTextePartiel else { return [] }
+        dernierTextePartiel = texte
+        var t = texte
+        if let (k, _) = attention.couper(texte) {
+            t = texte.split(separator: " ").dropFirst(k).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
+        } else if !(attention.enSession || ORDI.debut(simple(texte))) {
+            return []
+        }
+        if let p = enAttente { t = p.texte + " " + t }
+        return t.isEmpty ? [] : [.partiel(t)]
     }
 
     func phrase(_ x: [Float], duree: Double) -> [Evenement] {
@@ -127,7 +182,7 @@ public final class Oreille {
             if estArret(texte) { return [.stop] }
             if attention.couper(texte) != nil {
                 refusNommes += 1
-                if refusNommes >= 2 { oublierVoix() }
+                if refusNommes >= 2 { oublierVoix(); surRepliVoix?() }
             } else {
                 return texte.isEmpty ? [] : [.ignore("(autre voix) " + texte)]
             }
@@ -148,13 +203,17 @@ public final class Oreille {
         let sur = note.map { $0 >= (duree >= 1.2 ? Oreille.SEUIL : Oreille.SEUIL_COURT) } ?? false
         // une pause au milieu d'une phrase la coupait : on recolle avec le morceau précédent resté en suspens
         var texteFinal = avis.phrase, nomme = avis.nomme
-        if let p = enAttente, attention.horloge() - p.quand < 4 {
+        if let p = enAttente, p.longue || attention.horloge() - max(p.quand, derniereParoleT) < Oreille.ATTENTE_SUITE + 2 {
             texteFinal = p.texte + " " + avis.phrase
             nomme = nomme || p.nomme
         }
         enAttente = nil
+        if duree >= 59 {             // coupée par la limite de 60 s : tu parles encore, la suite sera recollée
+            enAttente = (texteFinal, attention.horloge(), sur, nomme, true)
+            return evts
+        }
         if phraseInachevee(texteFinal) && !attendAccord {
-            enAttente = (texteFinal, attention.horloge(), sur, nomme)
+            enAttente = (texteFinal, attention.horloge(), sur, nomme, false)
             return evts + [.enSuspens(texteFinal)]
         }
         return evts + [.ordre(texte: texteFinal, sur: sur, nomme: nomme)]

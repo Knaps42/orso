@@ -194,6 +194,10 @@ public final class MoteurOrso: @unchecked Sendable {
         let voyant = VoyantTelephones(bulle: BulleEtVoix(bulle: bulle, voix: voix))
         let source = SourceDifferee()
         let pilote = Pilote(mains: mains, voyant: voyant, systeme: SystemeMacReel(), cerveaux: source, oreille: oreille, dossier: dossier)
+        await pilote.reglerVersion(version)
+        let irritants = pilote.irritants
+        irritants.demarrageMoteur()                 // plantage du moteur précédent : noté pour l'audit
+        oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }
         mains.surCession = { [weak pilote] t in Task { await pilote?.dire(.systeme, t) } }
 
         // cerveaux : capacités détectées + ~/.pilote-mac/cerveaux.json, sous la vraie politique
@@ -231,8 +235,13 @@ public final class MoteurOrso: @unchecked Sendable {
         let coupe = dossier.appendingPathComponent("micro_coupe")
         let surveillance = Task { [weak self] in
             var allume = false
+            var repliNote = false
             while !Task.isCancelled {
                 let voulu = !FileManager.default.fileExists(atPath: coupe.path) && Oreille.installes(self?.dossierModeles ?? URL(fileURLWithPath: "/"))
+                if micro.sansTraitement && !repliNote {
+                    repliNote = true
+                    irritants.noter("voix_repli", "micro sans traitement vocal (le traitement d'Apple ne rendait que du silence)")
+                }
                 if voulu != allume {
                     allume = voulu
                     if voulu { micro.demarrer() } else { micro.arreter() }
@@ -271,6 +280,7 @@ public final class MoteurOrso: @unchecked Sendable {
     }
 
     public func arreter() async {
+        piloteCourant?.irritants.arretMoteur()
         let (s, t, e) = v.withLock { () -> (ServeurOrso?, [Task<Void, Never>], SourceEcranOrso?) in
             let r = (serveur, taches, ecran)
             serveur = nil; taches = []; ecran = nil; pilote = nil; passerelle = nil

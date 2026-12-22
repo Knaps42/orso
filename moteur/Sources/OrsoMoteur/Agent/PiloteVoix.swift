@@ -19,6 +19,7 @@ extension Pilote {
         case .ordre(let texte, let sur, _):
             paroleLe = .distantPast
             voyant.interrompre(par: texte)       // tu reprends la parole : Orso se tait (sauf son propre écho)
+            coupureAnnoncee = false
             journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "ordre entendu : \(texte.prefix(200))" : "ordre entendu (\(texte.count) caractères)")
             let s = simplifier(texte)
             let oui = OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5
@@ -44,10 +45,20 @@ extension Pilote {
             await fermerConversation()
             dire(.systeme, "D'accord, je ne t'écoute plus. Dis « Orso » pour reprendre.", bulle: false)
             signaler()
-        case .enSuspens:
+        case .enSuspens(let t):
             paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
+            irritants.noter("phrase_coupee", t)
+            // phrase manifestement coupée : une relance courte à la voix, sans redemander son nom ; recollée ensuite
+            if !coupureAnnoncee && !testEnCours {
+                coupureAnnoncee = true
+                ecoute?.ouvrirSession(Attention.SESSION)
+                voyant.dire("Continue, je t'écoute.")
+            }
             signaler()
+        case .partiel(let t):
+            await partiel(t)
         case .ignore(let t):
+            irritants.noter("ignoree", (t.hasPrefix("(autre voix) ") ? "raison : autre voix — " : "raison : pas adressée à Orso — ") + t)
             if diagnosticActif(dossier, maintenant: horloge()) { journal.ecrire("entendu, pas pour Orso : \(t.prefix(120))") }
             entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
             if entendus.count > 5 { entendus.removeFirst() }

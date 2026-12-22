@@ -74,3 +74,22 @@ Limite : les consignes données aux agents CLI sont figées au lancement du mote
 - Bulle : état « ecoute » tant que la conversation est ouverte (vérifié toutes les 2 s, annoncé au changement), plus de texte « je t'écoute »,
   plus de messages intermédiaires de l'IA ; réponse finale entière. Voix phrase par phrase (`decouperPhrases`, `VoixMac.direPhrases`),
   seulement pour une question orale ou sur demande.
+
+## Commencer avant la fin de la phrase, phrase coupée, irritants (22/12 soir)
+- `Oreille` : pendant que tu parles, le début de la phrase en cours est retranscrit toutes les ~0,7 s (intervalle allongé à 1,5 × le
+  temps de calcul si le Mac est lent ; jusqu'à 15 s de phrase) → `Evenement.partiel` (seulement si la phrase s'adresse visiblement à
+  Orso ; jamais traité comme final). Phrase > 60 s : le morceau coupé par le détecteur est gardé et recollé à la suite (une seule phrase
+  finale). Phrase en suspens : 4 s laissées pour la compléter (comptées depuis la dernière parole).
+- `Agent/PilotePrecoce.swift` : intention précoce = ouvrir une appli installée ou un site, seulement quand le nom est suivi d'un mot de
+  liaison (« et », « puis », « pour »…) ou d'une virgule ; lancée tout de suite, cerveau réveillé (choix + état) ; la phrase finale
+  complète la même demande (« [Déjà fait pendant que l'utilisateur parlait] … ») sans rouvrir. Jamais rien d'autre sur du provisoire,
+  ni pendant une tâche, un accord ou le canal d'essai. `CerveauPrechauffable` (facultatif) : aucun cerveau ne l'implémente encore, et le
+  routeur rend un `CerveauGarde` (à faire suivre dans Cerveaux/ pour démarrer le processus de Claude Code à l'avance).
+- Phrase coupée : « Continue, je t'écoute. » à la voix (une fois par phrase, pas dans la bulle), conversation ouverte, recollage.
+- `Agent/Irritants.swift` : `irritants.jsonl` (0600, lignes > 7 jours retirées, détail caviardé et tronqué à 300 car.) : ignoree,
+  phrase_coupee, outil_echec, bloque, refus, abandon, correction, repetition, latence (> 3 s), erreur_cerveau, plantage_moteur,
+  voix_repli, signalement (« note ça comme un problème »), precoce_divergente. Champs ts, type, detail, version.
+- Canal d'essai : n'écrit plus rien dans fil.json, conversations.json, la mémoire, les tâches récentes, les routines ni les procédures.
+- Sons de test (non suivis, voix de synthèse piper `fr_FR-tom-medium`, 16 kHz mono sans métadonnées) : `Tests/sons/precoce.wav`
+  (« Orso, ouvre Safari et ensuite cherche les horaires du cinéma de Lyon pour ce soir avec ma copine. »), `Tests/sons/longue.wav`
+  (76 s sans pause, voir PrecoceTests).
