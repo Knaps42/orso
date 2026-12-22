@@ -225,9 +225,12 @@ public final class Souvenirs: @unchecked Sendable {
             for m in d.mots where q.contains(m) { tf[m, default: 0] += 1 }
             var s = 0.0
             for (m, f) in tf {
-                let idf = log(1 + (n - Double(df[m] ?? 0) + 0.5) / (Double(df[m] ?? 0) + 0.5))
-                let ff = Double(f)
-                s += idf * ff * 2.2 / (ff + 1.2 * (0.25 + 0.75 * Double(d.mots.count) / max(moyenne, 1)))
+                let nd: Double = Double(df[m] ?? 0)
+                let idf: Double = log(1.0 + (n - nd + 0.5) / (nd + 0.5))
+                let ff: Double = Double(f)
+                let longueur: Double = Double(d.mots.count) / max(moyenne, 1.0)
+                let norme: Double = ff + 1.2 * (0.25 + 0.75 * longueur)
+                s += idf * ff * 2.2 / norme
             }
             if s > 0 { notes.append((s, d)) }
         }
