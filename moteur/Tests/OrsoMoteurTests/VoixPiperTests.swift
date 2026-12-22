@@ -267,6 +267,7 @@ final class VoixPiperTests: XCTestCase {
     }
 
     func testModeleAbimeSignale() throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: piper.appendingPathComponent("tokens.txt").path), "modèle Piper absent")
         let d = dossierTemporaire("piper-abime")
         defer { try? FileManager.default.removeItem(at: d) }
         try FileManager.default.copyItem(at: piper.appendingPathComponent("tokens.txt"), to: d.appendingPathComponent("tokens.txt"))
@@ -280,6 +281,7 @@ final class VoixPiperTests: XCTestCase {
 
     /// Un dossier de modèle tronqué n'est jamais « installé » ; l'installation le remplace.
     func testModeleIncompletRetelecharge() async throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: piper.appendingPathComponent("tokens.txt").path), "modèle Piper absent")
         let d = dossierTemporaire("piper-incomplet")
         defer { try? FileManager.default.removeItem(at: d) }
         let m = d.appendingPathComponent(ModelesVoix.PIPER)
