@@ -14,6 +14,14 @@ func texteDe(_ v: Any?) -> String? {
     default: return nil
     }
 }
+func boolDe(_ v: Any?) -> Bool {
+    switch v {
+    case let b as Bool: return b
+    case let n as NSNumber: return n.boolValue
+    case let s as String: return ["true", "oui", "1"].contains(s.lowercased())
+    default: return false
+    }
+}
 func nombreDe(_ v: Any?) -> Double? {
     switch v {
     case let n as NSNumber: return n.doubleValue
@@ -452,7 +460,8 @@ extension Pilote {
             "scroll": "défiler \(texteDe(b["scroll_direction"]) ?? "") x\(texteDe(b["scroll_amount"]) ?? "")",
             "type": "écrire « \(t) »", "wait": "attendre \(texteDe(b["duration"]) ?? "1") s",
             "key": "touche \(t)" + (texteDe(b["repeat"]).map { " x\($0)" } ?? "")]
-        return (d[nom] ?? nom) + avec
+        let souris = nom == "left_click_drag" && boolDe(b["souris"]) ? " avec la vraie souris" : ""
+        return (d[nom] ?? nom) + souris + avec
     }
 
     func actionMac(_ nom: String, _ b: [String: Any]) throws -> [ActionMac] {
@@ -466,7 +475,7 @@ extension Pilote {
                           fois: ["double_click": 2, "triple_click": 3][nom] ?? 1, touches: t?.isEmpty == false ? t : nil)]
         case "left_click_drag":
             guard let p, let d = (b["start_coordinate"] as? [Any])?.compactMap(nombreDe) else { throw ErreurOutil("il faut start_coordinate et coordinate") }
-            return [.glisser(de: try versEcran(d), vers: p)]
+            return [.glisser(de: try versEcran(d), vers: p, souris: boolDe(b["souris"]))]
         case "mouse_move":
             guard let p else { throw ErreurOutil("il faut coordinate") }
             return [.survoler(p)]

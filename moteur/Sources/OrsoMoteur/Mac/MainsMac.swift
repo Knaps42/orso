@@ -384,26 +384,23 @@ public final class MainsMac: Mains, @unchecked Sendable {
     // MARK: - glisser et défiler sans la souris de l'utilisateur
 
     /// Glisser : 1. accessibilité (curseur, barre de défilement, fenêtre) ; 2. événements envoyés à l'appli,
-    /// effet vérifié dans son arbre d'accessibilité ; 3. vraie souris (glisser-déposer web, Finder…) en dernier
-    /// recours, aux conditions de `sourisGlobale`.
-    func glisser(_ a: CGPoint, _ b: CGPoint) throws -> String {
+    /// effet relu dans son arbre d'accessibilité jusqu'à 1,5 s, JAMAIS rejoué (sinon double déplacement) ;
+    /// 3. vraie souris seulement si l'IA le demande explicitement (`souris`), aux conditions de `sourisGlobale`.
+    func glisser(_ a: CGPoint, _ b: CGPoint, souris: Bool = false) throws -> String {
         try verifier()
         guard let pid = pidPour(a) else { throw ErreurMac.refus("aucune appli à cet endroit") }
+        if souris {
+            return try sourisGlobale(a, pid: pid) { v, continuer in self.ev.glisser(a, b, voie: v, continuer: continuer) }
+        }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1.0)
         if let r = try glisserAX(a, b, pid: pid, app: app) { return r }
-        if !besoinSourisGlobale(pid) {
-            let avant = empreinteGlisser(a, b, app: app)
-            ev.glisser(a, b, voie: .pid(pid, fenetre: fenetreDe(pid, sous: a)?.numero)) { !self.stop }
-            Thread.sleep(forTimeInterval: 0.4)
-            let apres = empreinteGlisser(a, b, app: app)
-            if avant.isEmpty && apres.isEmpty {
-                return "envoyé à l'appli (ta souris n'a pas bougé) ; effet invisible pour l'accessibilité : relis l'écran"
-            }
-            if avant != apres { return "envoyé à l'appli (ta souris n'a pas bougé)" }
-            // rien n'a bougé : l'appli n'accepte ce glisser que de la vraie souris
-        }
-        return try sourisGlobale(a, pid: pid) { v, continuer in self.ev.glisser(a, b, voie: v, continuer: continuer) }
+        if besoinSourisGlobale(pid) { throw ErreurMac.refus(GLISSER_SOURIS_NECESSAIRE) }
+        let avant = empreinteGlisser(a, b, app: app)
+        ev.glisser(a, b, voie: .pid(pid, fenetre: fenetreDe(pid, sous: a)?.numero)) { !self.stop }
+        let effet = try attendreEffetGlisser(avant: avant, lire: { self.empreinteGlisser(a, b, app: app) },
+                                             dormir: { try self.patienter($0) })
+        return messageGlisser(effet)
     }
 
     /// Ce que l'accessibilité voit autour des deux points (éléments, positions, ordre des voisins) : sert à
@@ -570,11 +567,11 @@ public final class MainsMac: Mains, @unchecked Sendable {
             let pt = try await surFile { try self.pointAutorise(p) }
             await curseur(pt)
             return try await surFile { try self.gesteSouris(pt, pid: nil) { self.ev.survoler(pt, voie: $0) } }
-        case .glisser(let de, let vers):
+        case .glisser(let de, let vers, let souris):
             let (a, b) = try await surFile { (try self.pointAutorise(de), try self.pointAutorise(vers)) }
             await curseur(a)
             async let suivre: Void = curseur(b, nouveau: false)
-            let r = try await surFile { try self.glisser(a, b) }
+            let r = try await surFile { try self.glisser(a, b, souris: souris) }
             await suivre
             return "glisser " + r
         case .defiler(let p, let dx, let dy):
@@ -994,7 +991,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
             return .texte(try await agir(.clic(pt, bouton: bouton, fois: nom == "double_click" ? 2 : nom == "triple_click" ? 3 : 1, touches: texte)))
         case "left_click_drag":
             guard let a = try ecran("start_coordinate"), let b = try ecran("coordinate") else { throw ErreurMac.refus("il faut start_coordinate et coordinate") }
-            return .texte(try await agir(.glisser(de: a, vers: b)))
+            let souris = (p["souris"] as? Bool) ?? (p["souris"] as? NSNumber)?.boolValue ?? false
+            return .texte(try await agir(.glisser(de: a, vers: b, souris: souris)))
         case "left_mouse_down", "left_mouse_up":
             let pos = Evenements.positionSouris()
             return .texte(try await surFile {

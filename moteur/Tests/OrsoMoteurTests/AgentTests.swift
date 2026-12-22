@@ -833,6 +833,21 @@ final class PiloteTests: XCTestCase {
         XCTAssertEqual(b.mains.etapes.count, 1)
     }
 
+    /// La vraie souris pour un glisser n'est demandée qu'explicitement (souris: true) ; sinon jamais.
+    func testGlisserVraieSourisSeulementSurDemande() async throws {
+        let c = FauxCerveau()
+        c.script = { _, o in
+            _ = try await appel(o, "voir", [:])
+            _ = try await appel(o, "agir", ["actions": [["nom": "left_click_drag", "start_coordinate": [10, 10], "coordinate": [50, 50]],
+                                                        ["nom": "left_click_drag", "start_coordinate": [10, 10], "coordinate": [50, 50], "souris": true]]])
+            return "fini"
+        }
+        let b = await Banc(cerveau: c, mode: .cloudAutorise, captures: true)
+        await b.dire("déplace le fichier")
+        let glissers = b.mains.actions.compactMap { a -> Bool? in if case .glisser(_, _, let s) = a { return s }; return nil }
+        XCTAssertEqual(glissers, [false, true])
+    }
+
     func testGesteDuTelephoneReprendLaMain() async throws {
         let c = FauxCerveau()
         let feu = Feu()

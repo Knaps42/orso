@@ -340,7 +340,7 @@ public func decrire(_ action: ActionMac) -> String {
     case .clic(_, let bouton, let fois, let touches):
         let base = fois == 2 ? "double-clic" : fois >= 3 ? "triple-clic" : bouton == "right" ? "clic droit" : bouton == "middle" ? "clic milieu" : "clic"
         return base + (touches.map { " avec \($0)" } ?? "")
-    case .glisser: return "glisser"
+    case .glisser(_, _, let souris): return souris ? "glisser avec la vraie souris" : "glisser"
     case .defiler(_, let dx, let dy):
         let sens = dy > 0 ? "up" : dy < 0 ? "down" : dx < 0 ? "left" : "right"
         return "défiler \(sens) x\(max(abs(dx), abs(dy)))"
@@ -438,6 +438,46 @@ public func refusSourisGlobale(permise: Bool, appliDevant: Bool, pointVisible: B
     if !pointVisible { return "une autre fenêtre couvre cet endroit : je ne clique pas à travers ta fenêtre" }
     return nil
 }
+
+/// Ce que l'arbre d'accessibilité dit d'un glisser envoyé à l'appli (sans la vraie souris).
+public enum EffetGlisser: Equatable, Sendable {
+    case vu          // l'empreinte autour des deux points a changé
+    case invisible   // l'appli n'expose rien à l'accessibilité : impossible de savoir
+    case incertain   // rien n'a changé dans le délai : peut-être pas pris, peut-être pas encore visible
+}
+
+/// Temps pendant lequel on relit l'arbre d'accessibilité après un glisser envoyé à l'appli.
+public let ATTENTE_EFFET_GLISSER: Double = 1.5
+
+/// Relit l'empreinte (`lire`) toutes les `pas` secondes jusqu'à `delai`, et s'arrête dès qu'elle change.
+/// Ne rejoue jamais le geste : un glisser rejoué alors que le premier a pris déplacerait deux fois.
+public func attendreEffetGlisser(avant: String, delai: Double = ATTENTE_EFFET_GLISSER, pas: Double = 0.15,
+                                 lire: () -> String, dormir: (Double) throws -> Void) rethrows -> EffetGlisser {
+    var ecoule = 0.0
+    var apres = avant
+    repeat {
+        try dormir(pas)
+        ecoule += pas
+        apres = lire()
+        if apres != avant { return .vu }
+    } while ecoule < delai - 1e-9
+    return avant.isEmpty && apres.isEmpty ? .invisible : .incertain
+}
+
+/// Compte rendu à l'IA d'un glisser envoyé à l'appli.
+public func messageGlisser(_ e: EffetGlisser) -> String {
+    switch e {
+    case .vu: return "envoyé à l'appli (ta souris n'a pas bougé)"
+    case .invisible: return "envoyé à l'appli (ta souris n'a pas bougé) ; effet invisible pour l'accessibilité : relis l'écran avant de recommencer"
+    case .incertain:
+        return "envoyé à l'appli (ta souris n'a pas bougé) ; effet incertain : relis l'écran avant de recommencer. "
+            + "Si rien n'a bougé, en dernier recours seulement, refais ce glisser avec souris: true (vraie souris)"
+    }
+}
+
+/// Appli qui n'accepte que la vraie souris, et glisser demandé sans `souris: true` : rien n'est fait.
+public let GLISSER_SOURIS_NECESSAIRE = "cette appli n'accepte ce glisser qu'avec la vraie souris : rien n'a été fait. "
+    + "En dernier recours, refais-le avec souris: true (seulement si l'appli est devant et que l'utilisateur ne touche pas la souris)"
 
 /// Le geste réel s'arrête si la souris n'est plus là où Orso l'a mise : l'utilisateur l'a reprise.
 public func utilisateurAReprisLaSouris(position: Point, posee: Point?, tolerance: Double = 3) -> Bool {

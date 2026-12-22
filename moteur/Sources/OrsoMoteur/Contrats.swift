@@ -76,7 +76,7 @@ public struct Capture: Sendable {
 /// un point lu sur une capture se convertit avec `Capture.versEcran(_:)`.
 public enum ActionMac: Sendable, Equatable {
     case clic(Point, bouton: String = "left", fois: Int = 1, touches: String? = nil)
-    case glisser(de: Point, vers: Point)
+    case glisser(de: Point, vers: Point, souris: Bool = false)   // souris : vraie souris, dernier recours explicite
     case defiler(Point?, dx: Int, dy: Int)
     case ecrire(String)
     case touches(String)                // « cmd+t », « return »…

@@ -12,6 +12,28 @@ final class MacGestesTests: XCTestCase {
         XCTAssertEqual(CALME_SOURIS_GLOBALE, 3)
     }
 
+    /// Glisser envoyé à l'appli : relu jusqu'à 1,5 s, jamais rejoué avec la vraie souris.
+    func testGlisserRelitSansRejouer() {
+        var lectures = 0, dormi = 0.0
+        // l'effet apparaît à la 3e relecture : vu, on s'arrête là
+        var e = attendreEffetGlisser(avant: "A", lire: { lectures += 1; return lectures >= 3 ? "B" : "A" }, dormir: { dormi += $0 })
+        XCTAssertEqual(e, .vu); XCTAssertEqual(lectures, 3); XCTAssertEqual(dormi, 0.45, accuracy: 1e-9)
+        // rien ne change : relu pendant 1,5 s (10 fois), puis incertain
+        lectures = 0; dormi = 0
+        e = attendreEffetGlisser(avant: "A", lire: { lectures += 1; return "A" }, dormir: { dormi += $0 })
+        XCTAssertEqual(e, .incertain); XCTAssertEqual(lectures, 10); XCTAssertEqual(dormi, ATTENTE_EFFET_GLISSER, accuracy: 1e-9)
+        XCTAssertTrue(messageGlisser(.incertain).contains("effet incertain : relis l'écran avant de recommencer"))
+        XCTAssertTrue(messageGlisser(.incertain).contains("souris: true"))
+        // l'appli n'expose rien
+        XCTAssertEqual(attendreEffetGlisser(avant: "", lire: { "" }, dormir: { _ in }), .invisible)
+        // arrêt demandé pendant l'attente : l'erreur remonte
+        struct Stop: Error {}
+        XCTAssertThrowsError(try attendreEffetGlisser(avant: "A", lire: { "A" }, dormir: { _ in throw Stop() }))
+        XCTAssertTrue(GLISSER_SOURIS_NECESSAIRE.contains("rien n'a été fait"))
+        XCTAssertEqual(decrire(.glisser(de: Point(x: 0, y: 0), vers: Point(x: 1, y: 1))), "glisser")
+        XCTAssertEqual(decrire(.glisser(de: Point(x: 0, y: 0), vers: Point(x: 1, y: 1), souris: true)), "glisser avec la vraie souris")
+    }
+
     func testUtilisateurRepriseSouris() {
         XCTAssertFalse(utilisateurAReprisLaSouris(position: Point(x: 100, y: 100), posee: nil))
         XCTAssertFalse(utilisateurAReprisLaSouris(position: Point(x: 101, y: 102), posee: Point(x: 100, y: 100)))

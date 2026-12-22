@@ -97,7 +97,8 @@ public enum Consignes {
                 "coordinate": XY, "start_coordinate": XY.merging(["description": "départ, pour left_click_drag"]) { $1 },
                 "text": ["type": "string", "description": "texte à écrire (type), touches comme cmd+s ou Return (key), touches maintenues (clics)"],
                 "repeat": ["type": "integer"], "duration": ["type": "number", "description": "secondes, pour wait"],
-                "scroll_direction": ["type": "string", "enum": ["up", "down", "left", "right"]], "scroll_amount": ["type": "integer"]]]]],
+                "scroll_direction": ["type": "string", "enum": ["up", "down", "left", "right"]], "scroll_amount": ["type": "integer"],
+                "souris": ["type": "boolean", "description": "left_click_drag seulement, dernier recours : avec la vraie souris (appli devant, utilisateur qui n'y touche pas). Seulement après un glisser à l'effet incertain ET une relecture de l'écran montrant que rien n'a bougé"]]]]],
               ["actions"]),
         outil("terminal", "Lance une commande shell (zsh) sur le Mac et renvoie sa sortie (limitée, données personnelles masquées). Ce qui supprime, écrase, installe, utilise sudo, change un réglage système ou publie demande l'accord de l'utilisateur avant. Lire un secret (mots de passe, clés, .env, trousseau) est refusé.", [
             "commande": ["type": "string"],
