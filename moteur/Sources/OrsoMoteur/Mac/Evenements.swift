@@ -31,6 +31,10 @@ final class Evenements: @unchecked Sendable {
     let source = CGEventSource(stateID: .privateState)
     /// Dernier événement posté sur le curseur global (pour ne pas le prendre pour l'utilisateur).
     private(set) var dernierGlobal: TimeInterval = 0
+    /// Dernier point où Orso a mis le curseur global (pour voir si l'utilisateur reprend sa souris).
+    private var _dernierPoint: CGPoint?
+    var dernierPointGlobal: CGPoint? { verrou.lock(); defer { verrou.unlock() }; return _dernierPoint }
+    func oublierPointGlobal() { verrou.lock(); _dernierPoint = nil; verrou.unlock() }
     private let verrou = NSLock()
     private var carte: [Character: (UInt16, CGEventFlags)] = [:]
     private var carteDe = ""
@@ -64,7 +68,10 @@ final class Evenements: @unchecked Sendable {
             }
             ev.postToPid(pid)
         case .global:
-            verrou.lock(); dernierGlobal = ProcessInfo.processInfo.systemUptime; verrou.unlock()
+            verrou.lock()
+            dernierGlobal = ProcessInfo.processInfo.systemUptime
+            if ev.type != .keyDown && ev.type != .keyUp && ev.type != .flagsChanged { _dernierPoint = ev.location }
+            verrou.unlock()
             ev.post(tap: .cghidEventTap)
         }
     }
@@ -247,6 +254,13 @@ final class Evenements: @unchecked Sendable {
     }
 
     // MARK: l'utilisateur est-il là ?
+
+    /// Secondes depuis le dernier geste de souris (mouvement, clic, molette).
+    static func calmeSouris() -> Double {
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged,
+                                    .rightMouseDragged, .scrollWheel]
+        return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 1e9
+    }
 
     /// Secondes depuis le dernier geste MATÉRIEL de l'utilisateur (souris, clavier, molette).
     static func calmeUtilisateur() -> Double {

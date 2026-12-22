@@ -26,11 +26,17 @@ ceux d'`Agent/` (même sens). La lecture d'écran du pilotage est dans `EcranMac
 `NoeudMac`, `PhotoMac`, `NoeudBrut`, `LectureFenetre`, `VueEcran` ; Agent/ garde ses `Noeud`/`Photo` à partir de `VueFenetre`.
 
 ## Règles nouvelles
-1. **Pas la souris de l'utilisateur.** Ordre : accessibilité (AXPress, AXShowMenu, AXFocused, AXSelectedText/AXValue,
-   AXConfirm, AXIncrement/AXDecrement, AXOpen) → événements `CGEvent.postToPid` à l'appli visée (champ « fenêtre sous le
-   pointeur » renseigné, mouvement avant le clic) → curseur global en dernier recours (appli listée dans
-   `~/.pilote-mac/souris-globale.txt` ou fenêtre sans accessibilité, jeu/toile), seulement après 2 s de calme de
-   l'utilisateur, curseur remis à sa place ; un glisser s'arrête si l'utilisateur bouge.
+1. **Pas la souris de l'utilisateur (exigence validée, 22/12).** Pour chaque clic, glisser et défilement :
+   accessibilité d'abord (AXPress, AXShowMenu, AXFocused, AXSelectedText/AXValue, AXConfirm, AXIncrement/AXDecrement,
+   AXOpen, AXScrollToVisible, AXValue d'un curseur ou d'une barre de défilement, AXPosition d'une fenêtre par sa barre de
+   titre) → événements `CGEvent.postToPid` à l'appli de la tâche (même cachée derrière la fenêtre de l'utilisateur ; pour
+   un glisser, effet vérifié dans l'arbre d'accessibilité) → vraie souris en tout dernier recours (glisser-déposer web ou
+   Finder qui ignore les événements envoyés, appli de `souris-globale.txt`, toile/jeu), et seulement si : l'appli est
+   déjà devant et visible à ce point (un vrai clic n'active donc jamais une autre fenêtre), l'utilisateur n'a pas touché
+   la souris depuis 3 s, une seule tâche à la fois ; le geste s'arrête dès qu'il la reprend, sinon la souris est remise
+   exactement où il l'avait laissée. Jamais de déplacement de la fenêtre qu'il regarde. Le curseur d'Orso montre chaque
+   geste ; `MainsMac.pourTache(_:)` donne des mains (et un curseur) par tâche parallèle. Logique testée :
+   `refusSourisGlobale`, `utilisateurAReprisLaSouris`, `valeurCurseur`, `valeurDefilement` (MacGestesTests).
 2. **Limites connues des événements au pid** : jeux/SDL/Unity les ignorent ; une fenêtre non clé peut prendre le premier
    clic pour s'activer ; le clavier d'une appli en arrière-plan est souvent ignoré (on écrit alors par AXSelectedText/AXValue ;
    Entrée/Tab restent des touches) ; à vérifier appli par appli sur le Mac.
@@ -39,6 +45,21 @@ ceux d'`Agent/` (même sens). La lecture d'écran du pilotage est dans `EcranMac
 4. **Terminal n'est plus privé** (retiré de `MOTS_PRIVES`, et retiré une fois du `prive.txt` existant ; s'il est remis
    ensuite par l'utilisateur, il est respecté).
 5. Nouvelles étapes `agir_sur` : `choisir` (option d'une liste), `augmenter`, `diminuer`, `valider`.
+
+## Bascule (22/12) : le moteur Swift est le seul
+- `mac/main.swift` ne lance plus ni Python ni `orso-reseau` (il arrête seulement leurs restes d'anciennes versions) ; plus de
+  fichier `~/.pilote-mac/moteur_swift`. Si le moteur ne démarre pas : message dans la bulle, ligne dans `orso.log`,
+  trois nouveaux essais espacés de 20 s, puis « Redémarrer Orso ». L'écoute de l'app (`/micro_app`) et l'écoute UDP de
+  la bulle (8766) sont supprimées : le micro est capté par `MicroMac`, la bulle reçoit les messages directement.
+- `scripts/construire.sh` : plus de Python embarqué, de `app/` ni de `orso-reseau` dans l'app ; modèles téléchargés et
+  vérifiés (SHA-256) en bash, roue sherpa-onnx prise sur PyPI par curl (empreinte vérifiée) ; contrôle que l'app ne
+  contient aucun fichier Python. `scripts/recette.sh` vérifie qu'aucun Python ni programme réseau séparé ne tourne.
+- Menu « Cerveau » : `ChoixDeCerveau` (Mac/ChoixCerveau.swift), implémenté par l'ordre de préférence du routeur
+  (`ChoixParRouteur`, gardé dans `cerveaux.json` clé `ordre`) ; coche sur l'IA utilisée, IA refusée par la
+  confidentialité grisée.
+- Flux iPhone : vérifié de bout en bout (FluxPageIPhoneTests) avec la vraie `app/page.html` : `/`, `/ws`, `vue`/`vu`/`cle`,
+  en-tête de 13 octets, JPEG puis H.264 Annex B (image entière d'abord). Écarts corrigés : le pointeur de l'utilisateur
+  (`souris`) et les points d'action d'Orso (`cible`) n'étaient plus envoyés au téléphone (`DiffuseurPointeur`).
 
 ## Contrats complétés (Contrats.swift)
 - `ElementVue.focus`, `ElementVue.secret` (décodage tolérant des anciens JSON).

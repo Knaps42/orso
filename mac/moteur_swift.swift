@@ -1,5 +1,5 @@
-// Branchement du moteur Swift (tout dans l'app, sans Python) pendant la migration.
-// Tant que le fichier ~/.pilote-mac/moteur_swift n'existe pas, l'app garde l'ancien moteur Python.
+// Branchement du moteur d'Orso, en Swift, dans l'app (le seul moteur : plus de Python depuis la bascule).
+// S'il ne démarre pas : message dans la bulle, détail dans ~/.pilote-mac/orso.log, nouvel essai, jamais de boucle.
 import AppKit
 
 /// Ce que le moteur annonce s'affiche dans la bulle de l'app (mêmes messages que l'ancien moteur envoyait
@@ -28,10 +28,6 @@ final class VoyantBulle: Voyant, @unchecked Sendable {
 }
 
 extension Orso {
-    /// Activé fichier par fichier, pour l'essayer sur le Mac sans rien casser : supprimer le fichier
-    /// et redémarrer Orso rend l'ancien moteur.
-    var avecMoteurSwift: Bool { FileManager.default.fileExists(atPath: support.appendingPathComponent("moteur_swift").path) }
-
     /// Le jeton partagé avec l'iPhone et Siri : celui de l'installation existante, ou un nouveau.
     func jetonMoteur() -> String {
         if let j = EtatOrso.jeton(), j.count >= 32 { return j }
@@ -50,21 +46,40 @@ extension Orso {
                            ressources: res.appendingPathComponent("web"), bulle: VoyantBulle(bulle: bulle),
                            jeton: jetonMoteur(), version: version)
         moteurSwift = m
-        NotificationCenter.default.addObserver(forName: Notification.Name("OrsoRelancer"), object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.relancerApp() }
+        if observateurRelance == nil {          // une seule fois, même après un nouvel essai
+            observateurRelance = NotificationCenter.default.addObserver(forName: Notification.Name("OrsoRelancer"), object: nil,
+                                                                        queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.relancerApp() }
+            }
         }
         Task {
-            do { try await m.demarrer() } catch {
+            do {
+                try await m.demarrer()
+                await MainActor.run { self.essaisMoteur = 0; self.rafraichirCerveaux() }
+            } catch {
                 if let j = self.journal("orso.log") {
-                    j.write(Data("\(Date()) moteur Swift : démarrage impossible : \(error)\n".utf8))
+                    j.write(Data("\(Date()) moteur : démarrage impossible : \(error)\n".utf8))
                     try? j.close()
                 }
-                await MainActor.run {
-                    self.bulle.recevoir(["bulle": "Le nouveau moteur ne démarre pas : \(error). Je reviens à l'ancien.", "qui": "systeme"])
-                    try? FileManager.default.removeItem(at: self.support.appendingPathComponent("moteur_swift"))
-                    self.relancerApp()
-                }
+                await m.arreter()
+                await MainActor.run { self.moteurEnPanne(error) }
             }
+        }
+    }
+
+    /// Repli : on le dit clairement (bulle + orso.log), on réessaie trois fois (port 8765 encore pris par une
+    /// version qui se ferme, modèle en cours d'installation…), puis on laisse « Redémarrer Orso » à l'utilisateur.
+    func moteurEnPanne(_ error: Error) {
+        moteurSwift = nil
+        essaisMoteur += 1
+        let encore = essaisMoteur <= 3 && !quitte
+        let suite = encore ? "Je réessaie dans 20 s." : "Menu Orso > « Redémarrer Orso » pour réessayer."
+        bulle.recevoir(["bulle": "Orso ne démarre pas (\(error.localizedDescription)). Détail dans ~/.pilote-mac/orso.log. \(suite)",
+                        "qui": "systeme"])
+        guard encore else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let s = self, !s.quitte, s.moteurSwift == nil else { return }
+            s.lancerMoteurSwift()
         }
     }
 

@@ -1,5 +1,6 @@
-// Orso : l'app de barre des menus. Elle lance le moteur (Python embarqué) et le réseau privé (Tailscale intégré),
-// les relance s'ils s'arrêtent, et s'ouvre à chaque ouverture de session. Tout le reste vit dans le moteur.
+// Orso : l'app de barre des menus. Le moteur (voix, pilotage du Mac, serveur iPhone, réseau privé Tailscale
+// intégré) est en Swift, dans l'app elle-même (moteur/, branché par moteur_swift.swift) : plus de Python ni de
+// programme réseau séparé. L'app s'ouvre à chaque ouverture de session.
 import AppKit
 import AVFoundation
 import Speech
@@ -9,21 +10,16 @@ import ServiceManagement
 
 final class Orso: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
-    var moteur: Process?
-    var reseau: Process?
     var moteurSwift: MoteurOrso?
-    // tuyaux gardés ouverts vers les processus enfants : si l'app disparaît (même tuée), ils se ferment et les
-    // enfants s'arrêtent d'eux-mêmes. Plus d'orphelins qui bloquent la mise à jour.
-    var tuyauMoteur: Pipe?
-    var tuyauReseau: Pipe?
+    var essaisMoteur = 0
+    var observateurRelance: NSObjectProtocol?
     var quitte = false
-    var chutes: [Date] = []
-    var chutesReseau: [Date] = []
     let bienvenue = FenetreBienvenue()
-    let ecoute = Ecoute()
     let bulle = Bulle()
     let maj = MiseAJour()
-    var minuterieEcoute: Timer?
+    /// Sous-menu « Cerveau » : les IA trouvées et celle qu'Orso utilise (rempli à l'ouverture du menu).
+    let sousMenuCerveau = NSMenu(title: "Cerveau")
+    var cerveauxConnus: [CerveauPropose] = []
     var moniteurs: [Any] = []
     var assertionEcran: IOPMAssertionID = 0
     var assertionActivite: IOPMAssertionID = 0
@@ -69,25 +65,9 @@ final class Orso: NSObject, NSApplicationDelegate {
         if #available(macOS 13.0, *), SMAppService.mainApp.status != .enabled {
             try? SMAppService.mainApp.register()        // s'ouvre à chaque ouverture de session
         }
-        // un moteur resté d'une session précédente (app forcée à quitter) garderait le port : on l'arrête
-        let reste = Process()
-        reste.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        reste.arguments = ["-f", res.appendingPathComponent("python/bin/python3").path + " .*pilote_mac.py --discret"]
-        try? reste.run()
-        reste.waitUntilExit()
-        let reseauReste = Process()        // idem pour le réseau privé d'une session précédente
-        reseauReste.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        reseauReste.arguments = ["-x", "orso-reseau"]
-        try? reseauReste.run()
-        reseauReste.waitUntilExit()
         nettoyerAncienPilote()
         oublierAnciennesAutorisations()
-        if avecMoteurSwift {
-            lancerMoteurSwift()        // tout dans l'app : voix, pilotage, serveur, réseau privé
-        } else {
-            lancerReseau()
-            lancerMoteur()
-        }
+        lancerMoteurSwift()        // tout dans l'app : voix, pilotage, serveur, réseau privé
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
         installerRaccourcis()
         // les pop-ups de macOS s'affichent d'elles-mêmes au premier lancement : il n'y a qu'à cliquer « OK »
@@ -99,10 +79,7 @@ final class Orso: NSObject, NSApplicationDelegate {
             Ecoute.demanderAutorisation { _ in }
         }
         // la bulle d'Orso à l'écran (déplaçable), animée par la voix captée
-        bulle.niveauMicro = { [weak self] in
-            guard let s = self else { return 0 }
-            return CGFloat(s.moteurSwift.map { $0.niveauMicro } ?? s.ecoute.niveauInstant)
-        }
+        bulle.niveauMicro = { [weak self] in CGFloat(self?.moteurSwift?.niveauMicro ?? 0) }
         bulle.demarrer()
         // mise à jour automatique (versions signées par le même certificat seulement), jamais au milieu d'une tâche
         maj.auRepos = { [weak self] in self?.bulle.e.etat == "repos" }
@@ -110,22 +87,10 @@ final class Orso: NSObject, NSApplicationDelegate {
         maj.avantDeQuitter = { [weak self] in
             guard let s = self else { return }
             s.quitte = true
-            s.ecoute.arreter()
             s.bulle.arreter()
-            s.moteur?.terminate()
-            s.reseau?.terminate()
             s.arreterMoteurSwift()
         }
         maj.demarrer()
-        // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
-        minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let s = self, !s.quitte, !s.avecMoteurSwift else { return }     // le moteur Swift écoute lui-même
-            if s.microCoupe {       // coupé par le menu ou à la voix : le micro est vraiment fermé (plus de point orange)
-                if s.ecoute.enMarche { s.ecoute.arreter() }
-                return
-            }
-            if !s.ecoute.enMarche && s.moteur?.isRunning == true { s.ecoute.demarrer() }
-        }
         appliquerEveil()
         // tant qu'il manque une autorisation ou le compte Claude, la fenêtre de bienvenue s'ouvre au lancement
         bienvenue.etat.rafraichir()
@@ -145,6 +110,12 @@ final class Orso: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Parler à Orso   (⌘ droite deux fois)", action: #selector(parler), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Réglages et iPhone…", action: #selector(ouvrirAssistant), keyEquivalent: ","))
+        let cerveau = NSMenuItem(title: "Cerveau", action: nil, keyEquivalent: "")
+        sousMenuCerveau.delegate = self
+        sousMenuCerveau.autoenablesItems = false        // une IA indisponible reste visible, grisée
+        cerveau.submenu = sousMenuCerveau
+        remplirCerveaux()
+        m.addItem(cerveau)
         let eveil = NSMenuItem(title: "Garder le Mac réveillé (accès à distance)", action: #selector(basculerEveil(_:)), keyEquivalent: "")
         eveil.state = eveilActif ? .on : .off
         m.addItem(eveil)
@@ -177,11 +148,15 @@ final class Orso: NSObject, NSApplicationDelegate {
             p.waitUntilExit()
             try? FileManager.default.removeItem(at: maison.appendingPathComponent("Library/LaunchAgents/\(label).plist"))
         }
-        let k = Process()      // un ancien moteur lancé depuis Terminal tournerait encore
-        k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        k.arguments = ["-f", ".pilote-mac/app/.venv/bin/python"]
-        try? k.run()
-        k.waitUntilExit()
+        // restes d'anciennes versions (moteur Python, programme réseau séparé, moteur lancé depuis Terminal) :
+        // ils garderaient le port 8765 ou Tailscale. Orso ne les lance plus ; on les arrête s'ils traînent.
+        for motif in [["-f", ".pilote-mac/app/.venv/bin/python"], ["-f", "Orso.app/Contents/Resources/python/bin/python3"], ["-x", "orso-reseau"]] {
+            let k = Process()
+            k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            k.arguments = motif
+            try? k.run()
+            k.waitUntilExit()
+        }
         for vieux in ["Applications/Pilote Mac.command", ".pilote-mac/bin/pilote-fond.command", ".pilote-mac/app"] {
             try? FileManager.default.removeItem(at: maison.appendingPathComponent(vieux))
         }
@@ -216,19 +191,6 @@ final class Orso: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(version, forKey: "versionAutorisations")
     }
 
-    func environnement() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        env["ORSO_APP"] = "1"
-        env["ORSO_VERSION_APP"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        env["ORSO_ECOUTE"] = "apple"       // c'est l'app qui écoute (annulation d'écho), voir ecoute.swift
-        env["ORSO_VOYANT"] = "app:\(Bulle.port)"   // c'est l'app qui dessine la bulle, voir bulle.swift
-        if let r = Bundle.main.resourceURL { env["ORSO_MODELES"] = r.appendingPathComponent("modeles").path }
-        env["ORSO_RESEAU_ETAT"] = etatReseau.path
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        return env
-    }
-
     func journal(_ nom: String) -> FileHandle? {
         let url = support.appendingPathComponent(nom)
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -237,69 +199,6 @@ final class Orso: NSObject, NSApplicationDelegate {
         let h = try? FileHandle(forWritingTo: url)
         h?.seekToEndOfFile()
         return h
-    }
-
-    func lancerMoteur() {
-        guard !quitte, moteur?.isRunning != true else { return }
-        let app = res.appendingPathComponent("app")
-        let p = Process()
-        p.executableURL = res.appendingPathComponent("python/bin/python3")
-        p.arguments = [app.appendingPathComponent("pilote_mac.py").path, "--discret"]
-        p.currentDirectoryURL = app
-        p.environment = environnement()
-        if let j = journal("orso.log") {
-            p.standardOutput = j
-            p.standardError = j
-        }
-        let tuyau = Pipe()
-        p.standardInput = tuyau
-        tuyauMoteur = tuyau
-        p.terminationHandler = { [weak self] q in
-            DispatchQueue.main.async { self?.moteurArrete(q.terminationStatus) }
-        }
-        do { try p.run(); moteur = p } catch { alerte("Orso ne démarre pas : \(error.localizedDescription)") }
-    }
-
-    func moteurArrete(_ code: Int32) {
-        if quitte { return }
-        if code == 76 { relancerApp(); return }        // autorisation d'écran reçue : macOS exige de relancer l'app
-        let actif = support.appendingPathComponent("actif")
-        if code == 0 && !FileManager.default.fileExists(atPath: actif.path) {   // « Orso, éteins-toi »
-            quitter()
-            return
-        }
-        chutes = chutes.filter { $0.timeIntervalSinceNow > -600 } + [Date()]
-        if chutes.count > 4 {
-            alerte("Orso s'est arrêté plusieurs fois de suite. Le détail est dans ~/.pilote-mac/orso.log.")
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.lancerMoteur() }
-    }
-
-    func lancerReseau() {
-        guard !quitte, reseau?.isRunning != true else { return }
-        chutesReseau = chutesReseau.filter { $0.timeIntervalSinceNow > -600 } + [Date()]
-        if chutesReseau.count > 6 { return }       // l'assistant affichera « réseau privé indisponible »
-        let p = Process()
-        p.executableURL = res.appendingPathComponent("orso-reseau")
-        p.arguments = ["--dossier", support.appendingPathComponent("reseau/tailscale").path,
-                       "--etat", etatReseau.path, "--port", "8765", "--nom", "orso", "--garde-stdin"]
-        if let j = journal("reseau.log") {
-            p.standardOutput = j
-            p.standardError = j
-        }
-        let tuyau = Pipe()
-        p.standardInput = tuyau
-        tuyauReseau = tuyau
-        p.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let s = self, !s.quitte else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { s.lancerReseau() }
-            }
-        }
-        do { try p.run(); reseau = p } catch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.lancerReseau() }
-        }
     }
 
     // Comme Skydive : ⌘ droite deux fois ouvre (ou ferme) la conversation, sans dire « Orso ».
@@ -367,8 +266,7 @@ final class Orso: NSObject, NSApplicationDelegate {
             bulle.recevoir(["bulle": "Micro rallumé.", "qui": "systeme"])
         } else {
             try? FileManager.default.createDirectory(atPath: Orso.dossierOrso, withIntermediateDirectories: true)
-            FileManager.default.createFile(atPath: f, contents: nil)
-            ecoute.arreter()
+            FileManager.default.createFile(atPath: f, contents: nil)       // le moteur coupe le micro dans les 3 s
             bulle.recevoir(["bulle": "Micro coupé : je n'entends plus rien.", "qui": "systeme"])
         }
         item.state = microCoupe ? .on : .off
@@ -397,14 +295,11 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     func envoyerSession(_ quoi: String) {
-        if let m = moteurSwift { m.session(quoi); return }
-        guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/session") else { return }
-        var r = URLRequest(url: url, timeoutInterval: 10)
-        r.httpMethod = "POST"
-        r.setValue("Bearer \(j)", forHTTPHeaderField: "Authorization")
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try? JSONSerialization.data(withJSONObject: ["quoi": quoi])
-        URLSession.shared.dataTask(with: r).resume()
+        guard let m = moteurSwift else {
+            bulle.recevoir(["bulle": "Orso démarre encore : réessaie dans un instant.", "qui": "systeme"])
+            return
+        }
+        m.session(quoi)
     }
 
     @objc func ouvrirAssistant() {
@@ -412,19 +307,8 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     @objc func redemarrer() {
-        if avecMoteurSwift {
-            try? FileManager.default.removeItem(at: support.appendingPathComponent("relance"))     // demandé : pas de délai de garde
-            relancerApp()
-            return
-        }
-        chutes = []
-        chutesReseau = []
-        if moteur?.isRunning == true {
-            moteur?.terminate()      // le gardien ci-dessus le relance aussitôt
-        } else {
-            lancerMoteur()
-        }
-        if reseau?.isRunning != true { lancerReseau() }
+        try? FileManager.default.removeItem(at: support.appendingPathComponent("relance"))     // demandé : pas de délai de garde
+        relancerApp()
     }
 
     func relancerApp() {
@@ -434,8 +318,6 @@ final class Orso: NSObject, NSApplicationDelegate {
            Date().timeIntervalSince(d) < 120 { return }
         FileManager.default.createFile(atPath: marque.path, contents: nil)
         quitte = true
-        moteur?.terminate()
-        reseau?.terminate()
         arreterMoteurSwift()
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.createsNewApplicationInstance = true
@@ -451,18 +333,13 @@ final class Orso: NSObject, NSApplicationDelegate {
 
     @objc func quitter() {
         quitte = true
-        ecoute.arreter()
         bulle.arreter()
-        moteur?.terminate()
-        reseau?.terminate()
         arreterMoteurSwift()
         NSApp.terminate(nil)
     }
 
     func applicationWillTerminate(_ note: Notification) {
         quitte = true
-        moteur?.terminate()
-        reseau?.terminate()
         arreterMoteurSwift()
     }
 
@@ -486,5 +363,57 @@ extension Orso: NSMenuItemValidation {
         if item.action == #selector(basculerMicro(_:)) { item.state = microCoupe ? .on : .off }
         if item.action == #selector(expliquerConfidentialite) { item.title = "Confidentialité : " + Orso.modeConfidentialite() }
         return true
+    }
+}
+
+// MARK: - sous-menu « Cerveau »
+
+extension Orso: NSMenuDelegate {
+    /// Les IA connues (la liste est relue à chaque ouverture du menu) ; une coche sur celle qu'Orso utilise.
+    func remplirCerveaux() {
+        sousMenuCerveau.removeAllItems()
+        if cerveauxConnus.isEmpty {
+            let vide = NSMenuItem(title: moteurSwift == nil ? "Orso démarre…" : "Recherche des IA…", action: nil, keyEquivalent: "")
+            vide.isEnabled = false
+            sousMenuCerveau.addItem(vide)
+            return
+        }
+        for c in cerveauxConnus {
+            let i = NSMenuItem(title: c.titre, action: #selector(choisirCerveau(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = c.identifiant
+            i.state = c.actuel ? .on : .off
+            i.isEnabled = c.disponible
+            i.toolTip = c.destinataire.isEmpty ? nil : c.destinataire
+            sousMenuCerveau.addItem(i)
+        }
+    }
+
+    func rafraichirCerveaux() {
+        guard let choix = moteurSwift?.choixCerveaux else { remplirCerveaux(); return }
+        Task {
+            let liste = await choix.cerveaux()
+            await MainActor.run {
+                self.cerveauxConnus = liste
+                self.remplirCerveaux()
+            }
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === sousMenuCerveau { rafraichirCerveaux() }
+    }
+
+    @objc func choisirCerveau(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String, let choix = moteurSwift?.choixCerveaux else { return }
+        Task {
+            let nom = await choix.choisir(id)
+            let liste = await choix.cerveaux()
+            await MainActor.run {
+                self.cerveauxConnus = liste
+                self.remplirCerveaux()
+                if let n = nom { self.bulle.recevoir(["bulle": "Cerveau : j'utilise maintenant \(n).", "qui": "systeme"]) }
+            }
+        }
     }
 }

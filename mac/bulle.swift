@@ -2,11 +2,10 @@
 // une par information (ce que tu as dit, ce qu'il fait, sa réponse), qui apparaissent puis s'effacent seules.
 // Une seule carte « vivante » en haut montre l'état du moment (il écoute, il réfléchit, il attend ton feu vert),
 // avec une orbe qui bat au rythme de ta voix. La pile se déplace à la souris (position gardée) ; double-clic = retour.
-// Le moteur parle à l'app en UDP local (127.0.0.1:8766), avec les messages de voyant.py :
+// Le moteur (dans l'app) lui passe directement les messages de l'ancien voyant.py (VoyantBulle, moteur_swift.swift) :
 //   {"etat": "repos|ecoute|reflechit|agit|accord", "texte": "…"}   {"bulle": "…", "qui": "claude|systeme|toi"}
 // Rien de tout cela n'apparaît dans les captures d'écran d'Orso.
 import AppKit
-import Network
 import QuartzCore
 import SwiftUI
 
@@ -178,12 +177,10 @@ final class HoteBulle: NSHostingView<VueBulle> {
 }
 
 final class Bulle: NSObject {
-    static let port: UInt16 = 8766
     let e = EtatBulle()
     private var panneau: PanneauBulle!
     private var hote: HoteBulle!
     private var liseré: NSPanel?
-    private var ecouteur: NWListener?
     private var cacher: DispatchWorkItem?
     private var minuterie: Timer?
     private var derniere = ""
@@ -212,7 +209,6 @@ final class Bulle: NSObject {
             s.derniere = ""
             s.ajuster()
         }
-        ecouter()
         minuterie = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let s = self, s.panneau.isVisible, s.e.orbe || !s.e.vivant.isEmpty else { return }
             let n = min(1, s.niveauMicro() * 3)
@@ -221,33 +217,12 @@ final class Bulle: NSObject {
     }
 
     func arreter() {
-        ecouteur?.cancel()
         minuterie?.invalidate()
         panneau?.orderOut(nil)
         liseré?.orderOut(nil)
     }
 
     // MARK: messages du moteur
-
-    private func ecouter() {
-        let p = NWParameters.udp
-        p.requiredInterfaceType = .loopback
-        p.allowLocalEndpointReuse = true
-        guard let port = NWEndpoint.Port(rawValue: Bulle.port), let l = try? NWListener(using: p, on: port) else { return }
-        l.newConnectionHandler = { [weak self] c in
-            c.start(queue: .main)
-            self?.lire(c)
-        }
-        l.start(queue: .main)
-        ecouteur = l
-    }
-
-    private func lire(_ c: NWConnection) {
-        c.receiveMessage { [weak self] data, _, _, erreur in
-            if let d = data, let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self?.recevoir(m) }
-            if erreur == nil { self?.lire(c) }
-        }
-    }
 
     private static func propre(_ t: String) -> String {
         let s = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")

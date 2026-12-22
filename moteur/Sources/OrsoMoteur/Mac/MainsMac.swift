@@ -38,6 +38,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
     private var installeesCache: [String]?
     private lazy var vue = VueEcran { [unowned self] in try self.lecture() }
 
+    /// Orso va agir à ce point (points écran) : repère sur l'image du téléphone (message « cible »).
+    public var surCible: (@Sendable (Point, Bool) -> Void)?
     /// Prévenir l'utilisateur (bulle) : « Tu utilises la souris : j'attends. »
     public var surCession: (@Sendable (String) -> Void)?
     /// Dernier recours permis : prendre le curseur global quand une appli ignore les événements envoyés.
@@ -52,6 +54,18 @@ public final class MainsMac: Mains, @unchecked Sendable {
                 dossier: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")) {
         self.tache = tache; self.etiquette = etiquette; self.dossier = dossier
     }
+
+    /// Des mains pour une autre tâche menée en parallèle : son propre curseur (nuance et étiquette), sa
+    /// propre file de gestes ; mêmes réglages. La vraie souris, elle, n'est prise que par une tâche à la fois.
+    public func pourTache(_ id: String, etiquette: String = "") -> MainsMac {
+        let m = MainsMac(tache: id, etiquette: etiquette, dossier: dossier)
+        m.surCession = surCession; m.surCible = surCible
+        m.sourisGlobalePermise = sourisGlobalePermise; m.arrierePlan = arrierePlan; m.montrerCurseur = montrerCurseur
+        return m
+    }
+
+    /// La vraie souris est à tout le monde (l'utilisateur d'abord) : une seule tâche d'Orso la prend à la fois.
+    private static let verrouSouris = NSLock()
 
     // MARK: - outils internes
 
@@ -141,7 +155,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
         Curseurs.partage.curseur(tache, etiquette: etiquette).onde(fois: fois)
     }
 
-    private func curseur(_ p: CGPoint) async {
+    private func curseur(_ p: CGPoint, nouveau: Bool = true) async {
+        surCible?(Point(x: Double(p.x), y: Double(p.y)), nouveau)
         guard montrerCurseur else { return }
         await MainsMac.allerCurseur(tache, etiquette, Point(x: p.x, y: p.y))
     }
@@ -262,20 +277,59 @@ public final class MainsMac: Mains, @unchecked Sendable {
         return AX.elements(AX.lire(f, "AXChildren")).isEmpty
     }
 
-    /// Geste de souris au point : à l'appli visée (curseur immobile), ou, en dernier recours, avec le
-    /// curseur global remis ensuite à sa place.
-    func gesteSouris(_ p: CGPoint, pid: pid_t?, forcerGlobale: Bool = false, _ geste: (Evenements.Voie) throws -> Void) throws -> String {
-        let pidVise = pid ?? receveur(p)?.pid
-        if let pv = pidVise, !forcerGlobale, !besoinSourisGlobale(pv) {
+    /// L'appli qui doit recevoir un geste à ce point : celle de la tâche si l'une de ses fenêtres est là
+    /// (même cachée derrière la fenêtre de l'utilisateur), sinon ce qui est visible.
+    func pidPour(_ p: CGPoint) -> pid_t? {
+        if let c = ciblePid, fenetreDe(c, sous: p) != nil { return c }
+        return receveur(p)?.pid
+    }
+
+    /// Geste de souris au point : envoyé à l'appli visée (le curseur de l'utilisateur ne bouge pas), ou, en
+    /// dernier recours (appli qui ignore les événements envoyés), avec la vraie souris : voir `sourisGlobale`.
+    func gesteSouris(_ p: CGPoint, pid: pid_t?, _ geste: (Evenements.Voie) throws -> Void) throws -> String {
+        let pidVise = pid ?? pidPour(p)
+        if let pv = pidVise, !besoinSourisGlobale(pv) {
             try geste(.pid(pv, fenetre: fenetreDe(pv, sous: p)?.numero))
             return "envoyé à \(NSRunningApplication(processIdentifier: pv)?.localizedName ?? "l'appli") (ta souris n'a pas bougé)"
         }
-        guard sourisGlobalePermise else { throw ErreurMac.refus("cette appli n'accepte que la vraie souris, et elle n'est pas permise") }
-        try ceder()
+        guard let pv = pidVise else { throw ErreurMac.refus("aucune appli à cet endroit") }
+        return try sourisGlobale(p, pid: pv) { v, _ in try geste(v) }
+    }
+
+    /// Dernier recours : la vraie souris. Seulement si l'appli est déjà devant et visible à ce point (jamais
+    /// activer ni déplacer la fenêtre que regarde l'utilisateur), après 3 s sans qu'il touche la souris ; le
+    /// geste s'arrête dès qu'il la reprend, et sinon la souris est remise exactement où il l'avait laissée.
+    func sourisGlobale(_ p: CGPoint, pid: pid_t, _ geste: (Evenements.Voie, @escaping () -> Bool) throws -> Void) throws -> String {
+        if let r = refusSourisGlobale(permise: sourisGlobalePermise, appliDevant: appliActive()?.pid == pid,
+                                      pointVisible: receveur(p)?.pid == pid) { throw ErreurMac.refus(r) }
+        MainsMac.verrouSouris.lock()
+        defer { MainsMac.verrouSouris.unlock() }
+        if Evenements.calmeSouris() < CALME_SOURIS_GLOBALE { surCession?("Tu utilises la souris : j'attends que tu la lâches.") }
+        let debut = maintenant()
+        while Evenements.calmeSouris() < CALME_SOURIS_GLOBALE {
+            try patienter(0.1)
+            if maintenant() - debut > 120 { throw ErreurMac.refus("l'utilisateur utilise la souris : geste non fait, réessaie plus tard") }
+        }
+        // l'appli a pu changer pendant l'attente
+        if let r = refusSourisGlobale(permise: true, appliDevant: appliActive()?.pid == pid, pointVisible: receveur(p)?.pid == pid) {
+            throw ErreurMac.refus(r)
+        }
         let laissee = Evenements.positionSouris()
-        defer { Evenements.remettreSouris(laissee) }
-        try geste(.global)
-        return "avec la souris du Mac, remise ensuite à sa place"
+        ev.oublierPointGlobal()
+        var repris = false
+        let continuer: () -> Bool = { [ev] in
+            let ici = Evenements.positionSouris()
+            let posee: Point? = ev.dernierPointGlobal.map { Point(x: Double($0.x), y: Double($0.y)) }
+            if utilisateurAReprisLaSouris(position: Point(x: Double(ici.x), y: Double(ici.y)), posee: posee) { repris = true }
+            return !repris && !self.stop
+        }
+        defer {
+            if !repris { Evenements.remettreSouris(laissee) }
+            ev.oublierPointGlobal()
+        }
+        try geste(.global, continuer)
+        if repris { throw ErreurMac.refus("tu as repris la souris : geste arrêté (je ne la reprends pas)") }
+        return "avec la vraie souris (tu n'y touchais plus), remise ensuite à sa place"
     }
 
     func drapeaux(_ touches: String?) throws -> CGEventFlags {
@@ -305,7 +359,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
     func cliquer(_ p: CGPoint, bouton: String, fois: Int, touches: String?) throws -> String {
         try verifier()
         let flags = try drapeaux(touches)
-        let pid = receveur(p)?.pid
+        let pid = pidPour(p)
         let app = pid.map { AXUIElementCreateApplication($0) }
         // 1. accessibilité : rien ne bouge
         if flags.isEmpty && fois == 1 {
@@ -325,6 +379,115 @@ public final class MainsMac: Mains, @unchecked Sendable {
         // 2. événements à l'appli ; 3. curseur global en dernier recours
         let voie = try gesteSouris(p, pid: pid) { v in self.ev.cliquer(p, bouton: bouton, fois: fois, flags: flags, voie: v) }
         return decrire(.clic(Point(x: p.x, y: p.y), bouton: bouton, fois: fois, touches: touches)) + " " + voie
+    }
+
+    // MARK: - glisser et défiler sans la souris de l'utilisateur
+
+    /// Glisser : 1. accessibilité (curseur, barre de défilement, fenêtre) ; 2. événements envoyés à l'appli,
+    /// effet vérifié dans son arbre d'accessibilité ; 3. vraie souris (glisser-déposer web, Finder…) en dernier
+    /// recours, aux conditions de `sourisGlobale`.
+    func glisser(_ a: CGPoint, _ b: CGPoint) throws -> String {
+        try verifier()
+        guard let pid = pidPour(a) else { throw ErreurMac.refus("aucune appli à cet endroit") }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        if let r = try glisserAX(a, b, pid: pid, app: app) { return r }
+        if !besoinSourisGlobale(pid) {
+            let avant = empreinteGlisser(a, b, app: app)
+            ev.glisser(a, b, voie: .pid(pid, fenetre: fenetreDe(pid, sous: a)?.numero)) { !self.stop }
+            Thread.sleep(forTimeInterval: 0.4)
+            let apres = empreinteGlisser(a, b, app: app)
+            if avant.isEmpty && apres.isEmpty {
+                return "envoyé à l'appli (ta souris n'a pas bougé) ; effet invisible pour l'accessibilité : relis l'écran"
+            }
+            if avant != apres { return "envoyé à l'appli (ta souris n'a pas bougé)" }
+            // rien n'a bougé : l'appli n'accepte ce glisser que de la vraie souris
+        }
+        return try sourisGlobale(a, pid: pid) { v, continuer in self.ev.glisser(a, b, voie: v, continuer: continuer) }
+    }
+
+    /// Ce que l'accessibilité voit autour des deux points (éléments, positions, ordre des voisins) : sert à
+    /// savoir si un glisser envoyé à l'appli a eu un effet. Vide si l'appli n'expose rien.
+    func empreinteGlisser(_ a: CGPoint, _ b: CGPoint, app: AXUIElement) -> String {
+        var parties: [String] = []
+        for p in [a, b] {
+            guard let el = AX.aPosition(p, dans: app) else { continue }
+            let c = AX.cadre(el).map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))" } ?? ""
+            parties.append("\(AX.texte(AX.lire(el, "AXRole")) ?? "")|\(AX.nettoyer(AX.texte(AX.lire(el, "AXTitle"))))|\(c)")
+            if let parent = AX.element(AX.lire(el, "AXParent")) {
+                for e in AX.elements(AX.lire(parent, "AXChildren")).prefix(80) {
+                    let k = AX.cadre(e).map { "\(Int($0.minX)),\(Int($0.minY))" } ?? ""
+                    parties.append("\(AX.nettoyer(AX.texte(AX.lire(e, "AXTitle"))))\(AX.nettoyer(AX.texte(AX.lire(e, "AXDescription"))))@\(k)")
+                }
+            }
+        }
+        return parties.joined(separator: ";")
+    }
+
+    /// Glisser par l'accessibilité, sans aucun événement de souris : nil si ce n'est pas un cas connu.
+    func glisserAX(_ a: CGPoint, _ b: CGPoint, pid: pid_t, app: AXUIElement) throws -> String? {
+        guard var el = AX.aPosition(a, dans: app) else { return nil }
+        for _ in 0..<5 {
+            let role = AX.texte(AX.lire(el, "AXRole")) ?? ""
+            if ["AXSlider", "AXScrollBar"].contains(role), AX.modifiable(el, "AXValue"), let c = AX.cadre(el) {
+                let mini = AX.nombre(AX.lire(el, "AXMinValue"))?.doubleValue ?? 0
+                let maxi = AX.nombre(AX.lire(el, "AXMaxValue"))?.doubleValue ?? 1
+                let v = valeurCurseur(minimum: mini, maximum: maxi, cadre: Rectangle(x: Double(c.minX), y: Double(c.minY), l: Double(c.width), h: Double(c.height)),
+                                      point: Point(x: Double(b.x), y: Double(b.y)))
+                guard AX.ecrire(el, "AXValue", NSNumber(value: v)) == .success else { return nil }
+                return "réglé par l'accessibilité (sans souris)"
+            }
+            if role == "AXWindow" {
+                // seulement par sa barre de titre ; jamais la fenêtre que regarde l'utilisateur
+                guard let c = AX.cadre(el), a.y - c.minY < 30, AX.modifiable(el, "AXPosition") else { return nil }
+                if let devant = appliActive(), devant.pid == pid,
+                   let f = AX.element(AX.lire(devant.el, "AXFocusedWindow")), CFEqual(f, el) {
+                    throw ErreurMac.refus("c'est la fenêtre que tu regardes : je ne la déplace pas")
+                }
+                var nouveau = CGPoint(x: c.minX + (b.x - a.x), y: c.minY + (b.y - a.y))
+                guard let valeur = AXValueCreate(.cgPoint, &nouveau), AX.ecrire(el, "AXPosition", valeur) == .success else { return nil }
+                return "fenêtre déplacée par l'accessibilité (sans souris)"
+            }
+            if ["AXApplication", "AXWebArea", "AXScrollArea", "AXList", "AXTable", "AXOutline"].contains(role) { return nil }
+            guard let parent = AX.element(AX.lire(el, "AXParent")) else { return nil }
+            el = parent
+        }
+        return nil
+    }
+
+    /// Défiler : 1. barre de défilement réglée par l'accessibilité ; 2. molette envoyée à l'appli (ta souris
+    /// ne bouge pas) ; 3. vraie souris seulement pour une appli qui ignore les deux.
+    func defiler(_ p: CGPoint, dx: Int, dy: Int) throws -> String {
+        try verifier()
+        guard let pid = pidPour(p) else { throw ErreurMac.refus("aucune appli à cet endroit") }
+        let app = AXUIElementCreateApplication(pid)
+        if let r = defilerAX(p, dx: dx, dy: dy, app: app) { return r }
+        return try gesteSouris(p, pid: pid) { self.ev.defiler(p, dx: dx, dy: dy, voie: $0) }
+    }
+
+    func defilerAX(_ p: CGPoint, dx: Int, dy: Int, app: AXUIElement) -> String? {
+        var el = AX.aPosition(p, dans: app)
+        for _ in 0..<12 {
+            guard let e = el else { return nil }
+            if AX.texte(AX.lire(e, "AXRole")) == "AXScrollArea" {
+                let vertical = dy != 0
+                guard let barre = AX.element(AX.lire(e, vertical ? "AXVerticalScrollBar" : "AXHorizontalScrollBar")),
+                      AX.modifiable(barre, "AXValue"), let valeur = AX.nombre(AX.lire(barre, "AXValue"))?.doubleValue,
+                      let zone = AX.cadre(e) else { return nil }
+                var contenu = 0.0
+                for enfant in AX.elements(AX.lire(e, "AXChildren")) where AX.texte(AX.lire(enfant, "AXRole")) != "AXScrollBar" {
+                    guard let c = AX.cadre(enfant) else { continue }
+                    contenu = max(contenu, vertical ? Double(c.height) : Double(c.width))
+                }
+                let visible = vertical ? Double(zone.height) : Double(zone.width)
+                guard contenu > visible + 1 else { return nil }
+                let n = valeurDefilement(valeur, lignes: vertical ? dy : dx, contenu: contenu, visible: visible)
+                guard n != valeur, AX.ecrire(barre, "AXValue", NSNumber(value: n)) == .success else { return nil }
+                return "par l'accessibilité (sans souris)"
+            }
+            el = AX.element(AX.lire(e, "AXParent"))
+        }
+        return nil
     }
 
     // MARK: - clavier
@@ -410,14 +573,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
         case .glisser(let de, let vers):
             let (a, b) = try await surFile { (try self.pointAutorise(de), try self.pointAutorise(vers)) }
             await curseur(a)
-            async let suivre: Void = curseur(b)
-            let r = try await surFile {
-                // un glisser-déposer (photos à réordonner, fichiers…) n'est reconnu par les navigateurs et le Finder
-                // qu'avec la vraie souris : Orso attend que tu ne bouges plus, glisse, puis remet ta souris à sa place
-                try self.gesteSouris(a, pid: self.receveur(a)?.pid, forcerGlobale: true) { v in
-                    self.ev.glisser(a, b, voie: v) { !self.stop && (v.estPid || !self.utilisateurActif) }
-                }
-            }
+            async let suivre: Void = curseur(b, nouveau: false)
+            let r = try await surFile { try self.glisser(a, b) }
             await suivre
             return "glisser " + r
         case .defiler(let p, let dx, let dy):
@@ -428,9 +585,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
                 return CGPoint(x: b.midX, y: b.midY)
             }
             await curseur(pt)
-            return try await surFile {
-                decrire(action) + " " + (try self.gesteSouris(pt, pid: self.receveur(pt)?.pid) { self.ev.defiler(pt, dx: dx, dy: dy, voie: $0) })
-            }
+            return try await surFile { decrire(action) + " " + (try self.defiler(pt, dx: dx, dy: dy)) }
         case .ecrire(let t):
             return try await surFile { try self.ecrire(t) }
         case .touches(let t):
@@ -473,7 +628,14 @@ public final class MainsMac: Mains, @unchecked Sendable {
             guard n.brut.l >= 3 && n.brut.h >= 3 else {
                 throw ErreurMac.refus("élément sans position à l'écran (menu fermé ou caché) : ouvre-le d'abord")
             }
-            let p = CGPoint(x: n.cx, y: n.cy)
+            var p = CGPoint(x: n.cx, y: n.cy)
+            func visible() -> Bool {
+                CaptureEcran.ecrans().contains(where: { $0.1.contains(p) }) && (el.map { sousLePoint($0, p, dans: a.el) } ?? true)
+            }
+            if !visible(), let e = el, AX.actions(e).contains("AXScrollToVisible"), (try? presserOuRien(e, "AXScrollToVisible")) == true {
+                Thread.sleep(forTimeInterval: 0.25)           // la page a défilé jusqu'à l'élément, sans souris
+                if let c = AX.cadre(e) { p = CGPoint(x: c.midX, y: c.midY) }
+            }
             guard CaptureEcran.ecrans().contains(where: { $0.1.contains(p) }) else {
                 throw ErreurMac.refus("élément hors de l'écran : fais défiler pour l'afficher, puis relis")
             }
@@ -659,7 +821,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
             dangerAction(action, nomSousPoint: {
                 guard case .clic(let p, _, _, _) = action else { return "" }
                 let pt = CGPoint(x: p.x, y: p.y)
-                return nomSousMac(pt, dans: self.receveur(pt).map { AXUIElementCreateApplication($0.pid) })
+                return nomSousMac(pt, dans: self.pidPour(pt).map { AXUIElementCreateApplication($0) })
             }, dialogue: { self.cible().map { dialogueMac($0.el) } ?? false })
         } ?? nil
     }
@@ -837,7 +999,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
             let pos = Evenements.positionSouris()
             return .texte(try await surFile {
                 if nom == "left_mouse_down" {
-                    let voie: Evenements.Voie = self.receveur(pos).map { .pid($0.pid, fenetre: $0.numero) } ?? .global
+                    guard let pv = self.pidPour(pos) else { throw ErreurMac.refus("aucune appli sous le pointeur") }
+                    let voie: Evenements.Voie = .pid(pv, fenetre: fenetreDe(pv, sous: pos)?.numero)
                     self.ev.appuyer(pos, voie: voie)
                     self.enfonce = (pos, voie)
                 } else { self.relacher() }

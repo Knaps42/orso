@@ -25,7 +25,18 @@ final class BulleEtVoix: Voyant, @unchecked Sendable {
 final class SourceEcranOrso: SourceEcran, @unchecked Sendable {
     let source: SourceEcranMac
     private var veille: Task<Void, Never>?
-    init(_ s: SourceEcranMac) { source = s }
+    /// Pointeur de l'utilisateur et cibles d'Orso montrés sur l'image du téléphone (comme l'ancien moteur).
+    let pointeur = DiffuseurPointeur(position: {
+        let p = CGEvent(source: nil)?.location ?? .zero
+        return Point(x: Double(p.x), y: Double(p.y))
+    }, ecran: {
+        let b = EcranMontre.partage.choisi().1
+        return Rectangle(x: Double(b.minX), y: Double(b.minY), l: Double(b.width), h: Double(b.height))
+    })
+    init(_ s: SourceEcranMac) {
+        source = s
+        pointeur.surMouvement = { [weak s] in s?.reveiller() }
+    }
 
     func imageCourante() -> (version: Int, image: (any ImageEcran)?) { source.imageCourante() }
     func nouveauFilmeur() -> (any Filmeur)? { FilmeurMac() }
@@ -39,6 +50,7 @@ final class SourceEcranOrso: SourceEcran, @unchecked Sendable {
     }
 
     func demarrer(telephones: Telephones) async {
+        pointeur.demarrer(telephones)
         veille?.cancel()
         veille = Task { [source] in
             var allumee = false
@@ -56,6 +68,7 @@ final class SourceEcranOrso: SourceEcran, @unchecked Sendable {
 
     func arreter() {
         veille?.cancel()
+        pointeur.arreter()
         source.arreter()
     }
 }
@@ -140,6 +153,9 @@ public final class MoteurOrso: @unchecked Sendable {
     private var ecran: SourceEcranOrso?
     private var taches: [Task<Void, Never>] = []
     private var etatCache = "{}"
+    private var _choix: ChoixDeCerveau?
+    /// Sous-menu « Cerveau » de l'app : liste des IA et choix de celle qu'Orso utilise.
+    public var choixCerveaux: ChoixDeCerveau? { v.withLock { _choix } }
 
     public init(dossier: URL, modeles: URL, ressources: URL, bulle: Voyant, jeton: String, version: String) {
         self.dossier = dossier; self.modeles = modeles; self.ressources = ressources
@@ -180,8 +196,10 @@ public final class MoteurOrso: @unchecked Sendable {
             Task { await pilote?.dire(.systeme, m) }
         }
         source.source = routeur
+        let choix = ChoixParRouteur(routeur: routeur, dossier: dossier)
 
         let ecran = SourceEcranOrso(SourceEcranMac(dossier: dossier))
+        mains.surCible = { [weak ecran] p, nouveau in ecran?.pointeur.cible(p, nouveau: nouveau) }
         let assistant = AssistantInstallationOrso(dossier: dossier, jeton: jeton, port: Int(MoteurOrso.PORT), modelesLivres: modeles, sondes: SondesMac())
         let passerelle = PasserelleServeur(pilote: pilote, voyant: voyant, jeton: jeton, oreille: oreille, ecran: ecran,
                                            services: ServicesMacOrso(mains: mains, dossier: dossier), assistant: assistant, secretMCP: secret)
@@ -228,6 +246,7 @@ public final class MoteurOrso: @unchecked Sendable {
 
         v.withLock {
             self.pilote = pilote; self.passerelle = passerelle; self.serveur = serveur; self.micro = micro; self.ecran = ecran
+            self._choix = choix
             taches = [surveillance] + (canal.map { [$0] } ?? [])
         }
         let j = await pilote.etatEssaiJSON()

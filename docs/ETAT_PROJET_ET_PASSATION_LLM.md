@@ -177,6 +177,13 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — bascule sur le moteur Swift, gestes sans la souris, menu Cerveau, flux iPhone vérifié (`migr/mac`)
+- Gestes : plus de « vraie souris » forcée pour glisser ; accessibilité → événements à l'appli (effet vérifié) → vraie souris en dernier recours seulement si l'appli est devant, 3 s sans toucher la souris, arrêt si l'utilisateur la reprend, remise exacte. Jamais de fenêtre activée ou déplacée sous ses yeux.
+- Bascule : Python, `app/` et `orso-reseau` retirés de l'app et de `construire.sh` ; `moteur_swift` supprimé ; repli : bulle + `orso.log` + 3 essais. `recette.sh` contrôle l'absence de Python.
+- Menu « Cerveau » (protocole `ChoixDeCerveau`), flux iPhone testé de bout en bout avec la vraie page ; `souris`/`cible` rétablis.
+- Tests Linux : 191, 0 échec (2 ignorés, modèles absents). Code macOS non compilé ici : à vérifier par la CI.
+- Détail : `docs/PILOTAGE_MAC_SWIFT.md` (« Bascule »).
+
 ### 2026-12-22 — moteur Swift, étape 3 : pilotage du Mac (branche `migr/mac`)
 - Objectif : porter `pilote_mac.py` (Machine, accessibilité, applis, captures) et `ecran.py` en Swift dans `moteur/Sources/OrsoMoteur/Mac/`, avec `MainsMac: Mains`, curseur d'Orso, voix `VoixMac`. Détail : `docs/PILOTAGE_MAC_SWIFT.md`.
 - Décisions : Orso ne prend plus la souris (accessibilité → événements au pid → souris globale en dernier recours, remise en place) ; un curseur irisé par tâche ; pas de fenêtre ramenée devant si l'utilisateur est en plein écran ; Terminal n'est plus privé ; nouvelles étapes `choisir`, `augmenter`, `diminuer`, `valider`.

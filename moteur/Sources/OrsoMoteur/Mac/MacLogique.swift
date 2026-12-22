@@ -420,3 +420,41 @@ public func choisirVoix(_ mot: String, parmi voix: [VoixDispo], actuelle: Int?) 
     if !s.isEmpty, let i = voix.firstIndex(where: { simple($0.nom).contains(s) }) { return i }
     return ((actuelle ?? -1) + 1) % voix.count
 }
+
+// MARK: - Gestes sans la souris de l'utilisateur
+
+/// Calme exigé avant de prendre la vraie souris (dernier recours) : l'utilisateur n'y a pas touché depuis tant de secondes.
+public let CALME_SOURIS_GLOBALE = 3.0
+
+/// Peut-on prendre la vraie souris pour ce geste ? nil = oui, sinon la raison du refus (dite à l'IA).
+/// Jamais si ce n'est pas permis, jamais sur une appli qui n'est pas déjà devant (un clic réel l'activerait
+/// et changerait la fenêtre que regarde l'utilisateur), jamais si autre chose couvre le point visé.
+public func refusSourisGlobale(permise: Bool, appliDevant: Bool, pointVisible: Bool) -> String? {
+    if !permise { return "ce geste demande la vraie souris, et elle n'est pas permise (réglage)" }
+    if !appliDevant {
+        return "ce geste n'est possible qu'avec la vraie souris, et l'appli n'est pas devant : je ne prends pas ton écran. "
+            + "Passe par une autre voie (menu, raccourci, lien) ou demande à l'utilisateur de mettre l'appli devant"
+    }
+    if !pointVisible { return "une autre fenêtre couvre cet endroit : je ne clique pas à travers ta fenêtre" }
+    return nil
+}
+
+/// Le geste réel s'arrête si la souris n'est plus là où Orso l'a mise : l'utilisateur l'a reprise.
+public func utilisateurAReprisLaSouris(position: Point, posee: Point?, tolerance: Double = 3) -> Bool {
+    guard let p = posee else { return false }
+    return abs(position.x - p.x) > tolerance || abs(position.y - p.y) > tolerance
+}
+
+/// Valeur d'un curseur (AXSlider) pour un point de son cadre : glisser son bouton jusque-là, sans souris.
+public func valeurCurseur(minimum: Double, maximum: Double, cadre: Rectangle, point: Point) -> Double {
+    let vertical = cadre.h > cadre.l
+    let f = vertical ? 1 - (point.y - cadre.y) / max(cadre.h, 1) : (point.x - cadre.x) / max(cadre.l, 1)
+    return minimum + (maximum - minimum) * min(max(f, 0), 1)
+}
+
+/// Nouvelle valeur (0…1) d'une barre de défilement après `lignes` crans (positif = vers le haut/la gauche),
+/// d'environ 40 points chacun, pour un contenu de `contenu` points dont `visible` sont à l'écran.
+public func valeurDefilement(_ valeur: Double, lignes: Int, contenu: Double, visible: Double) -> Double {
+    let course = max(contenu - visible, 1)
+    return min(max(valeur - Double(lignes) * 40 / course, 0), 1)
+}

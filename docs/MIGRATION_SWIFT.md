@@ -21,12 +21,12 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 |---|---|---|
 | 1 | Voix : Silero, Parakeet, CAM++ via l'API C ; Attention (« Orso » une seule fois) ; phrases recollées ; 60 s ; empreinte apprise seule | fait, testé sur Linux et compilé sur Mac |
 | 2 | Serveur local HTTP + WebSocket (page iPhone, MCP, Siri) | fait (`Serveur/`), compilé sur Mac ; `MoteurServeur` implémenté par Agent/ (en cours) |
-| 3 | Pilotage du Mac ; curseur propre à Orso ; clics sans prendre la souris | fait (`Mac/`, `docs/PILOTAGE_MAC_SWIFT.md`), compilé sur Mac ; SystemeMac, Filmeur, micro en cours |
+| 3 | Pilotage du Mac ; curseur propre à Orso ; clics sans prendre la souris | fait (`Mac/`, `docs/PILOTAGE_MAC_SWIFT.md`) : clics, glisser et défilements par l'accessibilité ou envoyés à l'appli, vraie souris en dernier recours (3 s de calme, remise en place) ; SystemeMac, flux iPhone, micro |
 | 4 | Agent : conversation continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | fait (`Agent/`, `docs/AGENT_SWIFT.md`), compilé sur Mac |
 | 5 | Cerveaux : Claude Code, Codex, Gemini CLI, Antigravity, API (OpenAI-compatibles, Anthropic, Gemini), IA locales, Apple FoundationModels | fait (`Cerveaux/`, `docs/CERVEAUX_SWIFT.md`) ; Apple jamais compilé (SDK macOS 26) |
 | 6 | Terminal (accord pour supprimer, installer, sudo, publier) | fait dans Agent/ |
 | 7 | Réseau Tailscale (Go en bibliothèque liée), vidéo vers l'iPhone | réseau lié et compilé ; vidéo en cours |
-| 8 | Assemblage dans l'app (deux moteurs côte à côte), essai sur le Mac, puis suppression de Python | à faire |
+| 8 | Bascule : le moteur Swift est le seul (plus de Python ni d'`orso-reseau` dans l'app ni lancés), repli propre si le moteur ne démarre pas | fait sur `migr/mac` (22/12), à vérifier par la CI macOS et la recette |
 | 9 | Démarrer avant la fin de la phrase (reconnaissance en direct) | après la bascule |
 
 ## Étape 2 — serveur local (dossier `Serveur/`)

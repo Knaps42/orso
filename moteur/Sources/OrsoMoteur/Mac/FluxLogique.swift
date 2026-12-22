@@ -181,3 +181,66 @@ public struct DetecteurSilence: Sendable {
         return false
     }
 }
+
+// MARK: - Pointeur et cibles montrés au téléphone (messages « souris » et « cible » de l'ancien moteur)
+
+/// Point écran (points, origine en haut à gauche) → position de 0 à 1 sur l'écran montré, ou nil s'il est ailleurs.
+public func positionRelative(_ p: Point, ecran: Rectangle) -> (Double, Double)? {
+    guard ecran.l > 0, ecran.h > 0 else { return nil }
+    let x = (p.x - ecran.x) / ecran.l, y = (p.y - ecran.y) / ecran.h
+    guard (0...1).contains(x), (0...1).contains(y) else { return nil }
+    return ((x * 10000).rounded() / 10000, (y * 10000).rounded() / 10000)
+}
+
+/// Diffuse aux téléphones la position du pointeur de l'utilisateur (`souris`, -1 s'il est sur un autre écran)
+/// et les points où Orso agit (`cible`, montrés par un repère sur l'image), comme `filmer` et `agir` en Python.
+public final class DiffuseurPointeur: @unchecked Sendable {
+    let position: @Sendable () -> Point
+    let ecran: @Sendable () -> Rectangle
+    private let v = NSLock()
+    private var telephones: Telephones?
+    private var tache: Task<Void, Never>?
+    private var derniere: String?
+    /// Appelé quand le pointeur bouge (le téléphone vient d'agir ou l'utilisateur bouge) : accélère la capture.
+    public var surMouvement: (@Sendable () -> Void)?
+
+    public init(position: @escaping @Sendable () -> Point, ecran: @escaping @Sendable () -> Rectangle) {
+        self.position = position; self.ecran = ecran
+    }
+
+    /// Un message « souris » s'il a changé depuis le dernier envoyé, sinon nil.
+    func messageSouris() -> ValeurJSON? {
+        let r = positionRelative(position(), ecran: ecran())
+        let x = r?.0 ?? -1, y = r?.1 ?? -1
+        let cle = "\(x),\(y)"
+        let change: Bool = v.withLock {
+            guard cle != derniere else { return false }
+            derniere = cle
+            return true
+        }
+        return change ? ["t": "souris", "x": .nombre(x), "y": .nombre(y)] : nil
+    }
+
+    public func demarrer(_ t: Telephones, rythme: Double = 0.05) {
+        v.withLock { telephones = t; derniere = nil }
+        tache?.cancel()
+        tache = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let s = self else { return }
+                if await t.regardent(), let m = s.messageSouris() {
+                    s.surMouvement?()
+                    await t.diffuser(m)
+                }
+                try? await Task.sleep(nanoseconds: UInt64(rythme * 1e9))
+            }
+        }
+    }
+
+    public func arreter() { tache?.cancel(); tache = nil }
+
+    /// Orso va agir à ce point (points écran) : repère sur l'image du téléphone. `nouveau` efface les précédents.
+    public func cible(_ p: Point, nouveau: Bool = true) {
+        guard let t = v.withLock({ telephones }), let (x, y) = positionRelative(p, ecran: ecran()) else { return }
+        Task { await t.diffuser(["t": "cible", "nouveau": .booleen(nouveau), "x": .nombre(x), "y": .nombre(y)]) }
+    }
+}

@@ -7,39 +7,32 @@ ICI=$(cd "$(dirname "$0")/.." && pwd); SORTIE="$ICI/sortie"; APP="$SORTIE/Orso.a
 rm -rf "$SORTIE"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 R="$APP/Contents/Resources"
 
-echo "== Python autonome (python-build-standalone)"
-[ "$PUCE" = arm64 ] && TRIPLE=aarch64-apple-darwin || TRIPLE=x86_64-apple-darwin
-ID=$(gh api repos/astral-sh/python-build-standalone/releases/latest --jq .id)
-URL=$(gh api --paginate "repos/astral-sh/python-build-standalone/releases/$ID/assets?per_page=100" \
-      --jq '.[] | select(.name | test("^cpython-3\\.12\\.[0-9]+\\+[0-9]+-'"$TRIPLE"'-install_only\\.tar\\.gz$")) | .browser_download_url' | head -1)
-[ -n "$URL" ] || { echo "Python 3.12 introuvable"; exit 1; }
-echo "$URL"
-curl -fsSL "$URL" | tar -xz -C "$R"          # donne $R/python
-PY="$R/python/bin/python3"
-
-echo "== Dépendances (roues binaires pour macOS $MINOS uniquement)"
-SITE=$("$PY" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-"$PY" -m pip install -q --no-deps --only-binary=:all: --platform "macosx_${MINOS/./_}_$PUCE" \
-      --python-version 3.12 --implementation cp --target "$SITE" -r "$ICI/app/requirements.txt"
-rm -rf "$R/python/lib/python3.12/test" "$R/python/lib/python3.12/idlelib" "$R/python/lib/python3.12/tkinter" \
-       "$R/python/lib/python3.12/turtledemo" "$R/python/lib/tcl"* "$R/python/lib/tk"* "$R/python/lib/itcl"* "$R/python/share"
-"$PY" -c 'import aiohttp, numpy, AppKit, Quartz, sherpa_onnx, sounddevice, av, mss, segno, pynput, livekit.wakeword, onnxruntime; print("imports ok")'
-
-echo "== Moteur Orso"
-cp -R "$ICI/app" "$R/app"
-"$PY" -W error::SyntaxWarning -m compileall -q "$R/app"
-"$PY" -m compileall -q "$SITE" || true
+# Plus de Python ni de programme réseau séparé : le moteur est en Swift, compilé dans l'app (moteur/).
+[ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
 
 if [ "${ORSO_LEGER:-}" = 1 ]; then echo "== Version d'essai légère : sans modèles (ceux du Mac servent)"; else
 echo "== Reconnaissance vocale livrée dans l'app (rien à télécharger chez l'utilisateur)"
 M="$R/modeles"; CACHE="${ORSO_CACHE_MODELES:-$HOME/orso-modeles}"; mkdir -p "$CACHE"
-"$PY" - "$CACHE" "$ICI/app" <<'PYEOF'
-import sys
-sys.path.insert(0, sys.argv[2])
-from oreille import installer, installes
-installer(sys.argv[1])           # vérifie l'empreinte SHA-256 de chaque fichier
-assert installes(sys.argv[1]), "modèles incomplets"
-PYEOF
+# mêmes adresses et empreintes SHA-256 que moteur/Sources/OrsoMoteur/Lancement/ModelesVoix.swift
+B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+PARAKEET=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+modele() {      # fichier, adresse, empreinte
+  local f="$CACHE/$1"
+  [ -f "$f" ] && echo "$3  $f" | shasum -a 256 -c --status && return 0
+  curl -fsSL --retry 3 -o "$f.part" "$B/$2"
+  echo "$3  $f.part" | shasum -a 256 -c --status || { rm -f "$f.part"; echo "$1 : fichier différent de celui attendu"; exit 1; }
+  mv "$f.part" "$f"
+}
+modele silero_vad.onnx asr-models/silero_vad.onnx 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6
+modele 3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx \
+  98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5
+if [ ! -f "$CACHE/$PARAKEET/tokens.txt" ]; then
+  modele "$PARAKEET.tar.bz2" "asr-models/$PARAKEET.tar.bz2" a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1
+  tar -xjf "$CACHE/$PARAKEET.tar.bz2" -C "$CACHE" && rm -f "$CACHE/$PARAKEET.tar.bz2"
+fi
+for f in silero_vad.onnx 3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx "$PARAKEET/tokens.txt"; do
+  [ -s "$CACHE/$f" ] || { echo "modèles incomplets : $f"; exit 1; }
+done
 if command -v gh >/dev/null 2>&1 && gh release view wakeword-hey-orso >/dev/null 2>&1; then
   echo "== Mot d'activation personnalisé"
   gh release download wakeword-hey-orso --pattern hey_orso.onnx --pattern hey_orso.sha256 --pattern hey_orso.threshold --dir "$CACHE" --clobber
@@ -48,33 +41,29 @@ else
   echo "== Modèle Hey Orso non encore entraîné : commandes sans mot d'appel disponibles"
 fi
 cp -R "$CACHE" "$M"
-cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav"
-# la reconnaissance livrée doit vraiment comprendre le français (échantillon fourni avec le modèle)
-"$PY" - "$M" "$ICI/app" <<'PYEOF'
-import sys, glob, wave, numpy as np
-sys.path.insert(0, sys.argv[2])
-from oreille import Oreille
-o = Oreille(sys.argv[1], "/tmp"); o.charger()
-w = wave.open(glob.glob(sys.argv[1] + "/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav")[0])
-x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
-t = o.transcrire(x)
-print("transcription :", t)
-assert len(t.split()) >= 4, "reconnaissance vocale muette"
-PYEOF
+cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav" 2>/dev/null || true
+# la reconnaissance livrée est vérifiée sur ce même échantillon par les tests du moteur (swift test, vrais modèles)
 rm -rf "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs "$M"/sherpa-onnx-nemo-parakeet-*/README.md "$M"/*.part "$M"/*.bz2
 du -sh "$M"
 fi
 
-echo "== Réseau privé intégré (Tailscale tsnet)"
-[ "$PUCE" = arm64 ] && GA=arm64 || GA=amd64
-( cd "$ICI/reseau" && CGO_ENABLED=0 GOOS=darwin GOARCH=$GA go build -trimpath -ldflags "-s -w" -o "$R/orso-reseau" . )
-
 echo "== Moteur Swift : bibliothèque vocale sherpa-onnx (API C, même version que les modèles)"
 FW="$APP/Contents/Frameworks"; mkdir -p "$FW"
 ROUE="$SORTIE/roue-sherpa"; rm -rf "$ROUE"; mkdir -p "$ROUE"
-"$PY" -m pip download -q sherpa-onnx-core==2.0.4 --no-deps --only-binary=:all: --platform "macosx_${MINOS/./_}_$PUCE" \
-      --python-version 3.12 -d "$ROUE"
-( cd "$ROUE" && unzip -qo ./*.whl )
+# la roue officielle de PyPI, prise directement (sans Python) : celle de cette puce, sinon l'universelle
+INDEX=$(curl -fsSL --retry 3 https://pypi.org/simple/sherpa-onnx-core/)
+LIEN=""
+for motif in "macosx_[0-9_]*_${PUCE}\.whl" "macosx_[0-9_]*_universal2\.whl"; do
+  LIEN=$(echo "$INDEX" | grep -oE "href=\"[^\"]*sherpa_onnx_core-2\.0\.4-py3-none-$motif[^\"]*\"" | head -1 | sed -e 's/^href="//' -e 's/"$//')
+  [ -n "$LIEN" ] && break
+done
+[ -n "$LIEN" ] || { echo "roue sherpa-onnx-core 2.0.4 introuvable pour $PUCE"; exit 1; }
+case "$LIEN" in http*) ;; *) LIEN="https://pypi.org${LIEN}" ;; esac
+NOMROUE=$(basename "${LIEN%%#*}")
+curl -fsSL --retry 3 -o "$ROUE/$NOMROUE" "${LIEN%%#*}"
+ATTENDU="${LIEN##*#sha256=}"
+[ "$ATTENDU" = "$LIEN" ] || echo "$ATTENDU  $ROUE/$NOMROUE" | shasum -a 256 -c --status || { echo "roue sherpa altérée"; exit 1; }
+( cd "$ROUE" && unzip -qo "./$NOMROUE" )
 cp "$ROUE/sherpa_onnx/lib/libsherpa-onnx-c-api.dylib" "$ROUE/sherpa_onnx/lib/libonnxruntime.dylib" "$FW/"
 
 echo "== Moteur Swift : réseau privé en bibliothèque liée"
@@ -90,7 +79,7 @@ swiftc -O -target "$PUCE-apple-macos$MINOS" -module-name Orso -o "$APP/Contents/
   -Xlinker -framework -Xlinker CoreFoundation -Xlinker -framework -Xlinker Security -Xlinker -lresolv \
   "$ICI"/mac/*.swift "$ICI"/moteur/Sources/OrsoMoteur/*.swift "$ICI"/moteur/Sources/OrsoMoteur/*/*.swift
 otool -L "$APP/Contents/MacOS/Orso" | grep -E "sherpa|onnx|@rpath"
-mkdir -p "$R/web"; cp "$ICI/app/page.html" "$ICI/app/mac.html" "$R/web/" 2>/dev/null || true
+mkdir -p "$R/web"; cp "$ICI/app/page.html" "$ICI/app/mac.html" "$R/web/"      # pages servies par le moteur (iPhone, réglages)
 rm -rf "$ROUE" "$RL"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__MINOS__/$MINOS/g" "$ICI/mac/Info.plist" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
@@ -104,8 +93,11 @@ done
 iconutil -c icns "$IS" -o "$R/Orso.icns"; rm -rf "$IS"
 cp "$ICI/mac/barre.png" "$ICI/mac/barre@2x.png" "$R/"      # icône de la barre des menus (1x et Retina)
 
-echo "== Test de démarrage du moteur"
-PYTHONDONTWRITEBYTECODE=1 "$PY" "$R/app/pilote_mac.py" --help >/dev/null && echo "moteur ok"
+echo "== Contenu : moteur Swift seul (ni Python, ni moteur Python, ni programme réseau séparé)"
+[ ! -e "$R/python" ] && [ ! -e "$R/app" ] && [ ! -e "$R/orso-reseau" ] || { echo "restes de l'ancien moteur dans l'app"; exit 1; }
+! find "$APP" -name '*.py' -o -name 'python3*' | grep -q . || { echo "fichiers Python dans l'app"; exit 1; }
+[ -s "$R/web/page.html" ] && [ -s "$R/web/mac.html" ] || { echo "pages web absentes"; exit 1; }
+echo "contenu ok"
 
 # Signature : certificat maison s'il est fourni (même signature à chaque version, donc macOS garde les
 # autorisations après une mise à jour), sinon signature ad hoc. Gratuit dans les deux cas.
@@ -129,7 +121,6 @@ else
   echo "== Signature ad hoc (tes amis feront « Ouvrir quand même » une fois)"
 fi
 find "$R" "$APP/Contents/Frameworks" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s "$ID" {} \;
-codesign --force -s "$ID" "$R/orso-reseau" "$R/python/bin/python3.12"
 codesign --force -s "$ID" --identifier app.orso.mac "$APP"
 codesign -dr - "$APP" 2>&1 | tail -1
 codesign --verify --deep --strict "$APP" && echo "signature ok"
