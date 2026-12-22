@@ -184,6 +184,11 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Tests : `swift test` sur Linux, 36 tests dont 25 nouveaux (MacLogiqueTests, EcranTexteTests), 0 échec (2 ignorés : modèles voix absents).
 - Limites : le code macOS (`#if os(macOS)`) n'a pas encore été compilé (pas de Mac ici) ; comportement des événements au pid à vérifier appli par appli ; autorisation « enregistrer l'écran » souvent lue seulement au redémarrage de l'app.
 - Suite : compiler sur Mac Intel et Apple Silicon, corriger, puis brancher `MainsMac` dans l'Agent et l'app.
+### 2026-12-22 — moteur Swift, étape 2 : serveur local HTTP + WebSocket (branche `migr/serveur`)
+- Agent/LLM : Claude (Opus), sous-agent de la migration Swift. Dossier `moteur/Sources/OrsoMoteur/Serveur/` + `moteur/Tests/OrsoMoteurTests/ServeurTests.swift`.
+- Remplace aiohttp sans dépendance ; routes et protocoles portés de `app/pilote_mac.py` (`application`, `Pilote.websocket`, Siri, session, entendu, micro_app, raccourci) et `app/cerveau.py` (`mcp`). Détail : `docs/MIGRATION_SWIFT.md` (étape 2).
+- Tests Linux (`swift test`) : 30 tests serveur (purs + bout en bout sur TCP local), tous verts ; interopérabilité vérifiée avec aiohttp et curl.
+- Reste : implémenter `MoteurServeur` (Agent/) et `Filmeur` (Mac/), compiler/essayer `TransportNetwork.swift` sur un vrai Mac, brancher le réseau Tailscale sur `ServeurOrso.servir(_:locale: false)`. Aucun changement Python.
 
 ### 2026-12-21 — blocages relevés dans les essais vocaux de l'utilisateur (journal)
 - Phrases coupées par une pause (« Sur Netflix, je t'ai demandé… », « …que tu avances sur ») : silence de fin de phrase 0,55 → 0,8 s, et une phrase qui finit en suspens (de, que, sur, je t'ai demandé…) attend 2,5 s la suite puis les deux morceaux sont recollés (`phrase_inachevee`, `finir_phrase`).
