@@ -98,7 +98,7 @@ body.plein.replie #bas>:not(#commande):not(#stop):not(#accord){display:none}body
 <div id="inscr" class="panneau" hidden><p>Mains libres : dis « Orso, … » sans toucher l'iPhone. Il n'obéit alors qu'à ta voix, enregistrée sur le Mac.</p><p id="phrases" hidden></p>
 <div class="rang"><button id="bInscr">Enregistrer ma voix</button><button id="bLibre" aria-pressed="false" disabled>Écoute permanente</button><button id="bOubli" hidden>Effacer ma voix</button></div></div>
 <div id="accueil" class="panneau" hidden><p>1. Touche « Copier le code ». 2. Dans Safari, bouton Partager, puis « Sur l'écran d'accueil ». 3. Ouvre Orso depuis l'icône. S'il demande le code, colle-le.</p><div class="rang"><button id="cCode">Copier le code</button></div></div>
-<div id="siri" class="panneau" hidden><p>Un seul bouton, puis « Ajouter le raccourci ». Ensuite, dis simplement <b>« Dis Siri, Orso »</b>, puis ta demande : Siri te lit la réponse.</p><div class="rang"><button id="bSiri">Ajouter Orso à Siri</button></div><p id="siriMsg" class="petit"></p><details><summary>Faire le raccourci à la main</summary><p>Le jeton donne le contrôle du Mac : ne le partage pas.</p><div class="rang"><button id="cAdr">Copier l'adresse</button><button id="cJet">Copier le jeton</button></div></details></div>
+<div id="siri" class="panneau" hidden><p>Un seul bouton, puis « Ajouter le raccourci ». Ensuite, dis simplement <b>« Dis Siri, Orso »</b>, puis ta demande : Siri te lit la réponse.</p><div class="rang"><button id="bSiri">Ajouter Orso à Siri</button></div><p id="siriMsg" class="petit"></p><p><b>IA d'Apple pour le Mac</b> : ton iPhone prête son Apple Intelligence (sur l'appareil) à Orso. Un bouton, puis « Ajouter le raccourci » ; garde ensuite cette page ouverte.</p><div class="rang"><button id="bIA">Ajouter l'IA d'Apple (OrsoIA)</button></div><p id="iaMsg" class="petit"></p><details><summary>Faire le raccourci à la main</summary><p>Le jeton donne le contrôle du Mac : ne le partage pas.</p><div class="rang"><button id="cAdr">Copier l'adresse</button><button id="cJet">Copier le jeton</button></div></details></div>
 </div>
 <script>
 const $=i=>document.getElementById(i);let ws,main=false,accord=null,actif=false,delai=1000,relance=null,agitLe=0;
@@ -130,9 +130,9 @@ function memoire(l){const b=(t,quoi,id)=>{const x=document.createElement('button
 function demanderCode(m){$('info').textContent=m;$('fCode').hidden=false;$('f').hidden=true}
 function connecter(){clearTimeout(relance);if(!jeton)return demanderCode('Scanne le code affiché sur le Mac, ou colle ton code.');
  if(ws&&ws.readyState<2)return;const w=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');w.binaryType='arraybuffer';
- w.onopen=()=>{delai=1000;w.send(JSON.stringify({jeton}));$('fCode').hidden=true;champ();finDecodeur();eveiller();demander()};
+ w.onopen=()=>{delai=1000;w.send(JSON.stringify({jeton}));try{if(localStorage.orsoIA==='1')w.send(JSON.stringify({t:'ia_pret'}))}catch(x){}$('fCode').hidden=true;champ();finDecodeur();eveiller();demander()};
  w.onmessage=m=>{if(typeof m.data!=='string')return image(m.data);
-  const d=JSON.parse(m.data);d.t==='etat'?etat(d):d.t==='souris'?(souris=d,redessiner()):d.t==='cible'?(d.nouveau&&(cibles=[]),cibles.push({...d,t:performance.now()}),agitLe=performance.now(),etatOrbe(),redessiner()):d.t==='presse'?montrerPresse(d.texte):d.t==='voix'?entendu(d):d.t==='elements'?numeros(d.liste):d.t==='memoire'?memoire(d.notes):d.t==='histoire'?($('journal').replaceChildren(),d.lignes.forEach(x=>dire(x.qui,x.texte)),$('dit').textContent='Touche l\'orbe et parle.',$('dit').className=''):dire(d.qui,d.texte)};
+  const d=JSON.parse(m.data);d.t==='ia'?lancerIA():d.t==='etat'?etat(d):d.t==='souris'?(souris=d,redessiner()):d.t==='cible'?(d.nouveau&&(cibles=[]),cibles.push({...d,t:performance.now()}),agitLe=performance.now(),etatOrbe(),redessiner()):d.t==='presse'?montrerPresse(d.texte):d.t==='voix'?entendu(d):d.t==='elements'?numeros(d.liste):d.t==='memoire'?memoire(d.notes):d.t==='histoire'?($('journal').replaceChildren(),d.lignes.forEach(x=>dire(x.qui,x.texte)),$('dit').textContent='Touche l\'orbe et parle.',$('dit').className=''):dire(d.qui,d.texte)};
  w.onclose=e=>{if(w!==ws)return;$('accord').hidden=true;ecoute=false;etatOrbe();if(e.code===4401){jeton='';try{localStorage.removeItem('jeton')}catch(x){}return demanderCode('Code refusé : reprends celui affiché sur le Mac.')}
   $('info').textContent='Mac injoignable, nouvel essai…';relance=setTimeout(connecter,delai);delai=Math.min(delai*2,15000)}}
 $('fCode').onsubmit=e=>{e.preventDefault();jeton=$('code').value.trim().replace(/^.*#/,'').replace(/^Bearer /,'');try{localStorage.jeton=jeton}catch(x){}$('code').value='';connecter()};
@@ -278,6 +278,15 @@ $('bLibre').onclick=async()=>{if(!libre&&!await preparerMicro())return;libre=!li
 $('bOubli').onclick=()=>{libre=false;$('bLibre').setAttribute('aria-pressed',false);env({t:'oublier_voix'})};
 async function copier(b,t){const a=b.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copié'}catch(e){b.textContent='Copie impossible'}setTimeout(()=>b.textContent=a,1500)}
 $('cAdr').onclick=e=>copier(e.target,location.origin+'/siri?voix=1');
+// IA d'Apple : le Mac demande, le raccourci « OrsoIA » lit la demande au Mac et lui rend la réponse (rien dans l'adresse)
+let iaLe=0;function lancerIA(){if(document.visibilityState!=='visible'||Date.now()-iaLe<4000)return;iaLe=Date.now();
+ const retour=encodeURIComponent(location.origin+location.pathname);
+ location.href='shortcuts://x-callback-url/run-shortcut?name=OrsoIA&x-success='+retour+'&x-cancel='+retour+'&x-error='+retour}
+$('bIA').onclick=async e=>{const b=e.target,m=$('iaMsg');b.disabled=true;m.textContent='Le Mac prépare et signe le raccourci OrsoIA…';
+ try{const r=await fetch('/raccourci-ia',{method:'POST',headers:{Authorization:'Bearer '+jeton}});const j=await r.json();
+  if(j.lien){try{localStorage.orsoIA='1'}catch(x){}if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:'ia_pret'}));
+   m.textContent='Dans Raccourcis, touche « Ajouter le raccourci » sans le renommer (OrsoIA).';location.href=j.lien}else m.textContent=j.erreur||'Échec.'}
+ catch(x){m.textContent='Le Mac ne répond pas.'}b.disabled=false};
 $('bSiri').onclick=async e=>{const b=e.target,m=$('siriMsg');b.disabled=true;m.textContent='Le Mac prépare et signe ton raccourci…';
  try{const r=await fetch('/raccourci',{method:'POST',headers:{Authorization:'Bearer '+jeton}});const j=await r.json();
   if(j.lien){m.textContent='Dans l\'app Raccourcis, touche « Ajouter le raccourci ».';location.href=j.lien}else m.textContent=j.erreur||'Échec.'}

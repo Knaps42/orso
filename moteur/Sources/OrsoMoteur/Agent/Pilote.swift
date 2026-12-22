@@ -16,6 +16,12 @@ import Foundation
 /// Le routeur de cerveaux (dossier Cerveaux/) : choisit l'IA pour une tâche, sous la politique de confidentialité.
 public protocol SourceCerveaux: AnyObject, Sendable {
     func cerveauPour(tache: String) async -> Cerveau?
+    /// « Utilise ChatGPT », « passe au modèle local », « quelle IA utilises-tu ? » : la phrase à dire, ou nil.
+    func commandeCerveau(_ phrase: String) async -> String?
+}
+
+extension SourceCerveaux {
+    public func commandeCerveau(_ phrase: String) async -> String? { nil }
 }
 
 public struct AppliDevant: Sendable, Equatable {
@@ -614,6 +620,10 @@ public actor Pilote: Outils {
             if politique.mode == .localStrict, session?.fournisseurDistant != nil { await fermerConversation() }
             return info
         }
+        if let info = await cerveaux.commandeCerveau(texte) {
+            await fermerConversation()          // la conversation suivante part avec le cerveau choisi
+            return info
+        }
         if Motif(#"(?:orso[ ,]*)?(?:coupe|eteins|ferme|desactive) (?:le |ton )?micro|micro (?:off|coupe)"#).entier(s) {
             _ = FileManager.default.createFile(atPath: dossier.appendingPathComponent("micro_coupe").path, contents: nil)
             ecoute?.fermerSession()
@@ -824,7 +834,7 @@ public actor Pilote: Outils {
             } else if !modeAnalyse && !arrete && ABANDON.trouve(simplifier(texte)) {
                 irritants.noter("abandon", "après un essai (relancé vers d'autres voies) : « \(consigne) » → \(texte)")
                 texte = try await cerveau.tour([.texte("[Système] Ne rends pas la main après un seul échec : essaie au moins deux autres voies "
-                    + "(vraie souris pour glisser, lien direct, raccourci clavier, menu de l'appli). Si tu dois vraiment t'arrêter, dis précisément "
+                    + "(glisser par l'appli elle-même, lien direct, raccourci clavier, menu de l'appli). Si tu dois vraiment t'arrêter, dis précisément "
                     + "ce qui bloque et ce que l'utilisateur peut faire.")], outils: self, surTexte: { _ in })
             }
             enTour = false

@@ -7,6 +7,13 @@ public final class ClientTelephone: @unchecked Sendable, Hashable {
     public let id = UUID()
     public let ws: ConnexionWebSocket
     let images = FluxImages()
+    private let v = NSLock()
+    private var _iaApple = false
+    /// La page de ce téléphone a le raccourci « OrsoIA » (IA d'Apple) : {"t":"ia_pret"}.
+    public var iaApple: Bool {
+        get { v.withLock { _iaApple } }
+        set { v.withLock { _iaApple = newValue } }
+    }
 
     init(ws: ConnexionWebSocket) { self.ws = ws }
 
@@ -29,6 +36,18 @@ public actor Telephones {
     public func regardent() async -> Bool {
         for c in clients.values where await c.images.pret { return true }
         return false
+    }
+
+    /// Téléphones prêts pour l'IA d'Apple (page ouverte, raccourci installé).
+    public var prets: Int { clients.values.filter(\.iaApple).count }
+
+    /// Demande aux téléphones prêts de lancer le raccourci « OrsoIA » (aucun texte dans ce message).
+    /// Rend le nombre de téléphones prévenus.
+    public func lancerIA() async -> Int {
+        let liste = clients.values.filter(\.iaApple)
+        var n = 0
+        for c in liste where (try? await c.envoyer(["t": "ia"])) != nil { n += 1 }
+        return n
     }
 
     func ajouter(_ c: ClientTelephone) { clients[c.id] = c }
@@ -192,6 +211,8 @@ extension ServeurOrso {
             try await moteur.micro(client, oui: d["oui"] == .booleen(true), direct: vrai(d["direct"]))
         case "inscrire":
             await moteur.inscrireVoix(client)
+        case "ia_pret":         // la page a le raccourci « OrsoIA » : ce téléphone peut prêter l'IA d'Apple
+            client.iaApple = d["oui"] != .booleen(false)
         case "oublier_voix":
             try await moteur.oublierVoix()
         case "memoire":

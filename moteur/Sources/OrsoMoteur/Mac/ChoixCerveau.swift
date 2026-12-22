@@ -50,25 +50,23 @@ public func enregistrerOrdre(_ ordre: [String], dossier: URL) throws {
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path)
 }
 
-/// Choix par l'ordre de préférence du routeur.
+/// Choix par le routeur (même mécanisme que la commande vocale « utilise ChatGPT ») : le menu et la voix sont d'accord.
 public final class ChoixParRouteur: ChoixDeCerveau, @unchecked Sendable {
     let routeur: RouteurCerveaux
     let dossier: URL
     public init(routeur: RouteurCerveaux, dossier: URL) { self.routeur = routeur; self.dossier = dossier }
 
     public func cerveaux() async -> [CerveauPropose] {
+        let lignes = await routeur.liste()
         let etats = await routeur.etat()
-        let actuel = cerveauActuel(ordre: await routeur.ordre, etats: etats)
-        return etats.map { CerveauPropose(identifiant: $0.identifiant, nom: $0.nom, destinataire: $0.destinataire,
-                                          disponible: $0.disponible, actuel: $0.identifiant == actuel) }
+        let auto = cerveauActuel(ordre: await routeur.ordre, etats: etats)
+        let actuel = lignes.first(where: \.choisi)?.id ?? auto
+        return lignes.map { CerveauPropose(identifiant: $0.id, nom: $0.nom, destinataire: $0.destinataire,
+                                           disponible: $0.disponible, actuel: $0.id == actuel) }
     }
 
     public func choisir(_ identifiant: String) async -> String? {
-        let etats = await routeur.etat()
-        guard let e = etats.first(where: { $0.identifiant == identifiant }) else { return nil }
-        let o = ordreApresChoix(identifiant, ordre: await routeur.ordre)
-        await routeur.changerOrdre(o)
-        try? enregistrerOrdre(o, dossier: dossier)
-        return e.nom
+        guard await routeur.liste().contains(where: { $0.id == identifiant }) else { return nil }
+        return await routeur.choisirCerveau(identifiant)
     }
 }

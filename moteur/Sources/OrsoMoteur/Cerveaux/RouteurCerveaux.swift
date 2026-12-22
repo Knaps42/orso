@@ -57,6 +57,18 @@ public struct EtatCerveau: Sendable, Equatable {
     public var disponible: Bool
 }
 
+/// Une ligne du menu « Cerveau » de l'app.
+public struct LigneCerveau: Sendable, Equatable {
+    public var id: String
+    public var nom: String
+    public var disponible: Bool
+    /// Pourquoi il n'est pas utilisable (vide s'il l'est) ; « choisi par toi » n'y figure pas.
+    public var raison: String
+    public var choisi: Bool
+    /// Où partent les données : « reste sur le Mac », « ton iPhone » ou le fournisseur.
+    public var destinataire: String
+}
+
 public actor RouteurCerveaux {
     var entrees: [EntreeRouteur]
     var ordre: [String]
@@ -66,12 +78,21 @@ public actor RouteurCerveaux {
     /// Vrai quand l'appelant (le Pilote d'Agent/) obtient lui-même l'accord de l'utilisateur avant chaque
     /// tour : un « accord requis » n'écarte alors pas le cerveau. Un refus l'écarte toujours.
     let confirmationParAppelant: Bool
+    /// Cerveau choisi par l'utilisateur (voix ou menu) ; nil = choix automatique.
+    public private(set) var choisi: String?
+    /// Enregistre le choix (cerveaux.json).
+    let surChoix: (@Sendable (String?) -> Void)?
+    /// Cerveaux détectés mais pas activables tels quels (clé d'API présente sans activation…), pour le menu.
+    var inactifs: [LigneCerveau]
+    private var dernierRepliAnnonce: String?
 
     public init(_ entrees: [EntreeRouteur], ordre: [String] = [], politique: PolitiqueDonnees = PolitiqueLocaleStricte(),
                 demanderAccord: (@Sendable (String) async -> Bool)? = nil, annoncer: (@Sendable (String) -> Void)? = nil,
-                confirmationParAppelant: Bool = false) {
+                confirmationParAppelant: Bool = false, choisi: String? = nil, surChoix: (@Sendable (String?) -> Void)? = nil,
+                inactifs: [LigneCerveau] = []) {
         self.entrees = entrees; self.ordre = ordre; self.politique = politique
         self.demanderAccord = demanderAccord; self.annoncer = annoncer; self.confirmationParAppelant = confirmationParAppelant
+        self.choisi = choisi; self.surChoix = surChoix; self.inactifs = inactifs
     }
 
     public func changerOrdre(_ o: [String]) { ordre = o }
@@ -79,11 +100,15 @@ public actor RouteurCerveaux {
 
     func classement(_ b: BesoinTache) -> [EntreeRouteur] {
         func rang(_ e: EntreeRouteur) -> [Int] {
-            let pref = ordre.firstIndex(of: e.cerveau.identifiant) ?? Int.max / 2
+            let id = e.cerveau.identifiant
+            let elu = id == choisi ? 0 : 1
+            let pref = ordre.firstIndex(of: id) ?? Int.max / 2
             let distant = e.cerveau.fournisseurDistant == nil ? 0 : 1
             let longue = (!b.courte && !e.tachesLongues) ? 1 : 0
-            return b.courte ? [pref, distant, e.vitesse.rawValue, e.cout.rawValue]
-                            : [pref, longue, distant, e.cout.rawValue, e.vitesse.rawValue]
+            // tâche courte (intention, résumé, reformulation, réponse brève) : le petit modèle local d'abord
+            let petit = (b.courte && e.tachesLongues) ? 1 : 0
+            return b.courte ? [elu, pref, distant, petit, e.vitesse.rawValue, e.cout.rawValue]
+                            : [elu, pref, longue, distant, e.cout.rawValue, e.vitesse.rawValue]
         }
         return entrees.enumerated().sorted { a, c in
             let (ra, rc) = (rang(a.element), rang(c.element))
@@ -93,14 +118,24 @@ public actor RouteurCerveaux {
 
     public func choisir(_ b: BesoinTache) async throws -> ChoixCerveau {
         var ecartes: [String] = []
+        var retenus: [Cerveau] = []
+        var premier: (EntreeRouteur, Bool)?
         for e in classement(b) {
             let c = e.cerveau
             if b.images && !c.prend_images { ecartes.append("\(c.nomAffiche) : ne lit pas les images"); continue }
             let niveaux = b.niveaux.union(b.images ? [.d3] : [])
             let d = await politique.decider(DemandeDonnees(fournisseur: c.fournisseurDistant, niveaux: niveaux,
                                                            finalite: "choix du cerveau", tache: b.tache))
-            if case .refuser(let r) = d { ecartes.append("\(c.nomAffiche) : \(r)"); continue }
-            guard await c.disponible() else { ecartes.append("\(c.nomAffiche) : indisponible"); continue }
+            if case .refuser(let r) = d { if premier == nil { ecartes.append("\(c.nomAffiche) : \(r)") }; continue }
+            if premier != nil {
+                // remplaçant possible en cas d'échec : sondé seulement au moment du repli
+                if case .confirmer = d {} else {
+                    retenus.append(CerveauGarde(c, politique: politique, tache: b.tache, demanderAccord: demanderAccord,
+                                                confirmationParAppelant: confirmationParAppelant))
+                }
+                continue
+            }
+            guard await c.disponible() else { ecartes.append("\(c.nomAffiche) : \(await raisonDe(c) ?? "indisponible")"); continue }
             var accorde: Set<NiveauDonnees> = []
             if case .confirmer(let r) = d, !confirmationParAppelant {
                 guard let demander = demanderAccord, await demander("\(r) (\(c.nomAffiche))") else {
@@ -108,15 +143,26 @@ public actor RouteurCerveaux {
                 }
                 accorde = niveaux
             }
-            let repli = !ecartes.isEmpty
-            if repli, c.fournisseurDistant != nil {
-                annoncer?("J'utilise \(c.nomAffiche) : les cerveaux préférés ne sont pas utilisables pour cette tâche.")
-            }
-            let garde = CerveauGarde(c, politique: politique, tache: b.tache, demanderAccord: demanderAccord,
-                                     accordeDejaPour: accorde, confirmationParAppelant: confirmationParAppelant)
-            return ChoixCerveau(cerveau: garde, repli: repli, ecartes: ecartes)
+            premier = (e, !ecartes.isEmpty)
+            retenus.append(CerveauGarde(c, politique: politique, tache: b.tache, demanderAccord: demanderAccord,
+                                        accordeDejaPour: accorde, confirmationParAppelant: confirmationParAppelant))
         }
-        throw ErreurCerveau(.indisponible, "Aucun cerveau utilisable pour cette tâche. " + ecartes.joined(separator: " ; ") + ".")
+        guard let (e, repli) = premier else {
+            throw ErreurCerveau(.indisponible, "Aucun cerveau utilisable pour cette tâche. " + ecartes.joined(separator: " ; ") + ".")
+        }
+        let c = e.cerveau
+        if let elu = choisi, elu != c.identifiant, let nomElu = entrees.first(where: { $0.cerveau.identifiant == elu })?.cerveau.nomAffiche {
+            let cle = elu + ">" + c.identifiant
+            if dernierRepliAnnonce != cle {
+                dernierRepliAnnonce = cle
+                let pourquoi = ecartes.first { $0.hasPrefix(nomElu) }.map { String($0.dropFirst(nomElu.count + 3)) } ?? "indisponible"
+                annoncer?("\(nomElu) n'est pas utilisable (\(pourquoi)) : j'utilise \(c.nomAffiche).")
+            }
+        } else if repli, c.fournisseurDistant != nil {
+            annoncer?("J'utilise \(c.nomAffiche) : les cerveaux préférés ne sont pas utilisables pour cette tâche.")
+        }
+        let cerveau = CerveauAvecRepli(retenus, politique: politique, tache: b.tache, annoncer: annoncer)
+        return ChoixCerveau(cerveau: cerveau, repli: repli, ecartes: ecartes)
     }
 
     /// Même forme que `SourceCerveaux.cerveauPour(tache:)` d'Agent/ (le Pilote obtient lui-même les accords).
@@ -125,19 +171,111 @@ public actor RouteurCerveaux {
         return try? await choisir(BesoinTache(niveaux: [.d1, .d2], courte: courte)).cerveau
     }
 
-    /// Pour les réglages : chaque cerveau, son vrai destinataire, la décision de la politique, sa disponibilité.
-    /// Un cerveau refusé par la politique n'est pas sondé.
-    public func etat() async -> [EtatCerveau] {
-        var r: [EtatCerveau] = []
+    /// Texte court sans outils (intention, résumé, reformulation) par une IA LOCALE seulement : modèle d'Apple
+    /// du Mac, puis iPhone (sur l'appareil), puis modèle local. nil si aucune : l'appelant fait sans IA.
+    public func texteLocal(_ consigne: String, instructions: String = "Réponds en français, très brièvement.") async -> String? {
+        for e in classement(BesoinTache(courte: true)) where e.cerveau.fournisseurDistant == nil {
+            let c = e.cerveau
+            guard await c.disponible() else { continue }
+            if let a = c as? CerveauApple, let r = try? await a.texteCourt(consigne, instructions: instructions) { return r }
+            if c is CerveauApple { continue }
+            if let r = try? await c.tour([.texte(instructions + "\n\n" + consigne)], outils: OutilsVides(), surTexte: { _ in }) {
+                await c.fermer()
+                return r
+            }
+        }
+        return nil
+    }
+
+    // MARK: menu et choix
+
+    /// Tous les cerveaux connus, pour le menu de l'app. Un cerveau refusé par la politique n'est pas sondé.
+    public func liste() async -> [LigneCerveau] {
+        var r: [LigneCerveau] = []
         for e in entrees {
             let c = e.cerveau
             let d = await politique.decider(DemandeDonnees(fournisseur: c.fournisseurDistant, niveaux: [.d1, .d2], finalite: "état"))
-            let dispo: Bool
-            if case .refuser = d { dispo = false } else { dispo = await c.disponible() }
-            r.append(EtatCerveau(identifiant: c.identifiant, nom: c.nomAffiche,
-                                 destinataire: c.fournisseurDistant.map { "envoyé à \($0)" } ?? "reste sur le Mac",
-                                 autorise: d.raison, disponible: dispo))
+            var raison = ""
+            if case .refuser(let m) = d { raison = "Confidentialité : " + m }
+            else if let m = await raisonDe(c) { raison = m }
+            let dest = c.fournisseurDistant.map { "envoyé à \(nomDestinataire($0))" }
+                ?? (c.identifiant == "iphone-apple" ? "ton iPhone (sur l'appareil)" : "reste sur le Mac")
+            r.append(LigneCerveau(id: c.identifiant, nom: c.nomAffiche, disponible: raison.isEmpty, raison: raison,
+                                  choisi: c.identifiant == choisi, destinataire: dest))
         }
-        return r
+        return r + inactifs
     }
+
+    /// Pour les réglages (ancienne forme, gardée).
+    public func etat() async -> [EtatCerveau] {
+        await liste().filter { l in entrees.contains { $0.cerveau.identifiant == l.id } }.map {
+            EtatCerveau(identifiant: $0.id, nom: $0.nom, destinataire: $0.destinataire, autorise: $0.raison.isEmpty ? "autorisé" : $0.raison,
+                        disponible: $0.disponible)
+        }
+    }
+
+    /// Choix depuis le menu ou la voix ; nil = automatique. Enregistré (cerveaux.json). Rend la phrase à dire.
+    @discardableResult
+    public func choisirCerveau(_ id: String?) async -> String {
+        guard let id else {
+            choisi = nil
+            dernierRepliAnnonce = nil
+            surChoix?(nil)
+            return "D'accord : je choisis moi-même l'IA selon la tâche (local d'abord)."
+        }
+        guard let e = entrees.first(where: { $0.cerveau.identifiant == id }) else {
+            if let l = inactifs.first(where: { $0.id == id }) { return "\(l.nom) n'est pas utilisable : \(l.raison)" }
+            return "Je ne connais pas ce cerveau."
+        }
+        choisi = id
+        dernierRepliAnnonce = nil
+        surChoix?(id)
+        let c = e.cerveau
+        var phrase = "C'est noté : j'utilise \(c.nomAffiche)"
+        let d = await politique.decider(DemandeDonnees(fournisseur: c.fournisseurDistant, niveaux: [.d1, .d2], finalite: "choix"))
+        switch d {
+        case .refuser(let m): phrase += ". Mais pour l'instant : \(m) ; dis « autorise \(c.fournisseurDistant.map(nomDestinataire) ?? c.nomAffiche) » ou change de mode."
+        case .confirmer: phrase += " (je te demanderai ton accord avant d'envoyer)."
+        case .autoriser:
+            if let m = await raisonDe(c) { phrase += ". Attention : \(m) En attendant, je prends le suivant." } else { phrase += "." }
+        }
+        return phrase
+    }
+
+    /// « Utilise ChatGPT », « passe au modèle local », « quelle IA utilises-tu ? » : rend la phrase à dire,
+    /// ou nil si ce n'est pas une commande de choix.
+    public func commandeCerveau(_ phrase: String) async -> String? {
+        guard let cmd = CommandeCerveau.analyser(phrase) else { return nil }
+        switch cmd {
+        case .automatique:
+            return await choisirCerveau(nil)
+        case .lequel:
+            if let id = choisi, let e = entrees.first(where: { $0.cerveau.identifiant == id }) {
+                return "J'utilise \(e.cerveau.nomAffiche), choisi par toi. Dis « choix automatique » pour me laisser choisir."
+            }
+            let dispo = await liste().filter(\.disponible).map(\.nom)
+            return dispo.isEmpty ? "Aucune IA n'est utilisable pour l'instant : je fais les commandes locales."
+                : "Je choisis selon la tâche, local d'abord. Disponibles : " + dispo.joined(separator: ", ") + "."
+        case .choisir(let f):
+            let famille = classement(BesoinTache()).filter { FamilleCerveau.de($0.cerveau.identifiant) == f }
+            guard !famille.isEmpty else {
+                if let l = inactifs.first(where: { FamilleCerveau.de($0.id) == f }) { return "\(l.nom) : \(l.raison)" }
+                return "Je n'ai pas \(f.nomParle) sur ce Mac : \(f.conseil)."
+            }
+            var cible = famille[0]
+            for e in famille where await raisonDe(e.cerveau) == nil { cible = e; break }
+            return await choisirCerveau(cible.cerveau.identifiant)
+        }
+    }
+}
+
+func nomDestinataire(_ f: String) -> String {
+    ["anthropic": "Anthropic", "openai": "OpenAI", "google": "Google", "grok": "xAI", "mistral": "Mistral", "deepseek": "DeepSeek",
+     "groq": "Groq", "openrouter": "OpenRouter", "apple-pcc": "Apple (Private Cloud Compute)"][f] ?? f
+}
+
+/// Aucun outil (textes courts).
+final class OutilsVides: Outils, @unchecked Sendable {
+    let definitions: [DefinitionOutil] = []
+    func appeler(_ nom: String, argumentsJSON: String) async throws -> [Bloc] { [.texte("Aucun outil ici.")] }
 }

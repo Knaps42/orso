@@ -28,16 +28,23 @@ permissions:
 jobs:
   tests:
     if: ${{ !inputs.verifier_swift }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Installer le client HTTP
-        run: python -m pip install aiohttp
-      - name: Tests unitaires multi-cerveaux
-        run: python -m unittest discover -s tests -v
+      - name: Tests du moteur Swift (Linux)
+        # informatif (les tests passent avant chaque envoi) : un raté ici ne doit pas bloquer ni envoyer d'e-mail
+        continue-on-error: true
+        run: |
+          curl -fsSL https://download.swift.org/swift-6.0.3-release/ubuntu2404/swift-6.0.3-RELEASE/swift-6.0.3-RELEASE-ubuntu24.04.tar.gz | tar xz -C "$RUNNER_TEMP"
+          python -m pip download -q sherpa-onnx-core==2.0.4 --no-deps --only-binary=:all: -d "$RUNNER_TEMP/roue" \
+            --platform manylinux2014_x86_64 --python-version 3.12
+          mkdir -p "$RUNNER_TEMP/sherpa" && unzip -qo "$RUNNER_TEMP"/roue/*.whl -d "$RUNNER_TEMP/sherpa"
+          export PATH="$RUNNER_TEMP/swift-6.0.3-RELEASE-ubuntu24.04/usr/bin:$PATH"
+          export SHERPA_LIB="$RUNNER_TEMP/sherpa/sherpa_onnx/lib" LD_LIBRARY_PATH="$RUNNER_TEMP/sherpa/sherpa_onnx/lib"
+          cd moteur && swift build && swift test
   mac:
     needs: tests
     if: ${{ !inputs.verifier_swift }}
@@ -46,7 +53,9 @@ jobs:
       matrix:
         include:
           - { runner: macos-15-intel, puce: x86_64, minos: "13.0" }
-          - { runner: macos-15,       puce: arm64,  minos: "14.0" }
+          # Apple Silicon compilé sur la machine Intel (Xcode cible arm64) : plus d'attente de machine arm64,
+          # qui faisait annuler le travail et finir la construction en échec.
+          - { runner: macos-15-intel, puce: arm64,  minos: "14.0" }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +77,7 @@ jobs:
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/* ]] || V="0.$GITHUB_RUN_NUMBER"
           bash scripts/construire.sh ${{ matrix.puce }} "$V" ${{ matrix.minos }}
       - name: Recette (lancement, moteur, fermeture sans orphelins)
+        if: matrix.puce == 'x86_64'
         env:
           ORSO_LEGER: ${{ inputs.leger && '1' || '' }}
         run: bash scripts/recette.sh
@@ -98,7 +108,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-15-intel, puce: x86_64, plateforme: macosx_13_0_x86_64 }
-          - { runner: macos-15,       puce: arm64,  plateforme: macosx_14_0_arm64 }
+          - { runner: macos-15-intel, puce: arm64,  plateforme: macosx_14_0_arm64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -126,6 +136,7 @@ jobs:
           [ -f sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt ] || (curl -fsSL $B/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 | tar xj)
       - name: Paquet du moteur (swift build + swift test)
         id: paquet
+        if: matrix.puce == 'x86_64'
         continue-on-error: true
         env:
           SHERPA_LIB: ${{ runner.temp }}/sherpa/sherpa_onnx/lib

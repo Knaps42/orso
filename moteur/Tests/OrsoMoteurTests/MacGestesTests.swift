@@ -71,13 +71,15 @@ final class MacGestesTests: XCTestCase {
         XCTAssertEqual(liste.filter(\.actuel).map(\.identifiant), ["ollama:qwen"])           // Local strict : Claude grisé
         XCTAssertEqual(liste[0].titre, "claude-code (indisponible)")
         let nom = await choix.choisir("lmstudio:x")
-        XCTAssertEqual(nom, "lmstudio:x")
+        XCTAssertEqual(nom.map { $0.contains("lmstudio:x") }, true)
         liste = await choix.cerveaux()
         XCTAssertEqual(liste.filter(\.actuel).map(\.identifiant), ["lmstudio:x"])
         let nom2 = await choix.choisir("inconnu")
         XCTAssertNil(nom2)
         let j = try JSONSerialization.jsonObject(with: Data(contentsOf: d.appendingPathComponent("cerveaux.json"))) as! [String: Any]
-        XCTAssertEqual(j["ordre"] as? [String], ["lmstudio:x", "claude-code"])
+        XCTAssertEqual(j["ordre"] as? [String], ["claude-code"])     // l'ordre n'est plus touché : le choix passe par « choisi »
+        let choisi = await r.choisi
+        XCTAssertEqual(choisi, "lmstudio:x")
         XCTAssertEqual(j["apple"] as? Bool, false)
         XCTAssertEqual(j["plafond_usd"] as? Double, 5)
         // le routeur choisit bien celui-là pour une tâche

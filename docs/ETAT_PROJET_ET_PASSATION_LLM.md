@@ -203,6 +203,16 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Remplace aiohttp sans dépendance ; routes et protocoles portés de `app/pilote_mac.py` (`application`, `Pilote.websocket`, Siri, session, entendu, micro_app, raccourci) et `app/cerveau.py` (`mcp`). Détail : `docs/MIGRATION_SWIFT.md` (étape 2).
 - Tests Linux (`swift test`) : 30 tests serveur (purs + bout en bout sur TCP local), tous verts ; interopérabilité vérifiée avec aiohttp et curl.
 - Reste : implémenter `MoteurServeur` (Agent/) et `Filmeur` (Mac/), compiler/essayer `TransportNetwork.swift` sur un vrai Mac, brancher le réseau Tailscale sur `ServeurOrso.servir(_:locale: false)`. Aucun changement Python.
+### 2026-12-22 — cerveaux : Apple, IA d'Apple par l'iPhone, choix du cerveau (branche `migr/cerveaux`)
+
+- Fusion de `origin/feat/moteur-swift`, puis : Apple.swift aligné sur l'API FoundationModels actuelle (formes à
+  fermeture), cerveau « IA d'Apple (iPhone) » par la page iPhone et un raccourci « OrsoIA » signé par le Mac
+  (routes `/raccourci-ia`, `/ia/demande`, `/ia/reponse`, message `ia_pret`/`ia`), choix du cerveau à la voix et
+  par le menu (`MoteurOrso.listeCerveaux/choisirCerveau`, `cerveaux.json` « choisi »), repli automatique annoncé.
+- Tests : `swift test` → 194 tests, 0 échec (2 sautés : sons absents). Nouveaux : `CerveauxChoixTests`, `IPhoneIAServeurTests`.
+- Non vérifié : compilation FoundationModels (SDK macOS 26 absent), raccourci OrsoIA sur un vrai iPhone, menu dans mac/main.swift (non branché).
+- Détails et recette iPhone : `docs/CERVEAUX_SWIFT.md`.
+
 ### 2026-12-22 — moteur Swift : tous les cerveaux (branche `migr/cerveaux`)
 
 - Objectif : cerveaux IA du moteur Swift derrière `Cerveau`, routeur sous politique de confidentialité.
