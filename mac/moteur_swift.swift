@@ -50,6 +50,9 @@ extension Orso {
                            ressources: res.appendingPathComponent("web"), bulle: VoyantBulle(bulle: bulle),
                            jeton: jetonMoteur(), version: version)
         moteurSwift = m
+        NotificationCenter.default.addObserver(forName: Notification.Name("OrsoRelancer"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.relancerApp() }
+        }
         Task {
             do { try await m.demarrer() } catch {
                 await MainActor.run {

@@ -115,8 +115,10 @@ final class SondesMac: SondesAssistant, @unchecked Sendable {
     }
 
     func relancer() {
-        // code 76 : l'app se relance entière (comme le moteur Python)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { exit(76) }
+        // le moteur vit dans l'app : c'est l'app qui se relance entière (elle écoute cette notification)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NotificationCenter.default.post(name: Notification.Name("OrsoRelancer"), object: nil)
+        }
     }
 }
 

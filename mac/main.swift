@@ -411,7 +411,11 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     @objc func redemarrer() {
-        if avecMoteurSwift { relancerApp(); return }
+        if avecMoteurSwift {
+            try? FileManager.default.removeItem(at: support.appendingPathComponent("relance"))     // demandé : pas de délai de garde
+            relancerApp()
+            return
+        }
         chutes = []
         chutesReseau = []
         if moteur?.isRunning == true {

@@ -13,7 +13,7 @@ codesign --verify --deep --strict /Applications/Orso.app || echc "signature"
 lancer() {
   open -a /Applications/Orso.app || echc "ouverture"
   for i in $(seq 1 60); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mac || true)
+    code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mac || true)
     [ "$code" = "200" ] && { echo "moteur prêt en ${i} s"; return 0; }
     sleep 1
   done
@@ -31,7 +31,7 @@ if [ "${ORSO_LEGER:-}" != 1 ]; then
 echo "== 1b. Reconnaissance vocale livrée et micro de l'app accepté"
 J=$(cat "$HOME/.pilote-mac/jeton")
 ok=""; for i in $(seq 1 30); do
-  curl -s -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat | grep -q '"voix": *true' && { ok=1; echo "reconnaissance prête en ${i} s"; break; }
+  curl -s --max-time 5 -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat | grep -q '"voix": *true' && { ok=1; echo "reconnaissance prête en ${i} s"; break; }
   sleep 1
 done
 [ -n "$ok" ] || echc "reconnaissance vocale absente"
@@ -74,6 +74,27 @@ echo "== 4b. Version posée sur le disque pendant que l'ancienne tourne : le mot
 ORSO_APP=1 ORSO_VERSION_APP=0.0-ancienne /Applications/Orso.app/Contents/Resources/python/bin/python3 \
   /Applications/Orso.app/Contents/Resources/app/pilote_mac.py --discret >/dev/null 2>&1; c=$?
 [ "$c" = 76 ] || echc "le moteur n'a pas demandé la relance (code $c au lieu de 76)"
+
+echo "== 6. Nouveau moteur Swift (tout dans l'app) — informatif pendant la migration, ne bloque pas la publication"
+swift_ko() { echo "MOTEUR SWIFT : ÉCHEC ($*)"; tail -30 "$HOME/.pilote-mac/journal.log" 2>/dev/null; }
+touch "$HOME/.pilote-mac/moteur_swift"
+open -a /Applications/Orso.app
+pret=""; for i in $(seq 1 60); do
+  [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/mac || true)" = 200 ] && { pret=1; echo "moteur Swift prêt en ${i} s"; break; }
+  sleep 1
+done
+if [ -z "$pret" ]; then swift_ko "ne répond pas après 60 s"; else
+  pgrep -f "Orso.app/Contents/Resources/python" >/dev/null && swift_ko "Python tourne encore"
+  pgrep -x orso-reseau >/dev/null && swift_ko "programme réseau séparé encore lancé"
+  J=$(cat "$HOME/.pilote-mac/jeton")
+  E=$(curl -s --max-time 5 -H "Authorization: Bearer $J" http://127.0.0.1:8765/mac/etat)
+  echo "$E" | grep -q '"claude_installe"' && echo "moteur Swift : /mac/etat ok" || swift_ko "/mac/etat : $E"
+  echo "processus d'Orso :"; pgrep -fl "/Applications/Orso.app/" || true
+fi
+osascript -e 'quit app id "app.orso.mac"' || true
+sleep 6
+[ -z "$(restes)" ] || { restes; swift_ko "processus restés après Quitter"; pkill -9 -f "/Applications/Orso.app/" || true; }
+rm -f "$HOME/.pilote-mac/moteur_swift"
 
 echo "== 5. Aucun reste de l'ancienne version"
 [ ! -e "$HOME/Library/LaunchAgents/com.pilote-mac.gardien.plist" ] || echc "ancien lanceur présent"

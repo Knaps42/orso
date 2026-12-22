@@ -94,7 +94,7 @@ public final class MicroMac: @unchecked Sendable {
 
     /// Coupe vraiment le micro (tap retiré, moteur audio arrêté) : plus aucun son n'est capté.
     public func arreter() {
-        guard Thread.isMainThread else { DispatchQueue.main.sync { self.arreter() }; return }
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.arreter() }; return }     // jamais sync : l'app peut attendre l'arrêt du moteur sur le fil principal
         guard enMarche else { return }
         enMarche = false
         if let o = observateur { NotificationCenter.default.removeObserver(o) }
