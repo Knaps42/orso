@@ -15,7 +15,7 @@ public final class Oreille {
     public static let SEUIL_COURT: Float = 0.42    // phrases plus courtes
     public static let PHRASES_APPRISES = 4
 
-    public enum Evenement: Equatable {
+    public enum Evenement: Equatable, Sendable {
         case ordre(texte: String, sur: Bool, nomme: Bool)
         case presence                  // « Orso ? » tout seul
         case stop
@@ -23,7 +23,8 @@ public final class Oreille {
         case autre                     // une autre voix que la tienne, jamais transcrite
         case enSuspens(String)         // phrase inachevée : on attend la suite
         /// Transcription provisoire pendant que tu parles (jamais une phrase finale) : sert à commencer tôt.
-        case partiel(String)
+        /// `fiable` : le provisoire nomme « Orso » ou la voix est reconnue comme la tienne (empreinte).
+        case partiel(String, fiable: Bool = false)
         case voixApprise
         case finSession
     }
@@ -47,6 +48,9 @@ public final class Oreille {
     var refusNommes = 0
     /// Une empreinte vocale périmée vient d'être oubliée (pour le journal des irritants).
     public var surRepliVoix: (() -> Void)?
+    /// Ce que le micro entend est-il l'écho d'Orso (ce qu'il vient de dire) ? Branché sur `Pilote.echo`.
+    /// Appelé sur la file de l'oreille : doit être sûr entre fils (EchoOrso l'est).
+    public var estEcho: ((String) -> Bool)?
     // transcription en direct (pendant que tu parles)
     public static let PAS_PARTIEL = 0.7            // secondes de son entre deux transcriptions provisoires
     public static let PARTIEL_MAX = 15.0           // au-delà, le début est connu : plus de transcription provisoire
@@ -57,6 +61,7 @@ public final class Oreille {
     var pasPartiel = Oreille.PAS_PARTIEL
     var derniereParoleT: TimeInterval = 0
     public private(set) var dernierTextePartiel = ""
+    var partielSur = false                         // la voix de la phrase en cours a déjà été reconnue
 
     public init(modeles: URL, dossier: URL, nom: String = "Orso") {
         self.modeles = modeles
@@ -117,6 +122,7 @@ public final class Oreille {
             debutParole = parle ? fin - 3200 : nil
             dernierPartiel = fin
             dernierTextePartiel = ""
+            partielSur = false
         }
         for seg in segs {
             // le détecteur réagit avec retard : on reprend 0,35 s avant et 0,2 s après
@@ -126,7 +132,7 @@ public final class Oreille {
             evts += phrase(x, duree: Double(seg.echantillons.count) / 16000)
         }
         if segs.isEmpty, parle { evts += partiel(fin) }
-        if !parle && segs.isEmpty && debutParole != nil && attention.horloge() - derniereParoleT > 1.5 { debutParole = nil }
+        if !parle && segs.isEmpty && debutParole != nil && attention.horloge() - derniereParoleT > 1.5 { debutParole = nil; partielSur = false }
         if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !vad.parleEnCe {
             enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
             evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme))
@@ -155,14 +161,25 @@ public final class Oreille {
         pasPartiel = max(Oreille.PAS_PARTIEL, 1.5 * derniereMesure.calcul)
         guard !texte.isEmpty, lisible(texte), texte != dernierTextePartiel else { return [] }
         dernierTextePartiel = texte
+        if estEcho?(texte) == true { return [] }       // Orso s'entend parler : rien à commencer
         var t = texte
+        var nomme = enAttente?.nomme ?? false
         if let (k, _) = attention.couper(texte) {
+            nomme = true
             t = texte.split(separator: " ").dropFirst(k).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
         } else if !(attention.enSession || ORDI.debut(simple(texte))) {
             return []
         }
+        // sans le nom, une action n'est commencée en avance que si c'est ta voix (une vidéo ne lance rien)
+        if !nomme, !partielSur, let p = profil {
+            let x = Array(passe[a...])
+            let e = empreinte(x)
+            if !e.isEmpty {
+                partielSur = ressemblance(e, p) >= (Double(x.count) / 16000 >= 1.2 ? Oreille.SEUIL : Oreille.SEUIL_COURT)
+            }
+        }
         if let p = enAttente { t = p.texte + " " + t }
-        return t.isEmpty ? [] : [.partiel(t)]
+        return t.isEmpty ? [] : [.partiel(t, fiable: nomme || partielSur)]
     }
 
     func phrase(_ x: [Float], duree: Double) -> [Evenement] {
@@ -175,6 +192,8 @@ public final class Oreille {
             }
         }
         let texte = transcrire(x)
+        // l'écho d'Orso : jeté ici, AVANT tout recollage avec une phrase en suspens (qui reste en attente)
+        if !texte.isEmpty, estEcho?(texte) == true { return [.ignore("(écho) " + texte)] }
         if let n = note, duree >= 1.2, n < Oreille.SEUIL {
             // voix qui ne ressemble pas à l'empreinte : on ne la jette plus en silence. Si elle appelle Orso par son
             // nom, c'est toi (l'empreinte est périmée : micro ou pièce différents) → acceptée, et l'empreinte est
@@ -193,7 +212,7 @@ public final class Oreille {
         if ARRETS.contains(simple(texte)) || estArret(texte) { return [.stop] }
         guard lisible(texte) else { return [] }
         let sureDeVoix = note.map { $0 >= (duree >= 1.2 ? Oreille.SEUIL : Oreille.SEUIL_COURT) } ?? false
-        let avis = attention.analyser(texte, voixSure: sureDeVoix)
+        let avis = attention.analyser(texte, voixSure: sureDeVoix, voixConnue: profil != nil)
         if avis.finSession { enAttente = nil; return [.finSession] }
         guard avis.pourMoi else { return [.ignore(texte)] }
         var evts: [Evenement] = []

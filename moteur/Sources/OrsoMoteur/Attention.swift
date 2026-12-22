@@ -8,7 +8,10 @@ import Foundation
 /// - conversation ouverte : TOUTE phrase passe, sans nom ni formule de commande, et prolonge la
 ///   conversation. L'empreinte vocale ne filtre plus les phrases ; elle sert seulement à rendre un
 ///   « oui » sûr et à écarter une autre voix quand ta voix est connue (voir Oreille).
-/// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après.
+/// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après ;
+/// - une fois ta voix apprise (`voixConnue`), seule une phrase de ta voix reconnue (`voixSure`) ou qui nomme
+///   « Orso » PROLONGE la conversation : une vidéo ou une autre personne qui parle dans la pièce passe encore
+///   pendant la conversation, mais ne la garde plus ouverte 15 min de plus.
 public final class Attention {
     /// La conversation reste ouverte 15 min après le dernier échange (3 min avant : trop court, il fallait redire « Orso »).
     public static let SESSION: TimeInterval = 900
@@ -69,7 +72,9 @@ public final class Attention {
 
     /// `voixSure` : la voix reconnue est la tienne. Alors une phrase qui s'adresse à un assistant passe SANS
     /// « Orso » et ouvre la conversation (comme Skydive) ; une autre voix ou une phrase qui ne lui parle pas reste ignorée.
-    public func analyser(_ texte: String, voixSure: Bool = false) -> Avis {
+    public func analyser(_ texte: String, voixSure: Bool = false, voixConnue: Bool = false) -> Avis {
+        // sans empreinte apprise, on ne peut pas savoir qui parle : toute phrase pour Orso prolonge (comme avant)
+        let prolonge = voixSure || !voixConnue
         let brut = texte.trimmingCharacters(in: .whitespacesAndNewlines)
         let s = simple(brut)
         let net = brut.trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
@@ -112,7 +117,7 @@ public final class Attention {
             return Avis(pourMoi: false, phrase: net, nomme: false)
         }
         if enSession && !s.isEmpty {
-            ouvrirSession()
+            if prolonge { ouvrirSession() }
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }
         if voixSure && (Attention.ADRESSEE.debut(s) || (brut.hasSuffix("?") && !TIERS.debut(s))) {
@@ -120,7 +125,7 @@ public final class Attention {
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }
         if ORDI.debut(s) && s.split(separator: " ").count <= 60 {
-            ouvrirSession()
+            if prolonge { ouvrirSession() }
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }
         return Avis(pourMoi: false, phrase: "", nomme: false)
