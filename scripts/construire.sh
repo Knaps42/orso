@@ -77,6 +77,11 @@ ROUE="$SORTIE/roue-sherpa"; rm -rf "$ROUE"; mkdir -p "$ROUE"
 ( cd "$ROUE" && unzip -qo ./*.whl )
 cp "$ROUE/sherpa_onnx/lib/libsherpa-onnx-c-api.dylib" "$ROUE/sherpa_onnx/lib/libonnxruntime.dylib" "$FW/"
 
+echo "== Voix d'Orso (Piper UPMC) : espeak-ng 1.52.0, programme séparé pour les phonèmes (GPL v3, agrégation)"
+# compilé depuis les sources officielles (empreinte vérifiée), universel puis réduit à $PUCE ; données fr + en.
+# Le modèle de voix lui-même (≈ 77 Mo) est téléchargé par l'app au premier lancement.
+bash "$ICI/scripts/espeak.sh" "$R/espeak" "$PUCE" "$MINOS"
+
 echo "== Moteur Swift : réseau privé en bibliothèque liée"
 RL="$SORTIE/reseau-lib"; mkdir -p "$RL"
 ( cd "$ICI/reseau" && CGO_ENABLED=1 GOOS=darwin GOARCH=$GA CC="clang -arch $PUCE -mmacosx-version-min=$MINOS" \
@@ -129,7 +134,7 @@ else
   echo "== Signature ad hoc (tes amis feront « Ouvrir quand même » une fois)"
 fi
 find "$R" "$APP/Contents/Frameworks" -type f \( -name '*.so' -o -name '*.dylib' \) -exec codesign --force -s "$ID" {} \;
-codesign --force -s "$ID" "$R/orso-reseau" "$R/python/bin/python3.12"
+codesign --force -s "$ID" "$R/orso-reseau" "$R/python/bin/python3.12" "$R/espeak/espeak-ng"
 codesign --force -s "$ID" --identifier app.orso.mac "$APP"
 codesign -dr - "$APP" 2>&1 | tail -1
 codesign --verify --deep --strict "$APP" && echo "signature ok"

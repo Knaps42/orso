@@ -46,3 +46,18 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 - Images vers le téléphone : contrôle de flux de `video.py` porté (`FluxImages` : zone, niveaux réseau, confirmations, en-tête
   `>BI4H`) ; l'encodage (H.264 PyAV ou JPEG) est derrière le protocole `Filmeur`, **à écrire** (VideoToolbox / ImageIO sur Mac).
 - Essai d'interopérabilité fait avec un vrai client aiohttp 3.14 et curl (WebSocket, 4401, images, MCP en flux).
+
+## Voix d'Orso : Piper fr_FR UPMC (locuteur 0), à la place de la voix robotique
+- `moteur/Sources/OrsoMoteur/Voix/` : `Phonemiseur.swift` (texte nettoyé → propositions → espeak-ng en programme séparé →
+  IPA NFD, même convention que piper_tts 1.9.2, vérifiée mot à mot dans les tests), `SynthesePiper.swift` (sherpa-onnx 2.0.4,
+  `SherpaOnnxGenerationConfig.phoneme_codepoints`, annulable), `VoixPiper.swift` (phrase par phrase, première phrase jouée
+  dès qu'elle est prête, `taire` immédiat, reconnaissance de l'écho d'Orso), `VoixOrso.swift` (macOS : AVAudioEngine,
+  repli sur `VoixMac` si le modèle ou espeak-ng manque ; `~/.pilote-mac/voix_moteur.txt` = « mac » force la voix du Mac).
+- `Voyant` a deux nouvelles méthodes avec implémentation par défaut : `taire()` (stop, arrêt) et `interrompre(par:)`
+  (l'utilisateur reprend la parole ; ignoré si c'est l'écho d'Orso).
+- espeak-ng 1.52.0 : `scripts/espeak.sh` (sources officielles, sha256 vérifié, CMake sans audio, universel puis `lipo -thin`,
+  données fr + en ≈ 0,9 Mo, licence GPL livrée à côté) ; `construire.sh` le pose dans `Contents/Resources/espeak` et le signe.
+- Modèle (≈ 77 Mo, sha256 vérifié, identique à la release officielle `tts-models`) téléchargé au premier lancement dans
+  `~/.pilote-mac/modeles/vits-piper-fr_FR-upmc-medium` ; la voix du Mac parle en attendant.
+- Essais Linux : 3 phrases synthétisées par le code Swift, réécoutées par Parakeet (81 à 100 % des mots), timbre CAM++
+  0,93 avec l'extrait UPMC choisi (0,19 Tom, 0,27 Siwis) ; premier son prêt en ≈ 0,2 s.

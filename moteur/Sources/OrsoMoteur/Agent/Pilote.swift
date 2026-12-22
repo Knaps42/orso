@@ -433,6 +433,7 @@ public actor Pilote: Outils {
     // MARK: arrêt
 
     public func arreter(_ raison: String = "Arrêté.") async {
+        voyant.taire()                       // la voix se coupe tout de suite, avant le reste
         suite.removeAll()
         arrete = true
         mains.arretUrgence()

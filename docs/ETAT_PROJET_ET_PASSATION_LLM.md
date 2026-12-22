@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — voix Piper UPMC à la place de la voix robotique (branche `migr/serveur`)
+- Agent/LLM : Claude (Opus), sous-agent de la migration Swift. Détail : `docs/MIGRATION_SWIFT.md` (section « Voix d'Orso »).
+- Nouveaux : `moteur/Sources/OrsoMoteur/Voix/*`, `scripts/espeak.sh`, `moteur/Tests/OrsoMoteurTests/VoixPiperTests.swift` ;
+  modifiés : `Contrats.swift` (Voyant.taire / interrompre), `Agent/Pilote.swift`, `Agent/PiloteVoix.swift`,
+  `Agent/PasserelleServeur.swift`, `Lancement/MoteurOrso.swift`, `Lancement/ModelesVoix.swift`, `scripts/construire.sh`.
+- Tests : `swift test` 192 tests, 0 échec (2 ignorés, préexistants). Rien de compilé sur macOS ici : `VoixOrso.swift`
+  (AVAudioEngine) et l'étape espeak de `construire.sh` sont à vérifier sur un vrai Mac.
+
 ### 2026-12-22 — moteur Swift, étape 3 : pilotage du Mac (branche `migr/mac`)
 - Objectif : porter `pilote_mac.py` (Machine, accessibilité, applis, captures) et `ecran.py` en Swift dans `moteur/Sources/OrsoMoteur/Mac/`, avec `MainsMac: Mains`, curseur d'Orso, voix `VoixMac`. Détail : `docs/PILOTAGE_MAC_SWIFT.md`.
 - Décisions : Orso ne prend plus la souris (accessibilité → événements au pid → souris globale en dernier recours, remise en place) ; un curseur irisé par tâche ; pas de fenêtre ramenée devant si l'utilisateur est en plein écran ; Terminal n'est plus privé ; nouvelles étapes `choisir`, `augmenter`, `diminuer`, `valider`.

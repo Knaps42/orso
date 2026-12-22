@@ -113,6 +113,33 @@ public enum ModelesVoix {
         (PARAKEET + ".tar.bz2", "asr-models/" + PARAKEET + ".tar.bz2", "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"),
     ]
 
+    /// Voix d'Orso choisie par l'utilisateur : Piper fr_FR UPMC (locuteur 0, « jessica »), ≈ 77 Mo,
+    /// téléchargée au premier lancement depuis les modèles officiels de sherpa-onnx (empreinte vérifiée).
+    public static let PIPER = "vits-piper-fr_FR-upmc-medium"
+    public static let LISTE_PIPER: [(nom: String, adresse: String, empreinte: String)] = [
+        (PIPER + ".tar.bz2", "tts-models/" + PIPER + ".tar.bz2", "e9830a331a16f6cc5ef3116a287065e015d3495c3f56b974889a266da7f89a7f"),
+    ]
+
+    /// Dossier du modèle Piper s'il est complet (dans l'app, sinon téléchargé), nil sinon.
+    public static func piper(livres: URL, telecharges: URL) -> URL? {
+        for d in [livres, telecharges] {
+            let m = d.appendingPathComponent(PIPER)
+            let fm = FileManager.default
+            if fm.fileExists(atPath: m.appendingPathComponent("tokens.txt").path),
+               fm.fileExists(atPath: m.appendingPathComponent("fr_FR-upmc-medium.onnx").path) { return m }
+        }
+        return nil
+    }
+
+    /// Télécharge la voix Piper si elle manque ; retire les données espeak du paquet (Orso livre les siennes).
+    public static func installerPiper(dans d: URL, telechargeur: Telechargeur = TelechargeurURLSession(),
+                                      avance: @Sendable (String) -> Void = { _ in }) async throws -> URL {
+        try await installer(dans: d, liste: LISTE_PIPER, telechargeur: telechargeur, avance: avance)
+        let m = d.appendingPathComponent(PIPER)
+        try? FileManager.default.removeItem(at: m.appendingPathComponent("espeak-ng-data"))
+        return m
+    }
+
     /// Les modèles livrés dans l'app s'ils sont complets, sinon ceux téléchargés dans `telecharges`.
     public static func dossier(livres: URL, telecharges: URL) -> URL {
         Oreille.installes(livres) ? livres : telecharges

@@ -18,6 +18,7 @@ extension Pilote {
         switch e {
         case .ordre(let texte, let sur, _):
             paroleLe = .distantPast
+            voyant.interrompre(par: texte)       // tu reprends la parole : Orso se tait (sauf son propre écho)
             journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "ordre entendu : \(texte.prefix(200))" : "ordre entendu (\(texte.count) caractères)")
             let s = simplifier(texte)
             let oui = OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5
@@ -34,6 +35,7 @@ extension Pilote {
                 await instruction(texte, parVoix: true)
             }
         case .stop:
+            voyant.taire()
             await arreter()
         case .presence:
             signaler()                           // l'orbe seule dit qu'il écoute
