@@ -23,7 +23,9 @@ final class EtatBulle: ObservableObject {
     @Published var vivant = ""             // texte de la carte d'état (vide = carte cachée)
     @Published var cartes: [Carte] = []
     @Published var niveau: CGFloat = 0
-    var visible: Bool { !vivant.isEmpty || !cartes.isEmpty }
+    /// Il écoute (conversation ouverte) : seule l'orbe s'affiche, sans texte.
+    @Published var orbe = false
+    var visible: Bool { orbe || !vivant.isEmpty || !cartes.isEmpty }
 }
 
 private let teintes: [String: Color] = [
@@ -67,12 +69,23 @@ struct VueCarte<Icone: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             icone.frame(width: 22, height: 22)
-            Text(texte)
-                .font(.system(size: taille, weight: poids, design: .rounded))
-                .foregroundColor(couleur)
-                .lineLimit(6)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 340, alignment: .leading)
+            if texte.count > 420 {      // réponse longue : tout le texte, avec défilement
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(texte)
+                        .font(.system(size: taille, weight: poids, design: .rounded))
+                        .foregroundColor(couleur)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 380, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(width: 380, height: 300)
+            } else {
+                Text(texte)
+                    .font(.system(size: taille, weight: poids, design: .rounded))
+                    .foregroundColor(couleur)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 380, alignment: .leading)
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(
@@ -106,7 +119,13 @@ struct VueBulle: View {
     @ObservedObject var e: EtatBulle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .trailing, spacing: 6) {
+            if e.orbe && e.vivant.isEmpty {       // il t'écoute : l'orbe seule, sans un mot
+                Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau)
+                    .scaleEffect(1.6)
+                    .frame(width: 40, height: 40)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
             if !e.vivant.isEmpty {
                 VueCarte(icone: Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau), texte: e.vivant,
                          poids: .semibold)
@@ -124,6 +143,7 @@ struct VueBulle: View {
         .fixedSize(horizontal: true, vertical: true)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: e.cartes)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.vivant)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.orbe)
     }
 }
 
@@ -137,19 +157,23 @@ final class PanneauBulle: NSPanel {
 final class HoteBulle: NSHostingView<VueBulle> {
     var auDoubleClic: (() -> Void)?
     var apresDeplacement: (() -> Void)?
+    var auClic: (() -> Void)?
     private var depart = NSPoint.zero
+    private var bouge = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { auDoubleClic?(); return }
         depart = event.locationInWindow
+        bouge = false
     }
     override func mouseDragged(with event: NSEvent) {
         guard let w = window else { return }
         let p = NSEvent.mouseLocation
+        bouge = true
         w.setFrameOrigin(NSPoint(x: p.x - depart.x, y: p.y - depart.y))
     }
     override func mouseUp(with event: NSEvent) {
-        if event.clickCount < 2 { apresDeplacement?() }
+        if event.clickCount < 2 { bouge ? apresDeplacement?() : auClic?() }   // un simple clic ferme les réponses
     }
 }
 
@@ -182,9 +206,15 @@ final class Bulle: NSObject {
             self?.ajuster(replacer: true)
         }
         hote.apresDeplacement = { [weak self] in self?.deplacee() }
+        hote.auClic = { [weak self] in
+            guard let s = self else { return }
+            s.e.cartes.removeAll()
+            s.derniere = ""
+            s.ajuster()
+        }
         ecouter()
         minuterie = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let s = self, s.panneau.isVisible, !s.e.vivant.isEmpty else { return }
+            guard let s = self, s.panneau.isVisible, s.e.orbe || !s.e.vivant.isEmpty else { return }
             let n = min(1, s.niveauMicro() * 3)
             if abs(n - s.e.niveau) > 0.02 { s.e.niveau = n }
         }
@@ -222,7 +252,7 @@ final class Bulle: NSObject {
     private static func propre(_ t: String) -> String {
         let s = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: "«» \""))
-        return String(s.prefix(400))
+        return String(s.prefix(6000))
     }
 
     func recevoir(_ m: [String: Any]) {
@@ -234,17 +264,22 @@ final class Bulle: NSObject {
             switch nouvel {
             case "repos":
                 e.vivant = ""
+                e.orbe = false
             case "ecoute":
-                // pendant que tu parles : ce qui est compris s'affiche en direct dans la carte d'état
-                e.vivant = texte.isEmpty || texte.hasPrefix("Je t'écoute") || texte.hasPrefix("Oui ?") ? "J'écoute…" : texte
+                // il t'écoute : l'orbe seule (pas de « J'écoute » écrit)
+                e.vivant = ""
+                e.orbe = true
             case "reflechit":
-                // ta phrase devient une carte à part ; ses messages en cours de route restent dans la carte d'état
+                // ta phrase devient une carte à part ; l'orbe (violette) montre qu'il travaille
+                e.orbe = true
                 if sorte == "toi" && !texte.isEmpty { ajouter(.toi, texte) }
-                e.vivant = sorte == "pense" && !texte.isEmpty ? texte : "Je m'en occupe…"
+                e.vivant = sorte == "pense" && !texte.isEmpty ? texte : ""
             case "agit":
+                e.orbe = true
+                e.vivant = ""
                 if !texte.isEmpty { ajouter(.action, texte) }
-                e.vivant = "Je m'en occupe…"
             case "accord":
+                e.orbe = true
                 e.vivant = texte.isEmpty ? "J'attends ton feu vert" : texte
             default:
                 break
@@ -259,18 +294,22 @@ final class Bulle: NSObject {
         ajuster()
     }
 
-    /// Nouvelle carte en bas de la pile ; 3 au plus ; chacune s'efface seule après un temps adapté à sa longueur.
+    /// Une carte par information : ta phrase (brève), ce qu'il fait (une seule carte, mise à jour sur place),
+    /// sa réponse (reste affichée en entier jusqu'à un clic ou ta prochaine phrase).
     private func ajouter(_ sorte: Sorte, _ texte: String) {
         guard texte != derniere else { return }         // pas deux fois la même carte d'affilée
         derniere = texte
+        if sorte == .toi { e.cartes.removeAll { $0.sorte == .reponse || $0.sorte == .systeme } }   // nouvelle demande : on range
+        if sorte == .action { e.cartes.removeAll { $0.sorte == .action } }                       // action remplacée sur place
         let c = Carte(sorte: sorte, texte: texte)
         e.cartes.append(c)
         if e.cartes.count > 3 { e.cartes.removeFirst(e.cartes.count - 3) }
         let duree: Double
         switch sorte {
-        case .toi: duree = 3.5
-        case .action: duree = 3
-        case .reponse, .systeme: duree = min(18, 5 + Double(texte.count) / 16)
+        case .toi: duree = 4
+        case .action: duree = 6
+        case .systeme: duree = min(20, 6 + Double(texte.count) / 14)
+        case .reponse: duree = texte.count > 160 ? 600 : min(30, 8 + Double(texte.count) / 10)   // longue : reste jusqu'au clic
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + duree) { [weak self] in
             guard let s = self else { return }
