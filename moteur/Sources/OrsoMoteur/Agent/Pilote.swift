@@ -336,7 +336,7 @@ public actor Pilote: Outils {
     /// À voix haute quand il t'a parlé à la voix (sauf s'il a dit « tais-toi », retenu d'une fois sur l'autre),
     /// ou toujours s'il l'a demandé. Une longue réponse : seulement le début à voix haute, le reste dans la bulle.
     func parler(_ texte: String) {
-        guard voixToujours || (parVoix && !voixCoupee) || (voixDemandee && parVoix) else { return }
+        guard voixToujours || (parVoix && !voixCoupee) else { return }
         prononcer(Pilote.debutAPrononcer(texte))
     }
 
