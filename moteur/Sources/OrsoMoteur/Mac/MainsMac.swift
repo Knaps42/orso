@@ -437,7 +437,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
     }
 
     public func agirSur(_ etape: EtapeElement, vue _: VueFenetre) async throws -> String {
-        try verifierEtapes([etape])
+        try EcranMac.verifierEtapes([etape])
         defer { derniereAction = maintenant() }
         let texte = etape.texte ?? ""
         switch etape.action {
@@ -458,7 +458,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
     }
 
     /// Agit sur un élément lu en texte : par l'accessibilité d'abord, la souris (envoyée à l'appli) en dernier recours.
-    func agirNoeud(_ n: Noeud, _ action: String, _ texte: String) throws -> String {
+    func agirNoeud(_ n: NoeudMac, _ action: String, _ texte: String) throws -> String {
         try verifier()
         guard let a = cible() else { throw ErreurMac.refus("aucune appli visée") }
         if priveeAppli(a) { throw ErreurMac.prive }
@@ -546,7 +546,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
         }
         let cible = simple(texte)
         let notes = options.map { o -> (Double, AXUIElement) in
-            (ressemblance(cible, simple(AX.nettoyer(AX.texte(AX.lire(o, "AXTitle"))))), o)
+            (ressemblanceBouton(cible, simple(AX.nettoyer(AX.texte(AX.lire(o, "AXTitle"))))), o)
         }.filter { $0.0 > 0 }
         guard let mieux = notes.max(by: { $0.0 < $1.0 }) else {
             _ = try? ev.combinaison(try combinaison("escape"), voie: .pid(a.pid, fenetre: nil))

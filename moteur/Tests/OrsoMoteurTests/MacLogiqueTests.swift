@@ -7,21 +7,21 @@ final class MacLogiqueTests: XCTestCase {
 
     func testRatioCommePython() {
         // valeurs de difflib.SequenceMatcher(None, a, b).ratio()
-        XCTAssertEqual(ratioSequences("abcd", "bcde"), 0.75, accuracy: 1e-9)
-        XCTAssertEqual(ratioSequences("safari", "safarri"), 12.0 / 13.0, accuracy: 1e-9)
-        XCTAssertEqual(ratioSequences("", ""), 1)
-        XCTAssertEqual(ratioSequences("activer", "desactiver"), 14.0 / 17.0, accuracy: 1e-9)
-        XCTAssertEqual(ratioSequences("lecture", "lectures"), 14.0 / 15.0, accuracy: 1e-9)
+        XCTAssertEqual(ressemblanceTexte("abcd", "bcde"), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(ressemblanceTexte("safari", "safarri"), 12.0 / 13.0, accuracy: 1e-9)
+        XCTAssertEqual(ressemblanceTexte("", ""), 1)
+        XCTAssertEqual(ressemblanceTexte("activer", "desactiver"), 14.0 / 17.0, accuracy: 1e-9)
+        XCTAssertEqual(ressemblanceTexte("lecture", "lectures"), 14.0 / 15.0, accuracy: 1e-9)
     }
 
     func testRessemblance() {
-        XCTAssertEqual(ressemblance("lecture", "lecture"), 1)
-        XCTAssertEqual(ressemblance("activer", "desactiver"), 0)               // jamais le contraire
-        XCTAssertEqual(ressemblance("enregistrer", "ne pas enregistrer"), 0)   // négation d'un seul côté
-        XCTAssertEqual(ressemblance("envoyer", "envoyer le message"), 0.95)
-        XCTAssertEqual(ressemblance("lecture", "lectures"), 14.0 / 15.0, accuracy: 1e-9)
-        XCTAssertEqual(ressemblance("lecture", "electure"), 0)                  // début différent
-        XCTAssertEqual(ressemblance("ok", "ok annuler"), 0)                     // cible trop courte pour le mot entier
+        XCTAssertEqual(ressemblanceBouton("lecture", "lecture"), 1)
+        XCTAssertEqual(ressemblanceBouton("activer", "desactiver"), 0)               // jamais le contraire
+        XCTAssertEqual(ressemblanceBouton("enregistrer", "ne pas enregistrer"), 0)   // négation d'un seul côté
+        XCTAssertEqual(ressemblanceBouton("envoyer", "envoyer le message"), 0.95)
+        XCTAssertEqual(ressemblanceBouton("lecture", "lectures"), 14.0 / 15.0, accuracy: 1e-9)
+        XCTAssertEqual(ressemblanceBouton("lecture", "electure"), 0)                  // début différent
+        XCTAssertEqual(ressemblanceBouton("ok", "ok annuler"), 0)                     // cible trop courte pour le mot entier
     }
 
     func testSensible() {
@@ -281,11 +281,11 @@ final class EcranTexteTests: XCTestCase {
         var lecture = LectureFenetre(appli: "Mail", fenetre: "M", bruts: bruts())
         let vue = VueEcran { lecture }
         let avant = try vue.regarder().vue
-        XCTAssertTrue(difference(avant, try vue.photographier().vue).hasPrefix("Rien n'a changé"))
+        XCTAssertTrue(EcranMac.difference(avant, try vue.photographier().vue).hasPrefix("Rien n'a changé"))
         lecture.bruts[5].valeur = "Salut"
         lecture.bruts.append(NoeudBrut(ax: "AXButton", nom: "Joindre", x: 0, y: 200, l: 50, h: 20))
         lecture.bruts.remove(at: 6)
-        let d = difference(avant, try vue.photographier().vue)
+        let d = EcranMac.difference(avant, try vue.photographier().vue)
         XCTAssertEqual(d, """
         Appli : Mail — fenêtre « M »
         Modifié :
@@ -296,11 +296,11 @@ final class EcranTexteTests: XCTestCase {
         [5] bouton « Annuler » (grisé)
         """)
         lecture.appli = "Safari"
-        XCTAssertTrue(difference(avant, try vue.photographier().vue).hasPrefix("Nouvelle vue."))
+        XCTAssertTrue(EcranMac.difference(avant, try vue.photographier().vue).hasPrefix("Nouvelle vue."))
     }
 
     func testPauvreEtPrivee() throws {
-        XCTAssertTrue(estPauvre(appli: "Jeu", elements: []))
+        XCTAssertTrue(EcranMac.estPauvre(appli: "Jeu", elements: []))
         let lecture = LectureFenetre(appli: "Safari", fenetre: "Vidéo", bruts: (0..<6).map {
             NoeudBrut(ax: "AXButton", nom: "b\($0)", x: Double($0) * 30, y: 0, l: 20, h: 20) })
         XCTAssertTrue(try VueEcran { lecture }.regarder().vue.pauvre)          // navigateur sans contenu
@@ -323,18 +323,18 @@ final class EcranTexteTests: XCTestCase {
     }
 
     func testEtapes() {
-        XCTAssertNoThrow(try verifierEtapes([EtapeElement(ref: 3, action: "clic"), EtapeElement(ref: 0, action: "touche", texte: "return")]))
-        XCTAssertThrowsError(try verifierEtapes([]))
-        XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 0, action: "clic")]))
-        XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 1, action: "ecrire")]))
-        XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 1, action: "formater")]))
+        XCTAssertNoThrow(try EcranMac.verifierEtapes([EtapeElement(ref: 3, action: "clic"), EtapeElement(ref: 0, action: "touche", texte: "return")]))
+        XCTAssertThrowsError(try EcranMac.verifierEtapes([]))
+        XCTAssertThrowsError(try EcranMac.verifierEtapes([EtapeElement(ref: 0, action: "clic")]))
+        XCTAssertThrowsError(try EcranMac.verifierEtapes([EtapeElement(ref: 1, action: "ecrire")]))
+        XCTAssertThrowsError(try EcranMac.verifierEtapes([EtapeElement(ref: 1, action: "formater")]))
         // nouvelles actions d'accessibilité (sans souris)
-        XCTAssertNoThrow(try verifierEtapes([EtapeElement(ref: 2, action: "choisir", texte: "France"),
+        XCTAssertNoThrow(try EcranMac.verifierEtapes([EtapeElement(ref: 2, action: "choisir", texte: "France"),
                                              EtapeElement(ref: 3, action: "augmenter"), EtapeElement(ref: 4, action: "valider")]))
-        XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 2, action: "choisir")]))
-        XCTAssertEqual(libelle(EtapeElement(ref: 2, action: "choisir", texte: "France"), nom: "Pays"), "choisir « France » dans « Pays »")
-        XCTAssertEqual(libelle(EtapeElement(ref: 3, action: "ecrire", texte: "bonjour"), nom: "Objet"), "écrire « bonjour » dans « Objet »")
-        XCTAssertEqual(libelle(EtapeElement(ref: 3, action: "clic")), "cliquer sur [3]")
+        XCTAssertThrowsError(try EcranMac.verifierEtapes([EtapeElement(ref: 2, action: "choisir")]))
+        XCTAssertEqual(EcranMac.libelle(EtapeElement(ref: 2, action: "choisir", texte: "France"), nom: "Pays"), "choisir « France » dans « Pays »")
+        XCTAssertEqual(EcranMac.libelle(EtapeElement(ref: 3, action: "ecrire", texte: "bonjour"), nom: "Objet"), "écrire « bonjour » dans « Objet »")
+        XCTAssertEqual(EcranMac.libelle(EtapeElement(ref: 3, action: "clic")), "cliquer sur [3]")
     }
 
     func testElementVueDecodeAncienJSON() throws {

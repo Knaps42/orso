@@ -16,6 +16,11 @@ d'accessibilité) et de `app/ecran.py` (lecture texte), plus la voix de synthès
 | `VoixMac.swift` | oui | `AVSpeechSynthesizer`, voix françaises triées (Premium, Améliorée, Thomas/Audrey/Amélie), « change de voix », choix gardé dans `~/.pilote-mac/voix.txt` |
 | `MainsMac.swift` | oui | `MainsMac: Mains` (une instance par tâche) + `obeir` (Siri), `executer` (outil « computer »), `lister`/`cliquerNom`/`confirmerClic`, `volume`, `quitter` |
 
+## Noms partagés avec Agent/ (après fusion)
+`SENSIBLE`, `NEGATION`, `ressemblanceBouton`, `ressemblanceTexte`, `APPLIS`, `SITES`, `appliProche`, `Motif.decouper` sont
+ceux d'`Agent/` (même sens). La lecture d'écran du pilotage est dans `EcranMac` (constantes et fonctions statiques),
+`NoeudMac`, `PhotoMac`, `NoeudBrut`, `LectureFenetre`, `VueEcran` ; Agent/ garde ses `Noeud`/`Photo` à partir de `VueFenetre`.
+
 ## Règles nouvelles
 1. **Pas la souris de l'utilisateur.** Ordre : accessibilité (AXPress, AXShowMenu, AXFocused, AXSelectedText/AXValue,
    AXConfirm, AXIncrement/AXDecrement, AXOpen) → événements `CGEvent.postToPid` à l'appli visée (champ « fenêtre sous le

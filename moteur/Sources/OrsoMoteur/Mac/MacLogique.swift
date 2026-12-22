@@ -1,6 +1,8 @@
 import Foundation
 
 // Logique du pilotage du Mac SANS AppKit : elle compile et se teste sur Linux (MacLogiqueTests).
+// Partagé avec Agent/ (définis là-bas) : SENSIBLE, NEGATION, ressemblanceBouton, ressemblanceTexte,
+// APPLIS, SITES, appliProche, Motif.decouper.
 // Port fidèle de `app/pilote_mac.py` (ressemblance, numérotation, danger, lsappinfo, zones privées,
 // applis proches, touches, description des actions). Le code qui touche macOS est dans les autres
 // fichiers de ce dossier, entre `#if os(macOS)` … `#endif`.
@@ -33,68 +35,8 @@ public enum ErreurMac: Error, Equatable, LocalizedError, Sendable {
 
 // MARK: - Mots sensibles
 
-/// Boutons dont le nom impose une confirmation, même sur ordre direct : mots entiers, pas « Continuer »,
-/// « Pays » ou « Virtuel ». Texte déjà simplifié (`simple`).
-public let SENSIBLE = Motif(#"\b(supprim\w*|effac\w*|envo[iy]\w*|pay(?:er|ez|e|ment|ments)|achet\w*|acheter|achat|paiement|commander|passer (?:la )?commande|"#
-    + #"publi(?:er|ez|cation)|virement\w*|erase|delete\w*|send|buy|purchase|order|pay|submit|soumettre|"#
-    + #"desinstall\w*|uninstall|installer|reinitialis\w*|reset|vider|empty|trash|corbeille|signer|deconnect\w*|log ?out|quitter|quit|"#
-    + #"autoriser|allow|remplacer|replace|ecraser|retirer|remove|partager|share|resili\w*|formater|format|"#
-    + #"transf[eé]rer|transfer|discard|don't save|ne pas enregistrer)\b"#)
-public let NEGATION = Motif(#"\b(ne|pas|non|sans|not|no|don't|dont|never|jamais)\b"#)
-
-/// Vrai si ce nom de bouton engage (envoyer, payer, supprimer…).
+/// Vrai si ce nom de bouton engage (envoyer, payer, supprimer…). `SENSIBLE` vient d'Agent/Vue.swift.
 public func sensible(_ nom: String) -> Bool { SENSIBLE.trouve(simple(nom)) }
-
-// MARK: - Ressemblance (difflib.SequenceMatcher de Python)
-
-/// `difflib.SequenceMatcher(None, a, b).ratio()` (sans l'heuristique « autojunk », sans effet sous 200 caractères).
-public func ratioSequences(_ a: String, _ b: String) -> Double {
-    let x = Array(a.unicodeScalars), y = Array(b.unicodeScalars)
-    let total = x.count + y.count
-    guard total > 0 else { return 1 }
-    var b2j: [Unicode.Scalar: [Int]] = [:]
-    for (j, c) in y.enumerated() { b2j[c, default: []].append(j) }
-
-    func plusLongue(_ alo: Int, _ ahi: Int, _ blo: Int, _ bhi: Int) -> (Int, Int, Int) {
-        var besti = alo, bestj = blo, bestk = 0
-        var j2len: [Int: Int] = [:]
-        if alo < ahi {
-            for i in alo..<ahi {
-                var nouveau: [Int: Int] = [:]
-                for j in b2j[x[i]] ?? [] {
-                    if j < blo { continue }
-                    if j >= bhi { break }
-                    let k = (j2len[j - 1] ?? 0) + 1
-                    nouveau[j] = k
-                    if k > bestk { besti = i - k + 1; bestj = j - k + 1; bestk = k }
-                }
-                j2len = nouveau
-            }
-        }
-        return (besti, bestj, bestk)
-    }
-    var file = [(0, x.count, 0, y.count)]
-    var egaux = 0
-    while let (alo, ahi, blo, bhi) = file.popLast() {
-        let (i, j, k) = plusLongue(alo, ahi, blo, bhi)
-        if k > 0 {
-            egaux += k
-            if alo < i && blo < j { file.append((alo, i, blo, j)) }
-            if i + k < ahi && j + k < bhi { file.append((i + k, ahi, j + k, bhi)) }
-        }
-    }
-    return 2.0 * Double(egaux) / Double(total)
-}
-
-/// 1 = identique. Jamais un contraire : « activer » ne doit pas viser « Désactiver ».
-/// `cible` et `nom` déjà simplifiés.
-public func ressemblance(_ cible: String, _ nom: String) -> Double {
-    if nom == cible { return 1 }
-    if NEGATION.trouve(nom) != NEGATION.trouve(cible) { return 0 }
-    if cible.count > 2, Motif(#"\b"# + NSRegularExpression.escapedPattern(for: cible) + #"\b"#).trouve(nom) { return 0.95 }
-    let note = ratioSequences(cible, nom)
-    return note >= 0.9 && nom.prefix(2) == cible.prefix(2) ? note : 0
-}
 
 // MARK: - Éléments numérotés (« montre les boutons », Siri)
 
@@ -157,7 +99,7 @@ public enum Choix: @unchecked Sendable {
 public func choisirParNom(_ cible: String, dans liste: [ElementNumerote]) -> Choix {
     let c = simple(cible)
     let notes = liste.compactMap { e -> (Double, ElementNumerote)? in
-        let n = ressemblance(c, simple(e.nom))
+        let n = ressemblanceBouton(c, simple(e.nom))
         return n > 0 ? (n, e) : nil
     }
     guard let mieux = notes.map({ $0.0 }).max() else { return .aucun }
@@ -178,44 +120,6 @@ public func analyserLsappinfo(_ texte: String) -> [String: String] {
         apps[bid] = nom
     }
     return apps
-}
-
-/// Noms courants (français) → nom de l'appli sur le Mac.
-public let APPLIS: [String: String] = [
-    "chrome": "Google Chrome", "reglages": "System Settings", "calculette": "Calculator",
-    "calculatrice": "Calculator", "calendrier": "Calendar", "musique": "Music",
-    "rappels": "Reminders", "plans": "Maps", "apercu": "Preview", "aide-memoire": "Stickies",
-    "raccourcis": "Shortcuts", "dictaphone": "VoiceMemos", "moniteur d'activite": "Activity Monitor",
-]
-public let SITES: [String: String] = [
-    "netflix": "https://www.netflix.com", "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com",
-    "google": "https://www.google.com", "prime video": "https://www.primevideo.com", "disney+": "https://www.disneyplus.com",
-    "disney plus": "https://www.disneyplus.com", "twitch": "https://www.twitch.tv", "deezer": "https://www.deezer.com",
-    "spotify": "https://open.spotify.com", "canal+": "https://www.canalplus.com", "molotov": "https://www.molotov.tv",
-    "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "instagram": "https://www.instagram.com",
-    "facebook": "https://www.facebook.com", "linkedin": "https://www.linkedin.com", "x": "https://x.com",
-    "leboncoin": "https://www.leboncoin.fr", "amazon": "https://www.amazon.fr", "google maps": "https://maps.google.com",
-]
-
-/// Clé de prononciation d'un nom d'appli : « sa farée » et « Safari » donnent « safari ».
-func clePrononcee(_ t: String) -> String {
-    var s = Motif("[^a-z0-9]").remplacer(simple(t), par: "")
-    s = s.replacingOccurrences(of: "ph", with: "f").replacingOccurrences(of: "y", with: "i")
-    s = Motif("ee+|er$|ez$").remplacer(s, par: "i")
-    return Motif(#"(.)\1+"#).remplacer(s, par: "$1")
-}
-
-/// Nom d'appli installée qui se prononce presque pareil, ou nil s'il y a un doute.
-public func appliProche(_ nom: String, choix: [String]) -> String? {
-    var noms: [String: String] = [:]
-    for a in choix { noms[a] = a }
-    for (k, v) in APPLIS { noms[k] = v }
-    let c = clePrononcee(nom)
-    let notes = noms.map { (ratioSequences(c, clePrononcee($0.key)), $0.value) }
-        .sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 > $1.1 }
-    guard let premier = notes.first, premier.0 >= 0.8 else { return nil }
-    if notes.dropFirst().contains(where: { $0.0 > premier.0 - 0.06 && $0.1 != premier.1 }) { return nil }
-    return premier.1
 }
 
 /// Ce que désigne la cible d'« ouvrir ».
@@ -508,20 +412,4 @@ public func choisirVoix(_ mot: String, parmi voix: [VoixDispo], actuelle: Int?) 
     if ["masculine", "d'homme", "homme"].contains(s) { s = "thomas" }
     if !s.isEmpty, let i = voix.firstIndex(where: { simple($0.nom).contains(s) }) { return i }
     return ((actuelle ?? -1) + 1) % voix.count
-}
-
-// MARK: - Outils de texte
-
-extension Motif {
-    /// Découpe le texte aux correspondances (`re.split` sans groupes).
-    public func decouper(_ t: String) -> [String] {
-        var morceaux: [String] = [], debut = t.startIndex
-        for m in re.matches(in: t, range: NSRange(t.startIndex..., in: t)) {
-            guard let r = Range(m.range, in: t) else { continue }
-            morceaux.append(String(t[debut..<r.lowerBound]))
-            debut = r.upperBound
-        }
-        morceaux.append(String(t[debut...]))
-        return morceaux
-    }
 }
