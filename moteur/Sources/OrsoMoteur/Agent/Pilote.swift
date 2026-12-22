@@ -138,6 +138,8 @@ public actor Pilote: Outils {
     nonisolated public let recettes: Recettes
     /// Fil de la conversation, résumés et recherche dans l'historique (Souvenirs.swift).
     nonisolated public let souvenirs: Souvenirs
+    /// Anomalies pour l'audit quotidien (Irritants.swift).
+    nonisolated public let irritants: Irritants
     let journal: Journal
 
     // conversation
@@ -162,6 +164,13 @@ public actor Pilote: Outils {
     var modeAnalyse = false              // l'utilisateur demande un avis : aucune modification
     var dernierOutilEchoue = false
     var dernierEtat = ""                 // dernier état annoncé à la bulle (annoncé seulement au changement)
+    // commencer avant la fin de la phrase (PilotePrecoce.swift)
+    var precoce: (ordre: Ordre, clause: String, quand: Date)?
+    var prechauffeLe = Date.distantPast
+    var coupureAnnoncee = false
+    // audit
+    var attenteReaction: Date?
+    var demandesRecentes: [(texte: String, quand: Date)] = []
     var trace: [EtapeRecette] = []
     var rejouable = false
     var suite: [String] = []
@@ -218,6 +227,7 @@ public actor Pilote: Outils {
             sv.nouveauFil()
         }
         souvenirs = sv
+        irritants = Irritants(dossier, horloge: horloge)
         histoire = sv.fil.echanges.map { ($0.qui == "toi" ? "toi" : "claude", $0.texte) }
         if !sv.fil.echanges.isEmpty { derniereActivite = sv.fil.dernier }
     }
@@ -273,6 +283,11 @@ public actor Pilote: Outils {
 
     func dire(_ qui: Qui, _ texte: String, bulle: Bool = true) {
         dits += 1
+        if qui != .toi, let t = attenteReaction {          // première réaction à la demande : mesurée
+            attenteReaction = nil
+            let d = horloge().timeIntervalSince(t)
+            if d > 3 { irritants.noter("latence", String(format: "%.1f s avant la première réaction", d) + (testEnCours ? " (essai)" : "")) }
+        }
         observateur?(qui.rawValue, texte)
         histoire.append((qui.rawValue, texte))
         if histoire.count > 150 { histoire.removeFirst(histoire.count - 150) }
@@ -415,7 +430,10 @@ public actor Pilote: Outils {
             accord = nil
             ecoute?.attendAccord = false
         }
-        if !ok { refusLe = horloge() }
+        if !ok {
+            refusLe = horloge()
+            irritants.noter("refus", "accord refusé ou sans réponse : " + texte)
+        }
         signaler()
         return ok
     }
@@ -479,6 +497,8 @@ public actor Pilote: Outils {
         }
         voixDemandee = QUESTION_ORALE.trouve(s)
         dire(.toi, texte)
+        attenteReaction = horloge()
+        noterCorrection(texte, s)
         if !testEnCours { souvenirs.noter("toi", texte) }
         if let vite = reponseImmediate(s), !actif {
             dire(.claude, vite)              // pas besoin d'une IA pour « tu m'entends ? »
@@ -501,11 +521,22 @@ public actor Pilote: Outils {
         }
         if let a = accord { repondre(a.id, false) }     // un nouvel ordre vaut refus de la question en attente
         let ctx = await contexteLocal()
-        let (ordres, libre) = lireOrdres(texte, ctx)
+        var (ordres, libre) = lireOrdres(texte, ctx)
+        // le début de la phrase a déjà été exécuté pendant que tu parlais : la suite complète la même demande
+        var texteIA = texte
+        if let fait = consommerPrecoce(texte, ctx) {
+            if let i = ordres?.firstIndex(of: fait.ordre) { ordres?.remove(at: i) }
+            if fait.reste.isEmpty || ordres?.isEmpty == true && !libre {
+                if fait.reste.isEmpty { dire(.claude, "C'est ouvert.") }
+                return signaler()
+            }
+            texteIA = texte + "\n\n[Déjà fait pendant que l'utilisateur parlait] \(fait.clause) : c'est fait, ne le refais pas ; "
+                + "continue avec la suite de sa phrase."
+        }
         let cerveau = await cerveauDisponible(texte)
         let permise = iaPermise(cerveau)
         // voie rapide : un ordre simple s'exécute tout de suite, sans IA et sans coût
-        if let o = ordres, !(permise && libre) { return envoyer(.ordres(o)) }
+        if let o = ordres, !o.isEmpty, !(permise && libre) { return envoyer(.ordres(o)) }
         guard let c = cerveau else {
             return dire(.systeme, "Je n'ai aucune IA disponible pour cette demande : aucun cerveau n'est installé ou joignable. "
                         + "Sans IA, je fais les commandes locales (ouvrir une appli ou un site, le son, cliquer sur un bouton…).")
@@ -522,7 +553,7 @@ public actor Pilote: Outils {
                         + "ou « demande-moi avant d'utiliser Claude ».")
         }
         _ = c
-        envoyer(.ia(texte))
+        envoyer(.ia(texteIA))
     }
 
     /// Une phrase dite pendant une tâche : précision envoyée tout de suite au cerveau (jamais jetée).
@@ -627,6 +658,17 @@ public actor Pilote: Outils {
             let debut = accord.map { "J'attends ton accord : " + $0.texte } ?? (actif ? "En cours" : "Terminé")
             return "\(debut). Dernier point : \(fait.prefix(200))"
         }
+        if SIGNALEMENT.trouve(s) {
+            let precedente = histoire.dropLast().last(where: { $0.qui == "toi" })?.texte ?? "(aucune)"
+            let reponse = histoire.last(where: { $0.qui != "toi" })?.texte ?? ""
+            irritants.noter("signalement", "phrase précédente : \(precedente)" + (reponse.isEmpty ? "" : " — réponse d'Orso : \(reponse)"))
+            return "Noté comme problème : il sera examiné dans l'audit quotidien."
+        }
+        // canal d'essai : rien n'est écrit dans la mémoire, les routines ou les procédures
+        if testEnCours,
+           Motif(#"^(?:retiens|souviens|rappelle-toi|n'oublie pas|oublie|apprends|enregistre|garde|supprime la routine|oublie la routine)"#).trouve(s) {
+            return "(essai) rien n'est retenu ni oublié par le canal d'essai."
+        }
         if let m = memoire.gerer(texte) { return m }
         let ctx = await contexteLocal()
         return routines.gerer(texte, ctx) ?? recettes.gerer(texte)
@@ -696,6 +738,7 @@ public actor Pilote: Outils {
                 }
             } catch is Interrompu {
             } catch {
+                irritants.noter("outil_echec", "ordre local : \(error)")
                 dire(.systeme, "Pas fait : \(error)")
             }
             enFile -= 1
@@ -728,7 +771,7 @@ public actor Pilote: Outils {
         let simple0 = simplifier(consigne)
         let continuation = SUITE_COURTE.entier(simple0)
         modeAnalyse = DemandeAvis.estAvis(simple0) || (continuation && !SUITE_ACTION.entier(simple0))
-        souvenirs.noterTache(consigne)
+        if !testEnCours { souvenirs.noterTache(consigne) }
         vueDerniere = nil; vus = [:]
         derniereReponse = ""
         var issue = "arrêtée", reussi = false
@@ -778,6 +821,7 @@ public actor Pilote: Outils {
                     + "complète et structurée : ce qui va, ce qui ne va pas, quoi changer exactement (texte proposé). Ne modifie rien.")],
                     outils: self, surTexte: { _ in })
             } else if !modeAnalyse && !arrete && ABANDON.trouve(simplifier(texte)) {
+                irritants.noter("abandon", "après un essai (relancé vers d'autres voies) : « \(consigne) » → \(texte)")
                 texte = try await cerveau.tour([.texte("[Système] Ne rends pas la main après un seul échec : essaie au moins deux autres voies "
                     + "(vraie souris pour glisser, lien direct, raccourci clavier, menu de l'appli). Si tu dois vraiment t'arrêter, dis précisément "
                     + "ce qui bloque et ce que l'utilisateur peut faire.")], outils: self, surTexte: { _ in })
@@ -792,6 +836,7 @@ public actor Pilote: Outils {
                 ecoute?.ouvrirSession(Attention.SESSION)
             }
             if !testEnCours { souvenirs.noter("orso", texte.isEmpty ? "C'est fait." : texte) }
+            if ABANDON.trouve(simplifier(texte)) { irritants.noter("abandon", "définitif : « \(consigne) » → \(texte)") }
             issue = texte.isEmpty ? "terminée" : texte
             // réussite = une action menée à bout : ni analyse, ni abandon, ni dernier outil en échec
             reussi = !modeAnalyse && !ABANDON.trouve(simplifier(texte)) && !dernierOutilEchoue
@@ -802,6 +847,7 @@ public actor Pilote: Outils {
             enTour = false
             issue = "échec : \(error)"
             if !arrete {
+                irritants.noter("erreur_cerveau", "\(session?.identifiant ?? candidat.identifiant) : \(error)")
                 dire(.systeme, "Arrêt : \(String(describing: error).prefix(400))")
                 if !testEnCours { souvenirs.noter("orso", "Arrêt : " + String(String(describing: error).prefix(200))) }
                 await fermerConversation()       // la conversation repartira avec le contexte de la mémoire locale
@@ -835,11 +881,13 @@ public actor Pilote: Outils {
         if issue == "arrêtée" { precisions.removeAll() }
         politique.oublierTache(id)               // un accord ponctuel ne survit pas à sa tâche
         tacheId = nil
-        memoire.noterTache(consigne, issue: issue)
-        souvenirs.noterTache(nil)
-        souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
+        if !testEnCours {          // le canal d'essai n'écrit rien dans la mémoire ni dans le fil
+            memoire.noterTache(consigne, issue: issue)
+            souvenirs.noterTache(nil)
+            souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
+        }
         modeAnalyse = false
-        if reussi && !corrige && rejouable && !trace.isEmpty && recettes.proposer(consigne, trace) != nil {
+        if reussi && !testEnCours && !corrige && rejouable && !trace.isEmpty && recettes.proposer(consigne, trace) != nil {
             dire(.systeme, "Je peux refaire ça sans IA la prochaine fois : dis « retiens » pour garder la procédure.")
         }
         actif = false

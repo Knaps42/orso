@@ -31,6 +31,7 @@ extension Pilote {
         do {
             dernierOutilEchoue = false
             var r = try await outil(nom, a)
+            if case .texte(let t)? = r.first, t.hasPrefix("BLOQUÉ") { irritants.noter("bloque", "\(nom) : \(t)") }
             if !precisions.isEmpty {         // ce que l'utilisateur vient de préciser, au cas où le cerveau ne l'a pas encore vu
                 r.append(.texte(precisions.map { "[Précision de l'utilisateur] \($0)" }.joined(separator: "\n")))
                 precisions.removeAll()
@@ -40,6 +41,7 @@ extension Pilote {
             rejouable = false            // une méthode qui a trébuché n'est pas apprise
             dernierOutilEchoue = true
             if error is Interrompu { throw ErreurOutil("Arrêté par l'utilisateur.") }
+            irritants.noter("outil_echec", "\(nom) : \(error)")
             throw error
         }
     }
@@ -93,6 +95,7 @@ extension Pilote {
             return [.texte(ok ? "Accord donné." : "Refusé. Ne le fais pas, ni par un autre moyen.")]
         case "se_souvenir":
             let t = texteDe(a["texte"]) ?? ""
+            if testEnCours { return [.texte("(essai) rien n'est retenu par le canal d'essai.")] }
             do {
                 try memoire.ajouter(t, sorte: texteDe(a["sorte"]) == "methode" ? "methode" : "preference", valide: false)
             } catch { return [.texte("Pas retenu : \(error).")] }

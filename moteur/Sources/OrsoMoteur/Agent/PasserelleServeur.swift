@@ -367,7 +367,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         case .stop: return "stop"
         case .ignore: return "ignore"
         case .autre: return "autre"
-        case .enSuspens: return "partiel"
+        case .enSuspens, .partiel: return "partiel"
         case .voixApprise: return "inscription"
         case .finSession: return "fin"
         }
@@ -377,7 +377,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
     static func voixJSON(_ e: Oreille.Evenement) -> ValeurJSON? {
         switch e {
         case .ordre(let t, let sur, _): return ["t": "voix", "quoi": "ordre", "texte": .texte(t), "sur": .booleen(sur)]
-        case .ignore(let t), .enSuspens(let t): return ["t": "voix", "quoi": .texte(nomEvenement(e)), "texte": .texte(t)]
+        case .ignore(let t), .enSuspens(let t), .partiel(let t): return ["t": "voix", "quoi": .texte(nomEvenement(e)), "texte": .texte(t)]
         case .voixApprise: return ["t": "voix", "quoi": "inscription", "fait": 4, "texte": "C'est bon, je reconnais ta voix."]
         case .finSession: return nil
         default: return ["t": "voix", "quoi": .texte(nomEvenement(e))]
