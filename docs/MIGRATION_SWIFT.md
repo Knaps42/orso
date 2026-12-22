@@ -21,7 +21,7 @@ les nouveaux comportements se codent dans `moteur/` (Swift).
 |---|---|---|
 | 1 | Voix : Silero, Parakeet, CAM++ via l'API C ; Attention (« Orso » une seule fois, tout passe en conversation ; tâche en cours = conversation ouverte) ; phrases en suspens recollées ; phrases de 60 s ; empreinte apprise seule | fait, testé sur Linux |
 | 2 | Serveur local HTTP + WebSocket (page iPhone, MCP pour les agents, Siri) | à faire |
-| 3 | Pilotage du Mac (accessibilité, clavier/souris, captures) ; curseur propre à Orso, clics envoyés à l'appli sans bouger la souris de l'utilisateur | à faire |
+| 3 | Pilotage du Mac (accessibilité, clavier/souris, captures) ; curseur propre à Orso, clics envoyés à l'appli sans bouger la souris de l'utilisateur | écrit (branche `migr/mac`) : logique testée sur Linux, code macOS à compiler sur Mac — voir `docs/PILOTAGE_MAC_SWIFT.md` |
 | 4 | Agent : session continue, autonomie, consignes, mémoire, confidentialité, accords, canal d'essai | à faire |
 | 5 | Cerveaux : agents officiels (Claude Code, Codex, Gemini CLI), toutes les API (clés au trousseau), IA locales, Apple Foundation Models (Mac Apple Silicon + macOS 26), Siri sur iPhone | à faire |
 | 6 | Terminal (accord pour supprimer, installer, sudo, publier) | à faire |

@@ -177,6 +177,14 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — moteur Swift, étape 3 : pilotage du Mac (branche `migr/mac`)
+- Objectif : porter `pilote_mac.py` (Machine, accessibilité, applis, captures) et `ecran.py` en Swift dans `moteur/Sources/OrsoMoteur/Mac/`, avec `MainsMac: Mains`, curseur d'Orso, voix `VoixMac`. Détail : `docs/PILOTAGE_MAC_SWIFT.md`.
+- Décisions : Orso ne prend plus la souris (accessibilité → événements au pid → souris globale en dernier recours, remise en place) ; un curseur irisé par tâche ; pas de fenêtre ramenée devant si l'utilisateur est en plein écran ; Terminal n'est plus privé ; nouvelles étapes `choisir`, `augmenter`, `diminuer`, `valider`.
+- Contrats : `ElementVue.focus/secret`, `Mains.danger` (défaut nil), points d'`ActionMac` en points écran.
+- Tests : `swift test` sur Linux, 36 tests dont 25 nouveaux (MacLogiqueTests, EcranTexteTests), 0 échec (2 ignorés : modèles voix absents).
+- Limites : le code macOS (`#if os(macOS)`) n'a pas encore été compilé (pas de Mac ici) ; comportement des événements au pid à vérifier appli par appli ; autorisation « enregistrer l'écran » souvent lue seulement au redémarrage de l'app.
+- Suite : compiler sur Mac Intel et Apple Silicon, corriger, puis brancher `MainsMac` dans l'Agent et l'app.
+
 ### 2026-12-21 — blocages relevés dans les essais vocaux de l'utilisateur (journal)
 - Phrases coupées par une pause (« Sur Netflix, je t'ai demandé… », « …que tu avances sur ») : silence de fin de phrase 0,55 → 0,8 s, et une phrase qui finit en suspens (de, que, sur, je t'ai demandé…) attend 2,5 s la suite puis les deux morceaux sont recollés (`phrase_inachevee`, `finir_phrase`).
 - « Puis lance Netflix » → « introuvable sur ce Mac » : sites connus (`SITES` : Netflix, YouTube, Gmail…) ouverts dans le navigateur ; une appli qui n'existe pas sur le Mac n'est plus un ordre direct mais part à l'IA.

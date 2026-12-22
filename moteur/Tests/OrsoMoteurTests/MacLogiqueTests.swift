@@ -328,6 +328,11 @@ final class EcranTexteTests: XCTestCase {
         XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 0, action: "clic")]))
         XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 1, action: "ecrire")]))
         XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 1, action: "formater")]))
+        // nouvelles actions d'accessibilité (sans souris)
+        XCTAssertNoThrow(try verifierEtapes([EtapeElement(ref: 2, action: "choisir", texte: "France"),
+                                             EtapeElement(ref: 3, action: "augmenter"), EtapeElement(ref: 4, action: "valider")]))
+        XCTAssertThrowsError(try verifierEtapes([EtapeElement(ref: 2, action: "choisir")]))
+        XCTAssertEqual(libelle(EtapeElement(ref: 2, action: "choisir", texte: "France"), nom: "Pays"), "choisir « France » dans « Pays »")
         XCTAssertEqual(libelle(EtapeElement(ref: 3, action: "ecrire", texte: "bonjour"), nom: "Objet"), "écrire « bonjour » dans « Objet »")
         XCTAssertEqual(libelle(EtapeElement(ref: 3, action: "clic")), "cliquer sur [3]")
     }

@@ -24,7 +24,10 @@ public let NUMERO = Motif(#"\b(?:[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}|\d(?:[ -]
 /// Un champ ainsi nommé est traité comme un mot de passe : sa valeur n'est jamais lue, et l'IA n'y écrit pas.
 public let CHAMP_SECRET = Motif(#"(?i)mot de passe|password|passcode|\bcode\b|\bpin\b|\botp\b|cvv|cvc|cryptogramme|\bcarte\b|card|iban|"#
     + #"\bbic\b|expiration|secur|s[ée]curit[ée]"#)
-public let ACTIONS_ETAPES: Set<String> = ["clic", "double_clic", "ecrire", "remplacer", "menu", "touche", "attendre", "defiler"]
+/// « choisir » (option d'une liste), « augmenter »/« diminuer » (AXIncrement/AXDecrement) et « valider »
+/// (AXConfirm) sont nouveaux : ils agissent par l'accessibilité, sans souris.
+public let ACTIONS_ETAPES: Set<String> = ["clic", "double_clic", "ecrire", "remplacer", "menu", "touche", "attendre", "defiler",
+                                          "choisir", "augmenter", "diminuer", "valider"]
 public let SANS_REF: Set<String> = ["touche", "attendre", "defiler"]
 public let MAX_CAR = 7000
 public let NAVIGATEUR = Motif(#"(?i)safari|chrome|brave|firefox|edge|arc|opera|vivaldi|chromium"#)
@@ -309,6 +312,10 @@ public func libelle(_ e: EtapeElement, nom: String? = nil) -> String {
     case "touche": return "touche \(t)"
     case "attendre": return "attendre \(t.isEmpty ? "1" : t) s"
     case "defiler": return "défiler \(t.isEmpty ? "vers le bas" : t)"
+    case "choisir": return "choisir « \(t.prefix(80)) » dans\(n)"
+    case "augmenter": return "augmenter\(n)"
+    case "diminuer": return "diminuer\(n)"
+    case "valider": return "valider\(n)"
     default: return e.action
     }
 }
@@ -320,7 +327,7 @@ public func verifierEtapes(_ etapes: [EtapeElement]) throws {
             throw ErreurMac.refus("étape \(i + 1) : action inconnue (au choix : \(ACTIONS_ETAPES.sorted().joined(separator: ", ")))")
         }
         if !SANS_REF.contains(e.action) && e.ref <= 0 { throw ErreurMac.refus("étape \(i + 1) : il faut la référence [n] de l'élément") }
-        if ["ecrire", "remplacer", "touche"].contains(e.action) && (e.texte ?? "").isEmpty {
+        if ["ecrire", "remplacer", "touche", "choisir"].contains(e.action) && (e.texte ?? "").isEmpty {
             throw ErreurMac.refus("étape \(i + 1) : il faut un texte")
         }
     }
