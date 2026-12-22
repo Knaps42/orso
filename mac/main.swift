@@ -11,6 +11,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var moteur: Process?
     var reseau: Process?
+    var moteurSwift: MoteurOrso?
     // tuyaux gardés ouverts vers les processus enfants : si l'app disparaît (même tuée), ils se ferment et les
     // enfants s'arrêtent d'eux-mêmes. Plus d'orphelins qui bloquent la mise à jour.
     var tuyauMoteur: Pipe?
@@ -81,8 +82,12 @@ final class Orso: NSObject, NSApplicationDelegate {
         reseauReste.waitUntilExit()
         nettoyerAncienPilote()
         oublierAnciennesAutorisations()
-        lancerReseau()
-        lancerMoteur()
+        if avecMoteurSwift {
+            lancerMoteurSwift()        // tout dans l'app : voix, pilotage, serveur, réseau privé
+        } else {
+            lancerReseau()
+            lancerMoteur()
+        }
         bienvenue.etat.relancerApp = { [weak self] in self?.relancerApp() }
         installerRaccourcis()
         // les pop-ups de macOS s'affichent d'elles-mêmes au premier lancement : il n'y a qu'à cliquer « OK »
@@ -94,7 +99,10 @@ final class Orso: NSObject, NSApplicationDelegate {
             Ecoute.demanderAutorisation { _ in }
         }
         // la bulle d'Orso à l'écran (déplaçable), animée par la voix captée
-        bulle.niveauMicro = { [weak self] in CGFloat(self?.ecoute.niveauInstant ?? 0) }
+        bulle.niveauMicro = { [weak self] in
+            guard let s = self else { return 0 }
+            return CGFloat(s.moteurSwift.map { $0.niveauMicro } ?? s.ecoute.niveauInstant)
+        }
         bulle.demarrer()
         // mise à jour automatique (versions signées par le même certificat seulement), jamais au milieu d'une tâche
         maj.auRepos = { [weak self] in self?.bulle.e.etat == "repos" }
@@ -106,11 +114,12 @@ final class Orso: NSObject, NSApplicationDelegate {
             s.bulle.arreter()
             s.moteur?.terminate()
             s.reseau?.terminate()
+            s.arreterMoteurSwift()
         }
         maj.demarrer()
         // la dictée démarre dès que le micro et la reconnaissance vocale sont autorisés, et se relance si elle tombe
         minuterieEcoute = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let s = self, !s.quitte else { return }
+            guard let s = self, !s.quitte, !s.avecMoteurSwift else { return }     // le moteur Swift écoute lui-même
             if s.microCoupe {       // coupé par le menu ou à la voix : le micro est vraiment fermé (plus de point orange)
                 if s.ecoute.enMarche { s.ecoute.arreter() }
                 return
@@ -387,6 +396,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     func envoyerSession(_ quoi: String) {
+        if let m = moteurSwift { m.session(quoi); return }
         guard let j = EtatOrso.jeton(), let url = URL(string: "http://127.0.0.1:8765/session") else { return }
         var r = URLRequest(url: url, timeoutInterval: 10)
         r.httpMethod = "POST"
@@ -401,6 +411,7 @@ final class Orso: NSObject, NSApplicationDelegate {
     }
 
     @objc func redemarrer() {
+        if avecMoteurSwift { relancerApp(); return }
         chutes = []
         chutesReseau = []
         if moteur?.isRunning == true {
@@ -420,6 +431,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         quitte = true
         moteur?.terminate()
         reseau?.terminate()
+        arreterMoteurSwift()
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.createsNewApplicationInstance = true
         let ici = Bundle.main.bundleURL
@@ -438,6 +450,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         bulle.arreter()
         moteur?.terminate()
         reseau?.terminate()
+        arreterMoteurSwift()
         NSApp.terminate(nil)
     }
 
@@ -445,6 +458,7 @@ final class Orso: NSObject, NSApplicationDelegate {
         quitte = true
         moteur?.terminate()
         reseau?.terminate()
+        arreterMoteurSwift()
     }
 
     func alerte(_ texte: String) {
