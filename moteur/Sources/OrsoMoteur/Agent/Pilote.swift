@@ -327,10 +327,43 @@ public actor Pilote: Outils {
         }
     }
 
-    /// À voix haute seulement si la demande était orale ET une question, ou si l'utilisateur l'a demandé.
+    /// À voix haute quand il t'a parlé à la voix (sauf s'il a dit « tais-toi », retenu d'une fois sur l'autre),
+    /// ou toujours s'il l'a demandé. Une longue réponse : seulement le début à voix haute, le reste dans la bulle.
     func parler(_ texte: String) {
-        if (voixDemandee && parVoix) || voixToujours { voyant.dire(texte) }
+        guard voixToujours || (parVoix && !voixCoupee) || (voixDemandee && parVoix) else { return }
+        voyant.dire(Pilote.debutAPrononcer(texte))
     }
+
+    /// Les 2 premières phrases (≤ 320 caractères) d'une longue réponse ; le texte entier s'il est court.
+    static func debutAPrononcer(_ t: String) -> String {
+        let net = t.replacingOccurrences(of: #"(?m)^#+\s*"#, with: "", options: .regularExpression)
+        guard net.count > 320 else { return net }
+        var phrases: [String] = [], cour = ""
+        for c in net {
+            cour.append(c == "\n" ? " " : c)
+            if ".!?".contains(c) || c == "\n" {
+                let p = cour.trimmingCharacters(in: .whitespaces)
+                if p.count > 1 { phrases.append(p) }
+                cour = ""
+                if phrases.count >= 2 { break }
+            }
+        }
+        var d = phrases.joined(separator: " ")
+        if d.count > 320 { d = String(d.prefix(320)) }
+        return d + " Le reste est écrit dans ma bulle."
+    }
+
+    /// « Tais-toi » retenu dans ~/.pilote-mac/voix_coupee (il ne revient pas à chaque relance).
+    var voixCoupee: Bool {
+        get { FileManager.default.fileExists(atPath: dossier.appendingPathComponent("voix_coupee").path) }
+        set {
+            let f = dossier.appendingPathComponent("voix_coupee")
+            if newValue { FileManager.default.createFile(atPath: f.path, contents: Data()) } else { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
+    /// Une remarque sur Orso lui-même (voix, bulle, compréhension…) : notée pour l'audit de la nuit.
+    static let PLAINTE = Motif(#"(?:pop.?up|ta bulle|tes bulles|ta voix|tu parles pas|tu (?:ne )?parles? (?:pas|plus)|tu comprends (?:rien|pas|mal)|t'es (?:nul|lent|bizarre)|tu es (?:nul|lent)|ca marche pas|ca ne marche pas|tu (?:n'as|as) pas fait|c'est moche|c'est nul|bug|tu reagis pas|tu m'entends pas)"#)
 
     /// État de la bulle : accord, agit, écoute (conversation ouverte) ou repos. Annoncé seulement au changement.
     func signaler() {
@@ -495,17 +528,18 @@ public actor Pilote: Outils {
         if !testEnCours { derniereParoleUtilisateur = horloge() }
         let s = simplifier(texte)
         if Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#).entier(s) {
-            voixToujours = true
+            voixToujours = true; voixCoupee = false
             return dire(.systeme, "D'accord, je te réponds à voix haute.")
         }
         if Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#).entier(s) {
-            voixToujours = false
+            voixToujours = false; voixCoupee = true
             return dire(.systeme, "D'accord, je réponds par écrit.")
         }
         voixDemandee = QUESTION_ORALE.trouve(s)
         dire(.toi, texte)
         attenteReaction = horloge()
         noterCorrection(texte, s)
+        if !testEnCours, Pilote.PLAINTE.trouve(s) { irritants.noter("signalement", "remarque sur Orso : " + texte) }
         if !testEnCours { souvenirs.noter("toi", texte) }
         if let vite = reponseImmediate(s), !actif {
             dire(.claude, vite)              // pas besoin d'une IA pour « tu m'entends ? »

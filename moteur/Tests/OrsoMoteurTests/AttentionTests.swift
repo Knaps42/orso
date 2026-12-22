@@ -92,3 +92,25 @@ final class AttentionSansNomTests: XCTestCase {
         XCTAssertTrue(a.analyser("Et mets le son plus fort").pourMoi)   // 10 min après : toujours ouverte
     }
 }
+
+final class BruitDeFondTests: XCTestCase {
+    func testInterjectionsIgnoreesEnConversation() {
+        let a = Attention(nom: "Orso")
+        XCTAssertTrue(a.analyser("Orso, analyse mon profil").pourMoi)
+        XCTAssertFalse(a.analyser("Thank you.").pourMoi)
+        XCTAssertFalse(a.analyser("Wow").pourMoi)
+        XCTAssertTrue(a.analyser("Oui").pourMoi)
+        XCTAssertTrue(a.analyser("Non mais je veux un rapport").pourMoi)
+    }
+    func testDebutAPrononcer() {
+        let long = "# Rapport\nTon profil est bien. Les photos sont bonnes. " + String(repeating: "Détail très long. ", count: 40)
+        let d = Pilote.debutAPrononcer(long)
+        XCTAssertTrue(d.hasPrefix("Rapport"))
+        XCTAssertTrue(d.hasSuffix("bulle."))
+        XCTAssertLessThan(d.count, 400)
+        XCTAssertEqual(Pilote.debutAPrononcer("Safari ouvert."), "Safari ouvert.")
+        XCTAssertTrue(Pilote.PLAINTE.trouve("oh c'est tres moche tes pop-up la"))
+        XCTAssertTrue(Pilote.PLAINTE.trouve("bah deja tu parles pas alors que t'es cense parler"))
+        XCTAssertFalse(Pilote.PLAINTE.trouve("ouvre safari"))
+    }
+}

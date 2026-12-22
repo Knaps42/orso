@@ -266,7 +266,12 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(b.voyant.paroles, ["Il est 14 h 32. Bonne journée !"])
         await b.pilote.instruction("Mets le site de la météo", parVoix: true)
         await b.pilote.attendreRepos()
-        XCTAssertEqual(b.voyant.paroles.count, 1)                          // pas une question : rien à voix haute
+        XCTAssertEqual(b.voyant.paroles.count, 2)                          // il t'a parlé : tu réponds à voix haute (22/12)
+        await b.pilote.instruction("Tais-toi", parVoix: true)
+        c.reponses = ["Fait."]
+        await b.pilote.instruction("Ferme la météo", parVoix: true)
+        await b.pilote.attendreRepos()
+        XCTAssertEqual(b.voyant.paroles.count, 2)                          // « tais-toi » : par écrit
     }
 
     func testDecoupageDesPhrasesPourLaVoix() {

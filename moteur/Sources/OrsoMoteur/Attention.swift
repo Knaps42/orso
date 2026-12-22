@@ -60,6 +60,8 @@ public final class Attention {
         public var finSession = false
     }
 
+    public static let INTERJECTION = Motif(#"(?:thank you(?: so much)?|thanks|thank|yeah|yep|wow|damn|nice|cool|good|great|oh(?: my god)?|oh yeah|ah|haha|hahaha|lol|merci(?: beaucoup)?|trop bien|waouh|ouah|putain|oh putain|mdr|bravo)"#)
+
     /// Une phrase qui s'adresse visiblement à un assistant : demande, question, consigne à la 2ᵉ personne.
     public static let ADRESSEE = Motif(#"^(?:(?:oui|ouais|ok|bon|alors|euh|et|mais|allez)[ ,]+)*(?:est-ce que |dis-moi|dis moi|explique|montre|aide-moi|aide moi|"#
         + #"tu |t'|peux-tu|pourrais-tu|qu'est-ce|c'est quoi|quel |quelle |quels |quelles |comment |pourquoi |combien |ou est|ou sont|quand |"#
@@ -103,6 +105,11 @@ public final class Attention {
                     .trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
                 return Avis(pourMoi: true, phrase: phrase, nomme: true)
             }
+        }
+        // Bruit de fond pendant une conversation (vidéo, autre personne) : une interjection seule ne lui est pas adressée.
+        // (« Thank you » d'une vidéo recevait « De rien ».) « oui », « ok », « non » restent : ils répondent à Orso.
+        if enSession && Attention.INTERJECTION.entier(s) {
+            return Avis(pourMoi: false, phrase: net, nomme: false)
         }
         if enSession && !s.isEmpty {
             ouvrirSession()
