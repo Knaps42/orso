@@ -14,8 +14,23 @@ public struct ElementVue: Codable, Equatable, Sendable {
     public var valeur: String?
     public var cadre: Rectangle       // en points écran
     public var actif: Bool
-    public init(ref: Int, role: String, nom: String, valeur: String? = nil, cadre: Rectangle, actif: Bool = true) {
+    /// Le curseur de saisie est dans cet élément.
+    public var focus: Bool = false
+    /// Champ de mot de passe (ou nommé comme tel) : sa valeur n'est jamais lue, seul l'utilisateur le remplit.
+    public var secret: Bool = false
+    public init(ref: Int, role: String, nom: String, valeur: String? = nil, cadre: Rectangle, actif: Bool = true,
+                focus: Bool = false, secret: Bool = false) {
         self.ref = ref; self.role = role; self.nom = nom; self.valeur = valeur; self.cadre = cadre; self.actif = actif
+        self.focus = focus; self.secret = secret
+    }
+    enum CodingKeys: String, CodingKey { case ref, role, nom, valeur, cadre, actif, focus, secret }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        ref = try c.decode(Int.self, forKey: .ref); role = try c.decode(String.self, forKey: .role)
+        nom = try c.decode(String.self, forKey: .nom); valeur = try c.decodeIfPresent(String.self, forKey: .valeur)
+        cadre = try c.decode(Rectangle.self, forKey: .cadre); actif = try c.decodeIfPresent(Bool.self, forKey: .actif) ?? true
+        focus = try c.decodeIfPresent(Bool.self, forKey: .focus) ?? false
+        secret = try c.decodeIfPresent(Bool.self, forKey: .secret) ?? false
     }
 }
 
@@ -57,6 +72,8 @@ public struct Capture: Sendable {
 }
 
 /// Une action de bas niveau (mêmes noms que l'outil « computer » des agents).
+/// Les points sont en POINTS ÉCRAN (origine en haut à gauche de l'écran principal), comme `ElementVue.cadre` ;
+/// un point lu sur une capture se convertit avec `Capture.versEcran(_:)`.
 public enum ActionMac: Sendable, Equatable {
     case clic(Point, bouton: String = "left", fois: Int = 1, touches: String? = nil)
     case glisser(de: Point, vers: Point)
@@ -91,6 +108,13 @@ public protocol Mains: AnyObject, Sendable {
     /// L'utilisateur touche la souris ou le clavier : Orso lui cède la main.
     var utilisateurActif: Bool { get }
     func arretUrgence()
+    /// Ce que cette action toucherait de sensible (bouton « Supprimer » sous le clic, Entrée dans une boîte
+    /// de dialogue…), ou nil. L'Agent demande alors l'accord de l'utilisateur avant `agir`.
+    func danger(_ action: ActionMac) async -> String?
+}
+
+extension Mains {
+    public func danger(_ action: ActionMac) async -> String? { nil }
 }
 
 /// Ce que le moteur dit ou montre (bulle de l'app, iPhone, voix).
