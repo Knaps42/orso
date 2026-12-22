@@ -255,7 +255,7 @@ public final class Journal: @unchecked Sendable {
         if !FileManager.default.fileExists(atPath: fichier.path) {
             try? FileManager.default.createDirectory(at: fichier.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
-            FileManager.default.createFile(atPath: fichier.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            _ = FileManager.default.createFile(atPath: fichier.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
     }
     public func ecrire(_ ligne: String, niveau: String = "INFO") {

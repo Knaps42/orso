@@ -165,9 +165,13 @@ public actor Pilote: Outils {
     var patience = Pilote.PATIENCE
     var rythme = 1.0                         // pauses entre actions (réduites en test)
     // travail en file (ordres locaux, gestes, tâches IA), un à la fois
-    let file: AsyncStream<Travail>
-    let entree: AsyncStream<Travail>.Continuation
+    let file: AsyncStream<(Int, Travail)>
+    let entree: AsyncStream<(Int, Travail)>.Continuation
     var enFile = 0
+    var numeroTravail = 0, ignorerJusqua = 0       // « stop » : les gestes et ordres encore en file sont jetés
+    // journal en direct (téléphones) : chaque ligne dite, dans l'ordre
+    var observateur: (@Sendable (String, String) -> Void)?
+    public private(set) var dits = 0
     var boucles: [Task<Void, Never>] = []
     // canal d'essai
     var testEnCours = false
@@ -187,7 +191,7 @@ public actor Pilote: Outils {
         routines = Routines(dossier.appendingPathComponent("routines.json"))
         recettes = Recettes(dossier.appendingPathComponent("recettes.json"), horloge: horloge)
         journal = Journal(dossier.appendingPathComponent("journal.log"))
-        (file, entree) = AsyncStream<Travail>.makeStream()
+        (file, entree) = AsyncStream<(Int, Travail)>.makeStream()
     }
 
     nonisolated public var definitions: [DefinitionOutil] { Consignes.outils }
@@ -234,6 +238,8 @@ public actor Pilote: Outils {
     // MARK: affichage
 
     func dire(_ qui: Qui, _ texte: String) {
+        dits += 1
+        observateur?(qui.rawValue, texte)
         histoire.append((qui.rawValue, texte))
         if histoire.count > 150 { histoire.removeFirst(histoire.count - 150) }
         if testEnCours {
@@ -562,12 +568,20 @@ public actor Pilote: Outils {
 
     func envoyer(_ t: Travail) {
         enFile += 1
+        numeroTravail += 1
         signaler()
-        entree.yield(t)
+        entree.yield((numeroTravail, t))
     }
 
+    /// Jette les ordres et gestes encore en file (« stop », Échap).
+    public func viderFile() { ignorerJusqua = numeroTravail }
+
     func boucleTravail() async {
-        for await t in file {
+        for await (n, t) in file {
+            if n <= ignorerJusqua {
+                enFile -= 1
+                continue
+            }
             do {
                 switch t {
                 case .ia(let texte): await commencer(texte)
@@ -608,6 +622,7 @@ public actor Pilote: Outils {
         vueDerniere = nil; vus = [:]
         derniereReponse = ""
         var issue = "arrêtée", reussi = false
+        let debut = horloge()
         signaler()
         do {
             var demande = consigne
@@ -616,7 +631,7 @@ public actor Pilote: Outils {
                 let note = try await rejouer(cle, etapes)
                 if note == nil && precisions.isEmpty {
                     derniereReponse = "Fait sans IA, comme la dernière fois."
-                    dire(.fin, "")
+                    dire(.fin, "Fait sans IA en \(duree(debut)), comme la dernière fois.")
                     return await finir(id, consigne, "terminée sans IA (procédure apprise)", reussi: false)
                 }
                 demande = consigne + "\n\n[Note du système] " + (note ?? "procédure rejouée en entier.")
@@ -651,7 +666,7 @@ public actor Pilote: Outils {
             }
             issue = texte.isEmpty ? "terminée" : texte
             reussi = true
-            dire(.fin, "")
+            dire(.fin, "Terminé en \(duree(debut)).")
         } catch is Interrompu {
         } catch is CancellationError {
         } catch {
@@ -663,6 +678,11 @@ public actor Pilote: Outils {
             }
         }
         await finir(id, consigne, issue, reussi: reussi)
+    }
+
+    func duree(_ debut: Date) -> String {
+        let s = Int(horloge().timeIntervalSince(debut))
+        return s < 60 ? "\(s) s" : "\(s / 60) min \(String(format: "%02d", s % 60))"
     }
 
     func recu(_ t: String) {

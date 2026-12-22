@@ -34,3 +34,14 @@ Serveur HTTP/WebSocket et MCP, filmer l'écran, micro_mac, voix de synthèse et 
 ## Tests
 `moteur/Tests/OrsoMoteurTests/AgentTests.swift` : 52 tests (intentions, confidentialité portée de tests/test_confidentialite.py,
 mémoire, terminal, Pilote avec faux Mains/Voyant/Cerveau/SystemeMac/Ecoute/Executeur instrumentés).
+
+## Passerelle serveur (`Agent/PasserelleServeur.swift`)
+`PasserelleServeur` implémente `MoteurServeur` sur le `Pilote` : consignes (téléphone, Mac, Siri), arrêt (file de gestes vidée),
+accords, « confirmer », histoire, mémoire, état JSON de même forme que `Pilote.etat()` Python (page.html inchangée), gestes,
+micro du téléphone et de l'app (Int16 16 kHz → `Oreille` sur une file série, son le plus ancien sacrifié au-delà de 100 paquets),
+dictée d'Apple (`entendu`, même décision `Attention`), `session`, presse-papiers, MCP (outils = le Pilote), Siri voix et image.
+`VoyantTelephones` : Voyant composite (bulle de l'app + état/accords vers les téléphones) ; les lignes d'histoire partent en direct
+par `Pilote.observer`, dans l'ordre, via une file unique. Dépendances Mac injectées : `SourceEcran` (image courante, Filmeur,
+écrans/points/verrouillé), `ServicesServeur` (presse-papiers, capture Siri annotée, adresse Tailscale), `AssistantInstallation`.
+Limites : les « defiler » successifs ne sont plus additionnés ; « inscrire » répond que la voix s'apprend seule ; `direct` (orbe) ignoré.
+Tests : `PasserelleTests.swift` (5, de bout en bout sur vrai ServeurOrso POSIX).
