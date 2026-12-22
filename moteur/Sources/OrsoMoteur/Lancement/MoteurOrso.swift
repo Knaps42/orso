@@ -147,7 +147,7 @@ public final class MoteurOrso: @unchecked Sendable {
     var dossierModeles: URL { ModelesVoix.dossier(livres: modeles, telecharges: dossier.appendingPathComponent("modeles", isDirectory: true)) }
 
     public func demarrer() async throws {
-        guard v.withLock({ serveur == nil }) else { return }
+        guard v.withLock({ self.serveur == nil }) else { return }
         let fm = FileManager.default
         try fm.createDirectory(at: dossier, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let secret = Securite.jetonURL(32)
