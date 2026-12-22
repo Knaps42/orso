@@ -42,11 +42,9 @@ public final class ServeurOrso: @unchecked Sendable {
         if let ecouteur {
             e = ecouteur
         } else {
-            #if canImport(Network)
-            e = EcouteurNetwork(hote: hote, port: port)
-            #else
+            // sockets BSD sur macOS aussi : écoute exacte sur 127.0.0.1, transport testé de bout en bout
+            // (Linux et vrais Mac). NWListener avec point local imposé refusait de démarrer sur macOS.
             e = EcouteurPOSIX(hote: hote, port: port)
-            #endif
         }
         let p = try http.ecouter(e, locale: true)
         journal("serveur ouvert sur le port \(p)")

@@ -55,6 +55,10 @@ extension Orso {
         }
         Task {
             do { try await m.demarrer() } catch {
+                if let j = self.journal("orso.log") {
+                    j.write(Data("\(Date()) moteur Swift : démarrage impossible : \(error)\n".utf8))
+                    try? j.close()
+                }
                 await MainActor.run {
                     self.bulle.recevoir(["bulle": "Le nouveau moteur ne démarre pas : \(error). Je reviens à l'ancien.", "qui": "systeme"])
                     try? FileManager.default.removeItem(at: self.support.appendingPathComponent("moteur_swift"))

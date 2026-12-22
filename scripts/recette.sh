@@ -76,7 +76,7 @@ ORSO_APP=1 ORSO_VERSION_APP=0.0-ancienne /Applications/Orso.app/Contents/Resourc
 [ "$c" = 76 ] || echc "le moteur n'a pas demandé la relance (code $c au lieu de 76)"
 
 echo "== 6. Nouveau moteur Swift (tout dans l'app) — informatif pendant la migration, ne bloque pas la publication"
-swift_ko() { echo "MOTEUR SWIFT : ÉCHEC ($*)"; tail -30 "$HOME/.pilote-mac/journal.log" 2>/dev/null; }
+swift_ko() { echo "MOTEUR SWIFT : ÉCHEC ($*)"; grep -a "moteur Swift" "$HOME/.pilote-mac/orso.log" 2>/dev/null | tail -5; tail -15 "$HOME/.pilote-mac/journal.log" 2>/dev/null | cut -c1-200; }
 touch "$HOME/.pilote-mac/moteur_swift"
 open -a /Applications/Orso.app
 pret=""; for i in $(seq 1 60); do
