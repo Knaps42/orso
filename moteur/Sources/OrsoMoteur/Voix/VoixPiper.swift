@@ -40,14 +40,26 @@ public final class VoixPiper: Parole, @unchecked Sendable {
         self.sortie = sortie
     }
 
-    /// La voix complète si le modèle et espeak-ng sont là ; nil sinon (l'appelant garde la voix du Mac).
-    /// `espeak` : dossier contenant le programme `espeak-ng` et `espeak-ng-data/`.
-    public static func charger(modele: URL, espeak: URL, sortie: SortieSon, locuteur: Int32 = 0) -> VoixPiper? {
+    /// Voix de secours (celle du Mac) : dit toute phrase que Piper n'a pas pu phonémiser ou synthétiser,
+    /// pour qu'Orso ne reste jamais muet.
+    public var secours: Parole?
+
+    /// La voix complète si le modèle et espeak-ng sont là et fonctionnent ; nil sinon (l'appelant garde la voix du Mac).
+    /// `espeak` : dossier contenant le programme `espeak-ng` et `espeak-ng-data/`. Au chargement, « Bonjour »
+    /// est phonémisé : un espeak-ng qui ne répond pas (archi, données manquantes) laisse la voix du Mac.
+    /// `modeleAbime` : appelé si les fichiers du modèle sont là mais ne s'ouvrent pas (à retélécharger).
+    public static func charger(modele: URL, espeak: URL, sortie: SortieSon, locuteur: Int32 = 0,
+                               secours: Parole? = nil, modeleAbime: (() -> Void)? = nil) -> VoixPiper? {
         let symboles = PhonemiseurEspeak.symboles(tokens: modele.appendingPathComponent("tokens.txt"))
-        guard !symboles.isEmpty,
-              let ph = PhonemiseurEspeak(executable: espeak.appendingPathComponent("espeak-ng"), racineDonnees: espeak, symboles: symboles),
-              let s = try? SynthesePiper(dossier: modele, locuteur: locuteur) else { return nil }
-        return VoixPiper(phonemiseur: ph, synthese: s, sortie: sortie)
+        guard !symboles.isEmpty, let s = try? SynthesePiper(dossier: modele, locuteur: locuteur) else {
+            modeleAbime?()
+            return nil
+        }
+        guard let ph = PhonemiseurEspeak(executable: espeak.appendingPathComponent("espeak-ng"), racineDonnees: espeak, symboles: symboles),
+              let essai = try? ph.phrases("Bonjour"), essai.contains(where: { !$0.isEmpty }) else { return nil }
+        let voix = VoixPiper(phonemiseur: ph, synthese: s, sortie: sortie)
+        voix.secours = secours
+        return voix
     }
 
     public var parle: Bool { v.withLock { calcule > 0 } || sortie.joue }
@@ -63,6 +75,7 @@ public final class VoixPiper: Parole, @unchecked Sendable {
             return generation
         }
         sortie.arreter()
+        secours?.taire()
         let debut = Date()
         file.async { [self] in
             var premier = true
@@ -70,19 +83,43 @@ public final class VoixPiper: Parole, @unchecked Sendable {
             let annule = { [self] in v.withLock { generation != g } }
             for p in liste {
                 guard !annule() else { return }
-                let phrases = (try? phonemiseur.phrases(p)) ?? []
-                for ph in phrases {
-                    let son = synthese.synthetiser(ph, vitesse: vitesse, annule: annule)
-                    guard !annule() else { return }
-                    guard !son.isEmpty else { continue }
-                    if premier {
-                        premier = false
-                        dernierDelaiPremierSon = Date().timeIntervalSince(debut)
-                    }
-                    sortie.jouer(son + [Float](repeating: 0, count: synthese.frequence / 8), frequence: synthese.frequence)
+                // toute erreur (phonèmes ou synthèse) : la phrase est dite par la voix du Mac, jamais tue
+                var echec = false
+                let morceaux: [[Int32]]
+                do { morceaux = try phonemiseur.phrases(p) } catch {
+                    NSLog("Orso : phonèmes impossibles (\(error)) ; phrase dite par la voix du Mac")
+                    morceaux = []
+                    echec = true
                 }
+                if morceaux.allSatisfy({ $0.isEmpty }) { echec = true }
+                if !echec {
+                    for ph in morceaux where !ph.isEmpty {
+                        let son = synthese.synthetiser(ph, vitesse: vitesse, annule: annule)
+                        guard !annule() else { return }
+                        guard !son.isEmpty else { echec = true; break }
+                        if premier {
+                            premier = false
+                            dernierDelaiPremierSon = Date().timeIntervalSince(debut)
+                        }
+                        sortie.jouer(son + [Float](repeating: 0, count: synthese.frequence / 8), frequence: synthese.frequence)
+                    }
+                }
+                if echec { direAvecSecours(p, annule: annule) }
             }
         }
+    }
+
+    /// Dit `p` avec la voix de secours, après ce qui est déjà en file, et attend qu'elle ait fini
+    /// (les phrases suivantes ne passent pas par-dessus).
+    private func direAvecSecours(_ p: String, annule: () -> Bool) {
+        guard let s = secours else { return }
+        while sortie.joue && !annule() { Thread.sleep(forTimeInterval: 0.02) }
+        guard !annule() else { return }
+        s.direPhrases([p])
+        let depart = Date()
+        // la voix du Mac démarre sur le fil principal : on lui laisse le temps de commencer
+        while !s.parle && !annule() && Date().timeIntervalSince(depart) < 1 { Thread.sleep(forTimeInterval: 0.02) }
+        while s.parle && !annule() { Thread.sleep(forTimeInterval: 0.02) }
     }
 
     public func dire(_ texte: String) { direPhrases([texte]) }
@@ -90,6 +127,7 @@ public final class VoixPiper: Parole, @unchecked Sendable {
     public func taire() {
         v.withLock { generation += 1 }
         sortie.arreter()
+        secours?.taire()
     }
 
     /// Ce que le micro du Mac vient d'entendre est-il Orso lui-même (son écho dans les haut-parleurs) ?

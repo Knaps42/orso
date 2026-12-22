@@ -220,4 +220,78 @@ final class VoixPiperTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: m.appendingPathComponent("espeak-ng-data").path))
         XCTAssertNotNil(VoixPiper.charger(modele: m, espeak: espeak, sortie: SortieMemoire()))
     }
+
+    // MARK: jamais muet
+
+    /// Voix de secours factice : note ce qu'on lui fait dire.
+    final class SecoursMemoire: Parole, @unchecked Sendable {
+        let v = NSLock()
+        var dites: [String] = []
+        func direPhrases(_ phrases: [String]) { v.withLock { dites += phrases } }
+        func taire() {}
+        var parle: Bool { false }
+    }
+
+    /// Dossier espeak dont le programme échoue toujours (données réelles, programme cassé).
+    func espeakCasse() throws -> URL {
+        let d = dossierTemporaire("espeak-casse")
+        try FileManager.default.createSymbolicLink(at: d.appendingPathComponent("espeak-ng-data"),
+                                                   withDestinationURL: espeak.appendingPathComponent("espeak-ng-data"))
+        let prog = d.appendingPathComponent("espeak-ng")
+        try "#!/bin/sh\nexit 3\n".write(to: prog, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: prog.path)
+        return d
+    }
+
+    func testChargementRefuseSiBonjourImpossible() throws {
+        _ = try voix(SortieMemoire())
+        let d = try espeakCasse()
+        defer { try? FileManager.default.removeItem(at: d) }
+        XCTAssertNil(VoixPiper.charger(modele: piper, espeak: d, sortie: SortieMemoire()))
+    }
+
+    func testPhraseDiteParLeMacSiPhonemesImpossibles() throws {
+        let bonne = try voix(SortieMemoire())
+        let d = try espeakCasse()
+        defer { try? FileManager.default.removeItem(at: d) }
+        let ph = try XCTUnwrap(PhonemiseurEspeak(executable: d.appendingPathComponent("espeak-ng"), racineDonnees: d,
+                                                 symboles: bonne.phonemiseur.symboles))
+        let sortie = SortieMemoire()
+        let v = VoixPiper(phonemiseur: ph, synthese: bonne.synthese, sortie: sortie)
+        let secours = SecoursMemoire()
+        v.secours = secours
+        v.direPhrases(["Bonjour Anthony.", "Il fait beau."])
+        attendre { !v.parle }
+        XCTAssertEqual(secours.v.withLock { secours.dites }, ["Bonjour Anthony.", "Il fait beau."])
+        XCTAssertEqual(sortie.v.withLock { sortie.morceaux.count }, 0)
+    }
+
+    func testModeleAbimeSignale() throws {
+        let d = dossierTemporaire("piper-abime")
+        defer { try? FileManager.default.removeItem(at: d) }
+        try FileManager.default.copyItem(at: piper.appendingPathComponent("tokens.txt"), to: d.appendingPathComponent("tokens.txt"))
+        try Data(repeating: 7, count: 1000).write(to: d.appendingPathComponent("fr_FR-upmc-medium.onnx"))
+        try FileManager.default.copyItem(at: piper.appendingPathComponent("fr_FR-upmc-medium.onnx.json"),
+                                         to: d.appendingPathComponent("fr_FR-upmc-medium.onnx.json"))
+        let signale = UneSeuleFois()
+        XCTAssertNil(VoixPiper.charger(modele: d, espeak: espeak, sortie: SortieMemoire(), modeleAbime: { _ = signale.premiere() }))
+        XCTAssertFalse(signale.premiere(), "le modèle illisible doit être signalé")
+    }
+
+    /// Un dossier de modèle tronqué n'est jamais « installé » ; l'installation le remplace.
+    func testModeleIncompletRetelecharge() async throws {
+        let d = dossierTemporaire("piper-incomplet")
+        defer { try? FileManager.default.removeItem(at: d) }
+        let m = d.appendingPathComponent(ModelesVoix.PIPER)
+        try FileManager.default.createDirectory(at: m, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: piper.appendingPathComponent("tokens.txt"), to: m.appendingPathComponent("tokens.txt"))
+        try Data(repeating: 0, count: 4096).write(to: m.appendingPathComponent("fr_FR-upmc-medium.onnx"))
+        XCTAssertNil(ModelesVoix.piper(livres: d.appendingPathComponent("rien"), telecharges: d))
+        let archive = modeles.appendingPathComponent(ModelesVoix.PIPER + ".tar.bz2")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: archive.path), "archive officielle absente")
+        let t = FauxTelechargeur(contenus: [ModelesVoix.PIPER + ".tar.bz2": try Data(contentsOf: archive)])
+        _ = try await ModelesVoix.installerPiper(dans: d, telechargeur: t)
+        XCTAssertEqual(ModelesVoix.piper(livres: d.appendingPathComponent("rien"), telecharges: d)?.path, m.path)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: d.path).allSatisfy { !$0.hasPrefix(".decompression") && !$0.hasSuffix(".part") })
+    }
 }
