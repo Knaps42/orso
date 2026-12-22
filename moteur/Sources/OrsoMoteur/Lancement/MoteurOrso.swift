@@ -21,6 +21,7 @@ final class BulleEtVoix: Voyant, @unchecked Sendable {
     func dire(_ texte: String) { voix.direPhrases(decouperPhrases(texte)) }
     func taire() { voix.taire() }
     func interrompre(par entendu: String) { voix.interrompre(par: entendu) }
+    var parle: Bool { voix.parle }
 }
 
 /// Images de l'écran montré : capture continue allumée seulement quand un téléphone regarde.
@@ -215,6 +216,8 @@ public final class MoteurOrso: @unchecked Sendable {
         let irritants = pilote.irritants
         irritants.demarrageMoteur()                 // plantage du moteur précédent : noté pour l'audit
         oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }
+        let echo = pilote.echo                      // l'oreille jette l'écho d'Orso avant tout recollage de phrase
+        oreille.estEcho = { echo.estEcho($0) }
         mains.surCession = { [weak pilote] t in Task { await pilote?.dire(.systeme, t) } }
 
         // cerveaux : capacités détectées + ~/.pilote-mac/cerveaux.json, sous la vraie politique
@@ -259,6 +262,7 @@ public final class MoteurOrso: @unchecked Sendable {
         // micro du Mac en direct : même file série que l'oreille (passerelle), coupé par ~/.pilote-mac/micro_coupe
         let micro = MicroMac(dossier: dossier)
         micro.surSon = { [weak passerelle] x in passerelle?.sonMac(x) }
+        passerelle.microSansTraitement = { [weak micro] in micro?.sansTraitement ?? false }
         let coupe = dossier.appendingPathComponent("micro_coupe")
         let surveillance = Task { [weak self] in
             var allume = false

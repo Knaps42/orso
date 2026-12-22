@@ -146,6 +146,8 @@ public actor Pilote: Outils {
     nonisolated public let souvenirs: Souvenirs
     /// Anomalies pour l'audit quotidien (Irritants.swift).
     nonisolated public let irritants: Irritants
+    /// Ce qu'Orso a dit à voix haute (30 s) : son écho au micro n'est jamais une demande (Echo.swift).
+    nonisolated public let echo: EchoOrso
     let journal: Journal
 
     // conversation
@@ -174,6 +176,9 @@ public actor Pilote: Outils {
     var precoce: (ordre: Ordre, clause: String, quand: Date)?
     var prechauffeLe = Date.distantPast
     var coupureAnnoncee = false
+    var numeroPhrase = 0                     // phrases finales et arrêts : un provisoire plus ancien est périmé
+    var numeroArret = 0                      // « stop » arrivé pendant qu'une phrase était encore en traitement
+    var relanceAccord: String?               // id de l'accord déjà redemandé une fois (phrase ni oui ni non)
     // audit
     var attenteReaction: Date?
     var demandesRecentes: [(texte: String, quand: Date)] = []
@@ -234,6 +239,7 @@ public actor Pilote: Outils {
         }
         souvenirs = sv
         irritants = Irritants(dossier, horloge: horloge)
+        echo = EchoOrso(horloge: horloge)
         histoire = sv.fil.echanges.map { ($0.qui == "toi" ? "toi" : "claude", $0.texte) }
         if !sv.fil.echanges.isEmpty { derniereActivite = sv.fil.dernier }
     }
@@ -331,8 +337,17 @@ public actor Pilote: Outils {
     /// ou toujours s'il l'a demandé. Une longue réponse : seulement le début à voix haute, le reste dans la bulle.
     func parler(_ texte: String) {
         guard voixToujours || (parVoix && !voixCoupee) || (voixDemandee && parVoix) else { return }
-        voyant.dire(Pilote.debutAPrononcer(texte))
+        prononcer(Pilote.debutAPrononcer(texte))
     }
+
+    /// Tout ce qu'Orso dit à voix haute passe par ici : noté pour reconnaître son écho au micro.
+    func prononcer(_ texte: String) {
+        echo.noter(texte)
+        voyant.dire(texte)
+    }
+
+    /// Une question d'Orso (accord, relance) se dit à voix haute seulement si la voix est permise : jamais après « tais-toi ».
+    var voixPermise: Bool { voixToujours || (parVoix && !voixCoupee) }
 
     /// Les 2 premières phrases (≤ 320 caractères) d'une longue réponse ; le texte entier s'il est court.
     static func debutAPrononcer(_ t: String) -> String {
@@ -361,6 +376,9 @@ public actor Pilote: Outils {
             if newValue { FileManager.default.createFile(atPath: f.path, contents: Data()) } else { try? FileManager.default.removeItem(at: f) }
         }
     }
+
+    static let PARLE = Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#)
+    static let TAIS_TOI = Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#)
 
     /// Une remarque sur Orso lui-même (voix, bulle, compréhension…) : notée pour l'audit de la nuit.
     static let PLAINTE = Motif(#"(?:pop.?up|ta bulle|tes bulles|ta voix|tu parles pas|tu (?:ne )?parles? (?:pas|plus)|tu comprends (?:rien|pas|mal)|t'es (?:nul|lent|bizarre)|tu es (?:nul|lent)|ca marche pas|ca ne marche pas|tu (?:n'as|as) pas fait|c'est moche|c'est nul|bug|tu reagis pas|tu m'entends pas)"#)
@@ -454,7 +472,7 @@ public actor Pilote: Outils {
         let a = Attente(id: hexAleatoire(), texte: texte)
         accord = a
         voyant.annoncer(.accord(id: a.id, texte: "Je peux \(texte) ? Dis oui ou non."))
-        if parVoix { voyant.dire("Je peux \(texte) ?") }
+        if voixPermise { prononcer("Je peux \(texte) ?") }
         ecoute?.ouvrirSession(30)          // « oui » ou « non » tout court suffit, sans redire son nom
         ecoute?.attendAccord = true
         signaler()
@@ -492,6 +510,9 @@ public actor Pilote: Outils {
     public func arreter(_ raison: String = "Arrêté.") async {
         voyant.taire()                       // la voix se coupe tout de suite, avant le reste
         suite.removeAll()
+        precoce = nil                        // rien de ce qui a été lancé en avance ne se raccroche à la phrase suivante
+        numeroPhrase += 1
+        numeroArret += 1
         arrete = true
         mains.arretUrgence()
         if let a = accord { repondre(a.id, false) }
@@ -523,15 +544,21 @@ public actor Pilote: Outils {
 
     public func instruction(_ brut: String, parVoix voix: Bool = false) async {
         let texte = String(brut.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8000))
+        // ce qui a été lancé pendant que tu parlais ne vaut que pour CETTE phrase : vidé ici, quel que soit le
+        // chemin pris ensuite (réglage de la voix, réponse immédiate, commande interne, précision d'une tâche…)
+        let dejaLance = precoce
+        precoce = nil
+        numeroPhrase += 1
+        let arretAvant = numeroArret
         guard !texte.isEmpty else { return }
         parVoix = voix
         if !testEnCours { derniereParoleUtilisateur = horloge() }
         let s = simplifier(texte)
-        if Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#).entier(s) {
+        if Pilote.PARLE.entier(s) {
             voixToujours = true; voixCoupee = false
             return dire(.systeme, "D'accord, je te réponds à voix haute.")
         }
-        if Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#).entier(s) {
+        if Pilote.TAIS_TOI.entier(s) {
             voixToujours = false; voixCoupee = true
             return dire(.systeme, "D'accord, je réponds par écrit.")
         }
@@ -565,7 +592,7 @@ public actor Pilote: Outils {
         var (ordres, libre) = lireOrdres(texte, ctx)
         // le début de la phrase a déjà été exécuté pendant que tu parlais : la suite complète la même demande
         var texteIA = texte
-        if let fait = consommerPrecoce(texte, ctx) {
+        if let fait = consommerPrecoce(dejaLance, texte, ctx) {
             if let i = ordres?.firstIndex(of: fait.ordre) { ordres?.remove(at: i) }
             if fait.reste.isEmpty || ordres?.isEmpty == true && !libre {
                 if fait.reste.isEmpty { dire(.claude, "C'est ouvert.") }
@@ -577,6 +604,8 @@ public actor Pilote: Outils {
         let cerveau = await cerveauDisponible(texte)
         let permise = iaPermise(cerveau)
         // voie rapide : un ordre simple s'exécute tout de suite, sans IA et sans coût
+        // « stop » dit pendant que cette phrase était encore en traitement : elle est annulée avec le reste
+        guard numeroArret == arretAvant else { return signaler() }
         if let o = ordres, !o.isEmpty, !(permise && libre) { return envoyer(.ordres(o)) }
         guard let c = cerveau else {
             return dire(.systeme, "Je n'ai aucune IA disponible pour cette demande : aucun cerveau n'est installé ou joignable. "
@@ -695,8 +724,10 @@ public actor Pilote: Outils {
             await fermerConversation()
             souvenirs.toutEffacer()
             memoire.toutEffacer()
+            irritants.toutEffacer()              // le journal de l'audit contient aussi des bouts de tes phrases
             histoire.removeAll()
-            return "Mémoire effacée : conversations, résumés, souvenirs et tâches récentes. (Routines et procédures gardées : « oublie toutes les procédures ».)"
+            entendus.removeAll()
+            return "Mémoire effacée : conversations, résumés, souvenirs, tâches récentes et journal des anomalies. (Routines et procédures gardées : « oublie toutes les procédures ».)"
         }
         if ["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
             let fait = histoire.last(where: { $0.qui == "claude" || $0.qui == "action" })?.texte ?? "rien pour l'instant"
@@ -866,7 +897,7 @@ public actor Pilote: Outils {
                     + "complète et structurée : ce qui va, ce qui ne va pas, quoi changer exactement (texte proposé). Ne modifie rien.")],
                     outils: self, surTexte: { _ in })
             } else if !modeAnalyse && !arrete && ABANDON.trouve(simplifier(texte)) {
-                irritants.noter("abandon", "après un essai (relancé vers d'autres voies) : « \(consigne) » → \(texte)")
+                irritants.noter("abandon", "après un essai (relancé vers d'autres voies) : « \(consigne) » (réponse de \(texte.count) caractères, contenu non gardé)")
                 texte = try await cerveau.tour([.texte("[Système] Ne rends pas la main après un seul échec : essaie au moins deux autres voies "
                     + "(glisser par l'appli elle-même, lien direct, raccourci clavier, menu de l'appli). Si tu dois vraiment t'arrêter, dis précisément "
                     + "ce qui bloque et ce que l'utilisateur peut faire.")], outils: self, surTexte: { _ in })
@@ -881,7 +912,7 @@ public actor Pilote: Outils {
                 ecoute?.ouvrirSession(Attention.SESSION)
             }
             if !testEnCours { souvenirs.noter("orso", texte.isEmpty ? "C'est fait." : texte) }
-            if ABANDON.trouve(simplifier(texte)) { irritants.noter("abandon", "définitif : « \(consigne) » → \(texte)") }
+            if ABANDON.trouve(simplifier(texte)) { irritants.noter("abandon", "définitif : « \(consigne) » (réponse de \(texte.count) caractères, contenu non gardé)") }
             issue = texte.isEmpty ? "terminée" : texte
             // réussite = une action menée à bout : ni analyse, ni abandon, ni dernier outil en échec
             reussi = !modeAnalyse && !ABANDON.trouve(simplifier(texte)) && !dernierOutilEchoue

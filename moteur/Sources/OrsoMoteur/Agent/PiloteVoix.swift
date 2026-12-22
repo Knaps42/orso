@@ -15,10 +15,17 @@ extension Pilote {
 
     /// Un événement de l'oreille (micro du Mac ou de l'iPhone) : même traitement pour tous.
     public func evenementVoix(_ e: Oreille.Evenement, micro: Micro = .mac) async {
+        // l'écho d'Orso (ce qu'il vient de dire, renvoyé par le micro) n'est ni une demande, ni une précision,
+        // ni un refus d'accord : jeté avant tout le reste (la voix n'est pas coupée non plus)
+        if let t = Pilote.texteEntendu(e), echo.estEcho(t) {
+            irritants.noter("echo", "écho d'Orso jeté (\(t.count) caractères)")
+            if case .ordre = e, diagnosticActif(dossier, maintenant: horloge()) { journal.ecrire("écho d'Orso jeté : \(t.prefix(120))") }
+            return
+        }
         switch e {
         case .ordre(let texte, let sur, _):
             paroleLe = .distantPast
-            voyant.interrompre(par: texte)       // tu reprends la parole : Orso se tait (sauf son propre écho)
+            voyant.interrompre(par: texte)       // tu reprends la parole : Orso se tait
             coupureAnnoncee = false
             journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "ordre entendu : \(texte.prefix(200))" : "ordre entendu (\(texte.count) caractères)")
             let s = simplifier(texte)
@@ -32,40 +39,66 @@ extension Pilote {
                 } else {
                     dire(.systeme, "Je n'ai pas reconnu ta voix avec certitude : touche « Oui » pour autoriser.")
                 }
+            } else if let a = accord, relanceAccord != a.id, !Pilote.TAIS_TOI.entier(s), !Pilote.PARLE.entier(s),
+                      !["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
+                // ni oui ni non : ce n'est pas un refus. On redemande une fois, court ; la phrase suivante décide.
+                relanceAccord = a.id
+                irritants.noter("accord_relance", "réponse ni oui ni non à une demande d'accord (\(texte.count) caractères)")
+                ecoute?.ouvrirSession(30)
+                dire(.systeme, "Je n'ai pas compris ta réponse : oui ou non ?")
+                if voixPermise { prononcer("Oui ou non ?") }
             } else {
                 await instruction(texte, parVoix: true)
             }
         case .stop:
+            precoce = nil
+            numeroPhrase += 1
             voyant.taire()
             await arreter()
         case .presence:
             signaler()                           // l'orbe seule dit qu'il écoute
         case .finSession:
             // « ne m'écoute plus » : la conversation (et la session du cerveau) se ferme
+            precoce = nil
             await fermerConversation()
             dire(.systeme, "D'accord, je ne t'écoute plus. Dis « Orso » pour reprendre.", bulle: false)
             signaler()
         case .enSuspens(let t):
             paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
             irritants.noter("phrase_coupee", t)
-            // phrase manifestement coupée : une relance courte à la voix, sans redemander son nom ; recollée ensuite
+            // phrase manifestement coupée : rien à voix haute (sa voix aurait été recollée à ta phrase) ;
+            // un indice discret dans la bulle, et la suite passe sans redire « Orso »
             if !coupureAnnoncee && !testEnCours {
                 coupureAnnoncee = true
                 ecoute?.ouvrirSession(Attention.SESSION)
-                voyant.dire("Continue, je t'écoute.")
+                voyant.annoncer(.pense("… je t'écoute"))
+                dernierEtat = ""                 // la bulle a changé d'état : le prochain état est réannoncé
             }
             signaler()
-        case .partiel(let t):
-            await partiel(t)
+        case .partiel(let t, let fiable):
+            await partiel(t, fiable: fiable)
         case .ignore(let t):
-            irritants.noter("ignoree", (t.hasPrefix("(autre voix) ") ? "raison : autre voix — " : "raison : pas adressée à Orso — ") + t)
-            if diagnosticActif(dossier, maintenant: horloge()) { journal.ecrire("entendu, pas pour Orso : \(t.prefix(120))") }
+            precoce = nil                        // ce qui a été lancé sur un provisoire n'appartient à aucune phrase finale
+            let raison = t.hasPrefix("(autre voix) ") ? "autre voix" : (t.hasPrefix("(écho) ") ? "écho d'Orso" : "pas adressée à Orso")
+            let net = t.replacingOccurrences(of: #"^\((?:autre voix|écho)\) "#, with: "", options: .regularExpression)
+            let diag = diagnosticActif(dossier, maintenant: horloge())
+            // vie privée : souvent la phrase d'un tiers (télé, autre personne) ; son texte seulement en diagnostic
+            irritants.noter("ignoree", "raison : \(raison) — \(net.count) caractères" + (diag ? " — \(net)" : ""))
+            if diag { journal.ecrire("entendu, pas pour Orso : \(t.prefix(120))") }
             entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
             if entendus.count > 5 { entendus.removeFirst() }
         case .voixApprise:
             dire(.systeme, "C'est bon, je reconnais ta voix.")
         case .autre:
             break
+        }
+    }
+
+    /// Le texte entendu d'un événement qui pourrait être l'écho d'Orso.
+    static func texteEntendu(_ e: Oreille.Evenement) -> String? {
+        switch e {
+        case .ordre(let t, _, _), .enSuspens(let t), .partiel(let t, _): return t
+        default: return nil
         }
     }
 

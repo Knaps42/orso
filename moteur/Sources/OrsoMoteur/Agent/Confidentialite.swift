@@ -222,6 +222,8 @@ private let MOTIFS_CAVIARDAGE: [(Motif, String)] = [
     (Motif(#"\bAKIA[0-9A-Z]{16}\b"#), "[clé]"),
     (Motif(#"(?i)\b(bearer|token|jeton|password|mot de passe|passwd|secret|api[_-]?key|cle)\s*[:=]\s*\S+"#), "$1=[masqué]"),
     (Motif(#"(?i)\bauthorization:\s*\S+(?:\s+\S+)?"#), "authorization: [masqué]"),
+    // à l'oral : « mon mot de passe est X », « le code c'est 4821 », « mon pin est 0000 »
+    (Motif(#"(?i)\b(mot de passe|mdp|password|passcode|code pin|code secret|code de (?:validation|verification|vérification|confirmation|securite|sécurité|connexion|acces|accès)|code|pin)\s+(?:est|c'est|c’est|is|=|:)\s*(?:le\s+|la\s+)?[^\s,.;!?]+"#), "$1 [masqué]"),
     (Motif(#"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}"#), "[jeton]"),
     (Motif(#"\b(?:\d[ \-]?){13,19}\b"#), "[numéro]"),
     (Motif(#"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\b"#), "[iban]"),

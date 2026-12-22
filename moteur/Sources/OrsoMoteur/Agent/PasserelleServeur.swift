@@ -68,6 +68,7 @@ public final class VoyantTelephones: Voyant, @unchecked Sendable {
         }
     }
     public func dire(_ texte: String) { bulle?.dire(texte) }
+    public var parle: Bool { bulle?.parle ?? false }
     public func taire() { bulle?.taire() }
     public func interrompre(par entendu: String) { bulle?.interrompre(par: entendu) }
 }
@@ -90,6 +91,35 @@ enum Envoi: Sendable {
     case ligne(String, String)
     case etat
     case memoire
+}
+
+/// Micro du Mac SANS traitement vocal (pas d'annulation d'écho) : il entend Orso parler. Tant qu'Orso parle,
+/// et 0,8 s après, ce qu'il entend est ignoré — sauf « stop ». Mesuré sur le son : le détecteur ne clôt une
+/// phrase que 0,6 s après sa fin, d'où la marge totale de 1,4 s sur l'heure où l'événement sort.
+struct SourdineMicro {
+    static let MARGE: TimeInterval = 0.8
+    static let FIN_PHRASE: TimeInterval = 0.6
+    var derniereParole: TimeInterval = -.infinity
+
+    /// À chaque morceau de son, avant de le donner à l'oreille.
+    mutating func observer(parle: Bool, maintenant: TimeInterval) {
+        if parle { derniereParole = maintenant }
+    }
+
+    /// L'événement passe-t-il ? (`maintenant` : heure du morceau de son qui l'a produit)
+    func laisser(_ e: Oreille.Evenement, maintenant: TimeInterval) -> Bool {
+        switch e {
+        case .stop, .voixApprise, .autre: return true
+        default: return maintenant - derniereParole > SourdineMicro.MARGE + SourdineMicro.FIN_PHRASE
+        }
+    }
+}
+
+/// Un événement de l'oreille en attente du Pilote ; `generation` : nombre de « stop » déjà passés.
+struct EvenementEnFile: Sendable {
+    var evenement: Oreille.Evenement
+    var micro: Micro
+    var generation: Int
 }
 
 struct Son: @unchecked Sendable {
@@ -125,6 +155,17 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
     private let entreeEnvois: AsyncStream<Envoi>.Continuation
     private let sons: AsyncStream<Son>
     private let entreeSons: AsyncStream<Son>.Continuation
+    // événements de l'oreille : file à part, dans l'ordre, sans limite (le son continue d'être écouté pendant
+    // que le Pilote traite une phrase) ; « stop » ne fait pas la queue
+    private let evenements: AsyncStream<EvenementEnFile>
+    private let entreeEvenements: AsyncStream<EvenementEnFile>.Continuation
+    private var stops = 0
+    private var _sansTraitement: (@Sendable () -> Bool)?
+    /// Le micro du Mac tourne sans traitement vocal (MicroMac.sansTraitement) : branché par le lancement.
+    public var microSansTraitement: (@Sendable () -> Bool)? {
+        get { v.withLock { _sansTraitement } }
+        set { v.withLock { _sansTraitement = newValue } }
+    }
 
     public init(pilote: Pilote, voyant: VoyantTelephones, jeton: String, oreille: Oreille? = nil, ecran: SourceEcran? = nil,
                 services: ServicesServeur? = nil, assistant: AssistantInstallation? = nil,
@@ -135,6 +176,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         (envois, entreeEnvois) = AsyncStream<Envoi>.makeStream()
         // Mac trop lent : on sacrifie le son le plus ancien (500 paquets au plus)
         (sons, entreeSons) = AsyncStream<Son>.makeStream(bufferingPolicy: .bufferingNewest(500))
+        (evenements, entreeEvenements) = AsyncStream<EvenementEnFile>.makeStream()
         voyant.passerelle = self
     }
 
@@ -184,7 +226,8 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         }
         let a = Task<Void, Never> { [weak self] in await self?.boucleEnvois() }
         let b = Task<Void, Never> { [weak self] in await self?.boucleSons() }
-        v.withLock { taches += [a, b] }
+        let c = Task<Void, Never> { [weak self] in await self?.boucleEvenements() }
+        v.withLock { taches += [a, b, c] }
         await pilote.demarrer()
         await ecran?.demarrer(telephones: telephones)
         let ia = await pilote.iaConnue()
@@ -198,6 +241,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         await pilote.arreterBoucles()
         entreeEnvois.finish()
         entreeSons.finish()
+        entreeEvenements.finish()
         v.withLock { taches.forEach { $0.cancel() } }
     }
 
@@ -346,8 +390,13 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
 
     func boucleSons() async {
         guard let fo = oreille else { return }
+        var sourdine = SourdineMicro()
         for await s in sons {
             let x = s.echantillons ?? PasserelleServeur.echantillons(s.octets)
+            // micro du Mac sans traitement vocal : il entend Orso ; on note quand Orso parle, sur ce morceau de son
+            let brut = s.telephone == nil && (microSansTraitement?() ?? false)
+            let instant = ProcessInfo.processInfo.systemUptime
+            if brut { sourdine.observer(parle: voyant.parle, maintenant: instant) }
             let evts: [Oreille.Evenement]
             do {
                 evts = try await fo.faire { try $0.entendre(x) }
@@ -355,10 +404,36 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
                 try? await s.telephone?.envoyer(["t": "voix", "quoi": "erreur", "texte": .texte("Voix indisponible : \(error)")])
                 continue
             }
-            for e in evts {
+            let gardes = brut ? evts.filter { sourdine.laisser($0, maintenant: instant) } : evts
+            for e in gardes {
                 if let t = s.telephone, let j = PasserelleServeur.voixJSON(e) { try? await t.envoyer(j) }
-                await pilote.evenementVoix(e, micro: s.telephone == nil ? .mac : .iphone)
             }
+            await distribuer(gardes, micro: s.telephone == nil ? .mac : .iphone)
+        }
+    }
+
+    /// « stop » part tout de suite au Pilote, même s'il est encore en train de traiter une phrase ; le reste va
+    /// dans la file ordonnée. Ce qui y attendait encore avant un « stop » (phrase, provisoire) est jeté.
+    func distribuer(_ evts: [Oreille.Evenement], micro: Micro) async {
+        for e in evts {
+            if e == .stop {
+                v.withLock { stops += 1 }
+                await pilote.evenementVoix(.stop, micro: micro)
+            } else {
+                entreeEvenements.yield(EvenementEnFile(evenement: e, micro: micro, generation: v.withLock { stops }))
+            }
+        }
+    }
+
+    func boucleEvenements() async {
+        for await f in evenements {
+            if f.generation < v.withLock({ stops }) {
+                switch f.evenement {
+                case .ordre, .partiel, .enSuspens, .presence: continue     // dit avant « stop » : annulé avec le reste
+                default: break
+                }
+            }
+            await pilote.evenementVoix(f.evenement, micro: f.micro)
         }
     }
 
@@ -379,7 +454,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
     static func voixJSON(_ e: Oreille.Evenement) -> ValeurJSON? {
         switch e {
         case .ordre(let t, let sur, _): return ["t": "voix", "quoi": "ordre", "texte": .texte(t), "sur": .booleen(sur)]
-        case .ignore(let t), .enSuspens(let t), .partiel(let t): return ["t": "voix", "quoi": .texte(nomEvenement(e)), "texte": .texte(t)]
+        case .ignore(let t), .enSuspens(let t), .partiel(let t, _): return ["t": "voix", "quoi": .texte(nomEvenement(e)), "texte": .texte(t)]
         case .voixApprise: return ["t": "voix", "quoi": "inscription", "fait": 4, "texte": "C'est bon, je reconnais ta voix."]
         case .finSession: return nil
         default: return ["t": "voix", "quoi": .texte(nomEvenement(e))]

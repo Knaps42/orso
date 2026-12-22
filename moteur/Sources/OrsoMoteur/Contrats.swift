@@ -135,9 +135,12 @@ public protocol Voyant: AnyObject, Sendable {
     func taire()
     /// L'utilisateur reprend la parole (`entendu`) : se taire, sauf si c'est l'écho d'Orso lui-même.
     func interrompre(par entendu: String)
+    /// Orso est en train de parler (voix Piper ou du Mac).
+    var parle: Bool { get }
 }
 
 public extension Voyant {
+    var parle: Bool { false }
     func taire() {}
     func interrompre(par entendu: String) { taire() }
 }

@@ -5,6 +5,9 @@ import Foundation
 // réversible — ouvrir une appli ou un site, préparer le terminal — elle est lancée tout de suite ; le cerveau
 // est réveillé en même temps. La phrase finale complète ensuite la même demande (« [Déjà fait] … »).
 // Jamais d'action sensible sur une phrase partielle ; une transcription provisoire n'est jamais traitée comme finale.
+// Une action n'est lancée en avance que sur un provisoire « fiable » : il contient le nom « Orso », ou la voix
+// est reconnue comme la tienne (empreinte). Une voix de fond (télé, vidéo) pendant la conversation ne lance rien.
+// Un provisoire ne compte pas comme « tu parles » (paroleLe) : seule une phrase finale retient les actions.
 
 /// Mots qui terminent sûrement le nom de l'appli ou du site (ce qui suit est la suite de la demande).
 let LIAISONS: Set<String> = ["et", "puis", "ensuite", "pour", "sur", "dans", "avec", "afin", "qu'on", "que", "parce"]
@@ -36,9 +39,8 @@ extension Pilote {
         return nil
     }
 
-    /// Transcription provisoire pendant que tu parles.
-    func partiel(_ texte: String) async {
-        paroleLe = horloge()                   // tu parles : aucune action en cours ne part avant la fin de ta phrase
+    /// Transcription provisoire pendant que tu parles. `fiable` : nommé « Orso » ou ta voix reconnue.
+    func partiel(_ texte: String, fiable: Bool) async {
         guard !testEnCours, !actif, accord == nil, enFile == 0 else { return }
         // réveiller le cerveau (choix, état de connexion) pendant que tu finis ta phrase ; rien n'est envoyé
         if horloge().timeIntervalSince(prechauffeLe) > 60 {
@@ -50,7 +52,10 @@ extension Pilote {
                 }
             }
         }
-        guard precoce == nil, let (o, clause, _) = Pilote.intentionPrecoce(texte, await contexteLocal()) else { return }
+        let phrase = numeroPhrase
+        guard fiable, precoce == nil, let (o, clause, _) = Pilote.intentionPrecoce(texte, await contexteLocal()) else { return }
+        // la phrase finale (ou un « stop ») est arrivée pendant l'attente : ce provisoire est périmé
+        guard phrase == numeroPhrase, precoce == nil, !actif, accord == nil, enFile == 0 else { return }
         precoce = (o, clause, horloge())
         let cible: String
         switch o {
@@ -67,9 +72,10 @@ extension Pilote {
     }
 
     /// La phrase finale arrive : ce qui a déjà été lancé en fait-il partie ? (ordre, clause, reste à faire)
-    func consommerPrecoce(_ texte: String, _ ctx: ContexteLocal) -> (ordre: Ordre, clause: String, reste: String)? {
-        guard let p = precoce else { return nil }
-        precoce = nil
+    /// `lance` : ce qui avait été lancé (déjà retiré de `precoce` par l'appelant).
+    func consommerPrecoce(_ lance: (ordre: Ordre, clause: String, quand: Date)?, _ texte: String,
+                          _ ctx: ContexteLocal) -> (ordre: Ordre, clause: String, reste: String)? {
+        guard let p = lance else { return nil }
         guard horloge().timeIntervalSince(p.quand) < 90 else { return nil }
         if let f = Pilote.intentionPrecoce(texte, ctx), f.ordre == p.ordre { return (p.ordre, f.clause, f.reste) }
         if comprendre(texte, ctx) == p.ordre { return (p.ordre, p.clause, "") }             // la phrase s'arrêtait là

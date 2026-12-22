@@ -177,6 +177,31 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-22 — voix : écho d'Orso, accords, provisoires, session, « stop » prioritaire, vie privée des irritants (`migr/agent`)
+- Agent/LLM : Claude (Opus), sous-agent. Correctifs d'une relecture indépendante, après fusion de `origin/feat/moteur-swift`.
+- Écho : `Agent/Echo.swift` (nouveau, `EchoOrso`) garde 30 s de ce qu'Orso a dit à voix haute (toute voix : tout passe par
+  `Pilote.prononcer`). `evenementVoix` jette ordre/provisoire/phrase en suspens qui en sont l'écho (irritant `echo`, longueur
+  seulement) ; l'oreille (`Oreille.estEcho`, branché dans `MoteurOrso`) le jette AVANT tout recollage et avant « stop ».
+  Règle : ≥ 2 mots, ≥ 70 % déjà dits, et ≥ 4 mots ou suite d'une même phrase d'Orso qui en couvre ≥ 60 % (« ouvre Safari »
+  après « j'ouvre Safari ou Chrome ? » reste une demande). Micro sans traitement vocal : `SourdineMicro` dans la passerelle
+  ignore le micro du Mac tant qu'Orso parle + 0,8 s (mesuré sur le son, +0,6 s de fin de phrase du détecteur), sauf « stop »
+  (`Voyant.parle` ajouté, `PasserelleServeur.microSansTraitement`).
+- « Continue, je t'écoute » n'est plus dit : indice `.pense("… je t'écoute")` dans la bulle.
+- Accord : une phrase ni oui ni non redemande une fois (« Oui ou non ? »), la suivante vaut refus + précision comme avant ;
+  « tais-toi »/« parle »/« où en es-tu » exemptés ; question et relance muettes après « tais-toi » (`voixPermise`).
+- Provisoires : `.partiel(texte, fiable:)` ; action anticipée seulement si fiable (nom « Orso » ou empreinte de ta voix sur
+  le provisoire) ; `precoce` vidé sur ignore, stop, fin de session, et au début de toute phrase finale (retours anticipés
+  compris) ; un provisoire périmé pendant une attente n'est plus posé ; les provisoires ne touchent plus `paroleLe`.
+- Session : `Attention.analyser(voixConnue:)` — empreinte apprise : seule ta voix reconnue ou le nom prolonge les 15 min.
+- « stop » : la passerelle a une file d'événements séparée et ordonnée (le son continue d'être écouté) ; « stop » va
+  directement au Pilote ; ce qui attendait avant lui est jeté ; une phrase encore en traitement au moment du « stop » n'est
+  pas exécutée (`numeroArret`).
+- Irritants : `ignoree` = raison + longueur (texte seulement en diagnostic) ; `abandon` sans la réponse ; caviardage oral
+  « mot de passe / code / pin est X » (dans `caviarder`, donc aussi journal et mémoire) ; « oublie tout » efface irritants.jsonl.
+- Tests : `CorrectifsVoixTests.swift` (13) + `PrecoceTests` mis à jour/complétés ; `swift test` Linux : 240 tests, 0 échec.
+- Non vérifié sur Mac : `MoteurOrso.swift` (branchements) compile seulement sous macOS. Risques : seuils d'écho à observer
+  dans les irritants `echo` ; « le code est dans le tiroir » est masqué (sur-caviardage assumé).
+
 ### 2026-12-22 — voix Piper UPMC à la place de la voix robotique (branche `migr/serveur`)
 - Agent/LLM : Claude (Opus), sous-agent de la migration Swift. Détail : `docs/MIGRATION_SWIFT.md` (section « Voix d'Orso »).
 - Nouveaux : `moteur/Sources/OrsoMoteur/Voix/*`, `scripts/espeak.sh`, `moteur/Tests/OrsoMoteurTests/VoixPiperTests.swift` ;

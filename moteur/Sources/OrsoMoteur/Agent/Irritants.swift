@@ -5,7 +5,9 @@ import Foundation
 // textes caviardés et tronqués à 300 caractères. Les lignes de plus de 7 jours sont retirées.
 //
 // Types : ignoree, phrase_coupee, outil_echec, bloque, refus, abandon, correction, repetition, latence,
-// erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente.
+// erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente, echo, accord_relance.
+// `ignoree` : la raison et la longueur seulement (le texte entendu, souvent d'un tiers, seulement en diagnostic) ;
+// `abandon` : la demande, jamais le contenu de la réponse. « Oublie tout » efface le fichier.
 
 public final class Irritants: @unchecked Sendable {
     public static let DUREE: TimeInterval = 7 * 24 * 3600
@@ -63,6 +65,11 @@ public final class Irritants: @unchecked Sendable {
     }
 
     public func purger() { v.withLock { purgerVerrouille(horloge()) } }
+
+    /// « Oublie tout » : le journal part avec le reste de la mémoire.
+    public func toutEffacer() {
+        v.withLock { try? FileManager.default.removeItem(at: fichier) }
+    }
 
     /// Lignes du journal (pour les essais et l'audit).
     public func lire() -> [[String: Any]] {

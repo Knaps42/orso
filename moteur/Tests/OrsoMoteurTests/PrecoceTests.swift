@@ -27,12 +27,12 @@ final class PrecoceTests: XCTestCase {
         let c = FauxCerveau()
         c.reponses = ["Séances à 20 h et 22 h."]
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
-        await b.pilote.evenementVoix(.partiel("Ouvre Safari"))
+        await b.pilote.evenementVoix(.partiel("Ouvre Safari", fiable: true))
         XCTAssertTrue(b.mains.ouverts.isEmpty)                                   // nom peut-être coupé : on attend
-        await b.pilote.evenementVoix(.partiel("Ouvre Safari et ensuite cherche"))
+        await b.pilote.evenementVoix(.partiel("Ouvre Safari et ensuite cherche", fiable: true))
         XCTAssertEqual(b.mains.ouverts, ["safari"])                              // lancé avant la fin de la phrase
         XCTAssertEqual(c.tours, 0)                                               // rien n'est parti au cerveau sur du provisoire
-        await b.pilote.evenementVoix(.partiel("Ouvre Safari et ensuite cherche les horaires"))
+        await b.pilote.evenementVoix(.partiel("Ouvre Safari et ensuite cherche les horaires", fiable: true))
         XCTAssertEqual(b.mains.ouverts, ["safari"])                              // une seule fois
         await b.pilote.evenementVoix(.ordre(texte: "Ouvre Safari et ensuite cherche les horaires du cinéma", sur: true, nomme: true))
         await b.pilote.attendreRepos()
@@ -48,12 +48,12 @@ final class PrecoceTests: XCTestCase {
         let feu = Feu()
         c.script = { _, _ in await feu.attendre(); return "fini" }
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
-        await b.pilote.evenementVoix(.partiel("Supprime tous mes fichiers et vide la corbeille"))
-        await b.pilote.evenementVoix(.partiel("Envoie le mail à Paul et ouvre Safari"))
+        await b.pilote.evenementVoix(.partiel("Supprime tous mes fichiers et vide la corbeille", fiable: true))
+        await b.pilote.evenementVoix(.partiel("Envoie le mail à Paul et ouvre Safari", fiable: true))
         XCTAssertTrue(b.mains.ouverts.isEmpty && b.mains.etapes.isEmpty && b.mains.actions.isEmpty)
         await b.pilote.instruction("Fais un long truc")
         try await attendre { c.tours == 1 }
-        await b.pilote.evenementVoix(.partiel("Ouvre Safari et cherche"))           // tâche en cours : la phrase finale sera une précision
+        await b.pilote.evenementVoix(.partiel("Ouvre Safari et cherche", fiable: true))           // tâche en cours : la phrase finale sera une précision
         XCTAssertTrue(b.mains.ouverts.isEmpty)
         await feu.ouvrir()
         await b.pilote.attendreRepos()
@@ -61,7 +61,7 @@ final class PrecoceTests: XCTestCase {
 
     func testFinaleDifferenteNotee() async {
         let b = await Banc(cerveau: nil)
-        await b.pilote.evenementVoix(.partiel("Ouvre Safari et puis"))
+        await b.pilote.evenementVoix(.partiel("Ouvre Safari et puis", fiable: true))
         await b.pilote.evenementVoix(.ordre(texte: "Ouvre Firefox", sur: true, nomme: true))
         await b.pilote.attendreRepos()
         XCTAssertEqual(b.mains.ouverts, ["safari", "firefox"])
@@ -97,7 +97,7 @@ final class PrecoceTests: XCTestCase {
     /// pendant la phrase (dont « ouvre Safari et »), puis UNE phrase finale complète.
     func testTranscriptionProvisoirePendantLaPhrase() throws {
         let evts = try ecouter("precoce.wav")
-        let partiels = evts.compactMap { if case .partiel(let t) = $0 { return simple(t) } else { return nil } }
+        let partiels = evts.compactMap { if case .partiel(let t, _) = $0 { return simple(t) } else { return nil } }
         let ordres = evts.compactMap { if case .ordre(let t, _, _) = $0 { return simple(t) } else { return nil } }
         XCTAssertGreaterThanOrEqual(partiels.count, 2, "\(evts)")
         XCTAssertEqual(ordres.count, 1, "\(evts)")
@@ -108,6 +108,14 @@ final class PrecoceTests: XCTestCase {
         // l'intention précoce est reconnue sur un provisoire, avant la phrase finale
         XCTAssertTrue(partiels.contains { Pilote.intentionPrecoce($0, ContexteLocal())?.ordre == .appli("safari") }, "\(partiels)")
         XCTAssertFalse(partiels.contains(ordres[0]) && partiels.last == ordres[0] && false)
+    }
+
+    /// Avec les vrais modèles : un provisoire qui commence par « Orso » est fiable.
+    func testProvisoireNommeEstFiable() throws {
+        let evts = try ecouter("precoce.wav")
+        let partiels = evts.compactMap { if case .partiel(_, let f) = $0 { return f } else { return nil } }
+        XCTAssertFalse(partiels.isEmpty)
+        XCTAssertTrue(partiels.allSatisfy { $0 }, "\(evts)")
     }
 
     /// Une phrase de plus de 60 s (coupée par le détecteur) arrive entière, en une seule phrase finale.
@@ -125,13 +133,14 @@ final class PrecoceTests: XCTestCase {
         let b = await Banc(cerveau: FauxCerveau(), mode: .cloudAutorise)
         await b.pilote.evenementVoix(.enSuspens("ouvre le dossier de"))
         await b.pilote.evenementVoix(.enSuspens("ouvre le dossier de mes"))
-        XCTAssertEqual(b.voyant.paroles, ["Continue, je t'écoute."])            // une fois, à la voix
-        XCTAssertFalse(b.voyant.textes.contains { $0.contains("écoute") })      // rien dans la bulle
+        XCTAssertTrue(b.voyant.paroles.isEmpty)                                  // plus rien à voix haute (son écho était recollé)
+        XCTAssertEqual(b.voyant.annonces.filter { $0 == .pense("… je t'écoute") }.count, 1)   // un indice discret, une fois
         XCTAssertTrue(b.ecoute.sessions.contains(Attention.SESSION))            // la suite passe sans redire « Orso »
         XCTAssertEqual(b.pilote.irritants.lire().filter { $0["type"] as? String == "phrase_coupee" }.count, 2)
         await b.pilote.evenementVoix(.ordre(texte: "ouvre le dossier de mes factures", sur: true, nomme: false))
         await b.pilote.evenementVoix(.enSuspens("et puis"))
-        XCTAssertEqual(b.voyant.paroles.count, 2)                               // nouvelle phrase : relance à nouveau permise
+        XCTAssertEqual(b.voyant.annonces.filter { $0 == .pense("… je t'écoute") }.count, 2)   // nouvelle phrase : nouvel indice
+        XCTAssertFalse(b.voyant.paroles.contains { $0.contains("écoute") })
         await b.pilote.attendreRepos()
     }
 
