@@ -122,18 +122,19 @@ final class ProcessusSysteme: ProcessusVivant, @unchecked Sendable {
     /// bloquent la plupart des signaux (constaté sur Linux : SIGINT et SIGTERM bloqués chez l'enfant, qui ne
     /// s'arrête plus). On lance donc depuis un fil dédié au masque vide.
     static func lancerSansMasque(_ p: Process) throws {
-        var erreur: Error?
+        final class Resultat: @unchecked Sendable { var erreur: Error? }
+        let res = Resultat()
         let fait = DispatchSemaphore(value: 0)
         let fil = Thread {
             var vide = sigset_t()
             sigemptyset(&vide)
             pthread_sigmask(SIG_SETMASK, &vide, nil)
-            do { try p.run() } catch { erreur = error }
+            do { try p.run() } catch { res.erreur = error }
             fait.signal()
         }
         fil.start()
         fait.wait()
-        if let e = erreur { throw e }
+        if let e = res.erreur { throw e }
     }
 
     private func ajouterErreur(_ s: String) {

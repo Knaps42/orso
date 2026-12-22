@@ -138,6 +138,7 @@ public final class MoteurOrso: @unchecked Sendable {
     private var serveur: ServeurOrso?
     private var micro: MicroMac?
     private var ecran: SourceEcranOrso?
+    private var routeur: RouteurCerveaux?
     private var taches: [Task<Void, Never>] = []
     private var etatCache = "{}"
 
@@ -172,13 +173,17 @@ public final class MoteurOrso: @unchecked Sendable {
         var ollama: [String] = []
         if capacites.ollama { ollama = await AssemblageCerveaux.modelesOllama(TransportURLSession(delai: 3)) }
         let pol = pilote.politique
+        let coffre = CoffreTrousseau()
+        let relais = RelaisIPhone()         // IA d'Apple prêtée par l'iPhone (raccourci « OrsoIA »)
         let contexte = ContexteCerveaux(dossier: dossier, mcpURL: "http://127.0.0.1:\(MoteurOrso.PORT)/mcp", mcpJeton: secret,
                                         consignes: { nom in Consignes.texte(mode: pol.resume(), cerveau: nom) },
-                                        coffre: CoffreTrousseau(), transport: transport)
+                                        coffre: coffre, transport: transport, relaisIPhone: relais)
         let (entrees, notes) = AssemblageCerveaux.entrees(capacites: capacites, reglages: reglages, contexte: contexte, modelesOllama: ollama)
-        let routeur = AssemblageCerveaux.routeur(entrees, reglages: reglages, politique: politique) { [weak pilote] m in
+        let dossierReglages = dossier
+        let routeur = AssemblageCerveaux.routeur(entrees, reglages: reglages, politique: politique, annoncer: { [weak pilote] m in
             Task { await pilote?.dire(.systeme, m) }
-        }
+        }, surChoix: { id in ReglagesCerveaux.enregistrerChoix(id, dossier: dossierReglages) },
+           inactifs: AssemblageCerveaux.clesSansActivation(coffre: coffre, reglages: reglages))
         source.source = routeur
 
         let ecran = SourceEcranOrso(SourceEcranMac(dossier: dossier))
@@ -187,6 +192,12 @@ public final class MoteurOrso: @unchecked Sendable {
                                            services: ServicesMacOrso(mains: mains, dossier: dossier), assistant: assistant, secretMCP: secret)
         await pilote.reglerOubliVoix { [weak passerelle] in try? await passerelle?.oublierVoix() }
         let serveur = ServeurOrso(moteur: passerelle, ressources: ressources)
+        if reglages.iphone != false {
+            serveur.relaisIA = relais
+            serveur.modeleIA = reglages.iphone_modele ?? .appareil
+            let telephones = serveur.telephones
+            await relais.regler(prevenir: { await telephones.lancerIA() }, prets: { await telephones.prets })
+        }
         try await serveur.demarrer(hote: "127.0.0.1", port: MoteurOrso.PORT)
         for n in notes { await pilote.dire(.systeme, n) }
 
@@ -228,6 +239,7 @@ public final class MoteurOrso: @unchecked Sendable {
 
         v.withLock {
             self.pilote = pilote; self.passerelle = passerelle; self.serveur = serveur; self.micro = micro; self.ecran = ecran
+            self.routeur = routeur
             taches = [surveillance] + (canal.map { [$0] } ?? [])
         }
         let j = await pilote.etatEssaiJSON()
@@ -237,7 +249,7 @@ public final class MoteurOrso: @unchecked Sendable {
     public func arreter() async {
         let (s, t, e) = v.withLock { () -> (ServeurOrso?, [Task<Void, Never>], SourceEcranOrso?) in
             let r = (serveur, taches, ecran)
-            serveur = nil; taches = []; ecran = nil; pilote = nil; passerelle = nil
+            serveur = nil; taches = []; ecran = nil; pilote = nil; passerelle = nil; routeur = nil
             return r
         }
         t.forEach { $0.cancel() }
@@ -250,6 +262,26 @@ public final class MoteurOrso: @unchecked Sendable {
     }
 
     var piloteCourant: Pilote? { v.withLock { pilote } }
+
+    // MARK: menu « Cerveau » de l'app
+
+    /// Tous les cerveaux détectés, pour le menu : identifiant, nom, utilisable maintenant, raison sinon.
+    public func listeCerveaux() async -> [(id: String, nom: String, disponible: Bool, raison: String)] {
+        guard let r = v.withLock({ routeur }) else { return [] }
+        return await r.liste().map { (id: $0.id, nom: $0.nom + ($0.choisi ? " (choisi)" : ""), disponible: $0.disponible, raison: $0.raison) }
+    }
+
+    /// Choisit le cerveau (nil = automatique), l'enregistre dans cerveaux.json et le dit. Rend la phrase dite.
+    @discardableResult
+    public func choisirCerveau(_ id: String?) async -> String {
+        guard let r = v.withLock({ routeur }) else { return "Orso démarre encore." }
+        let phrase = await r.choisirCerveau(id)
+        if let p = piloteCourant {
+            await p.fermerConversation()
+            await p.dire(.systeme, phrase)
+        }
+        return phrase
+    }
 
     private func majEtat(_ j: String) {
         var texte = j

@@ -53,8 +53,13 @@ public enum Raccourci {
 
     /// Raccourci signé par le Mac (outil `shortcuts` d'Apple, il faut être connecté à iCloud) ; nil si la signature échoue.
     public static func fabriquer(adresse: String, jeton: String) -> Data? {
-        #if os(macOS)
         guard let brut = try? plist(adresse: adresse, jeton: jeton) else { return nil }
+        return signer(brut)
+    }
+
+    /// Signe une liste de propriétés de raccourci avec l'outil `shortcuts` du Mac ; nil si impossible.
+    public static func signer(_ brut: Data) -> Data? {
+        #if os(macOS)
         let dossier = FileManager.default.temporaryDirectory.appendingPathComponent("orso-raccourci-" + UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: false,
@@ -85,5 +90,67 @@ public enum Raccourci {
         #else
         return nil
         #endif
+    }
+
+    // MARK: - « OrsoIA » : l'IA d'Apple de l'iPhone pour le Mac
+
+    /// Raccourci « OrsoIA » : lit la demande du Mac (GET /ia/demande), la passe à « Utiliser le modèle »
+    /// (Apple Intelligence), renvoie le texte (POST /ia/reponse). Sans demande en attente, la réponse est ignorée par le Mac.
+    /// Le texte de la demande ne passe jamais par une URL. `WFLLMModel` : valeur relevée dans des raccourcis
+    /// exportés (non documentée par Apple).
+    public static func dictionnaireIA(adresse: String, jeton: String, modele: ModeleIPhone, uuids: [String]? = nil) -> [String: Any] {
+        let u = uuids ?? (0..<5).map { _ in UUID().uuidString.uppercased() }
+        func sortie(_ uid: String, _ nom: String) -> [String: Any] {
+            ["Value": ["string": "\u{FFFC}", "attachmentsByRange": ["{0, 1}": ["OutputUUID": uid, "Type": "ActionOutput", "OutputName": nom]]],
+             "WFSerializationType": "WFTextTokenString"]
+        }
+        func pieceJointe(_ uid: String, _ nom: String) -> [String: Any] {
+            ["Value": ["OutputUUID": uid, "Type": "ActionOutput", "OutputName": nom], "WFSerializationType": "WFTextTokenAttachment"]
+        }
+        func texte(_ t: String) -> [String: Any] {
+            ["Value": ["string": t, "attachmentsByRange": [String: Any]()], "WFSerializationType": "WFTextTokenString"]
+        }
+        func champ(_ cle: String, _ valeur: [String: Any]) -> [String: Any] { ["WFItemType": 0, "WFKey": texte(cle), "WFValue": valeur] }
+        func entetes() -> [String: Any] {
+            ["Value": ["WFDictionaryFieldValueItems": [champ("Authorization", texte("Bearer " + jeton))]],
+             "WFSerializationType": "WFDictionaryFieldValue"]
+        }
+        var base = adresse
+        while base.hasSuffix("/") { base.removeLast() }
+        let actions: [[String: Any]] = [
+            ["WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+             "WFWorkflowActionParameters": ["UUID": u[0], "WFURL": base + "/ia/demande", "WFHTTPMethod": "GET", "ShowHeaders": true,
+                                            "WFHTTPHeaders": entetes()] as [String: Any]],
+            ["WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
+             "WFWorkflowActionParameters": ["UUID": u[1], "WFDictionaryKey": "texte", "WFInput": pieceJointe(u[0], "Contenu de l'URL")] as [String: Any]],
+            ["WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
+             "WFWorkflowActionParameters": ["UUID": u[2], "WFDictionaryKey": "id", "WFInput": pieceJointe(u[0], "Contenu de l'URL")] as [String: Any]],
+            ["WFWorkflowActionIdentifier": "is.workflow.actions.askllm",
+             "WFWorkflowActionParameters": ["UUID": u[3], "WFLLMPrompt": sortie(u[1], "Valeur du dictionnaire"),
+                                            "WFLLMModel": modele.valeurRaccourci, "WFGenerativeResultType": "Text"] as [String: Any]],
+            ["WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+             "WFWorkflowActionParameters": [
+                "UUID": u[4], "WFURL": base + "/ia/reponse", "WFHTTPMethod": "POST", "ShowHeaders": true, "WFHTTPBodyType": "JSON",
+                "WFHTTPHeaders": entetes(),
+                "WFJSONValues": ["Value": ["WFDictionaryFieldValueItems": [champ("id", sortie(u[2], "Valeur du dictionnaire")),
+                                                                         champ("texte", sortie(u[3], "Réponse"))]],
+                                 "WFSerializationType": "WFDictionaryFieldValue"]] as [String: Any]],
+        ]
+        return ["WFWorkflowClientVersion": "2302.0.4", "WFWorkflowMinimumClientVersion": 900,
+                "WFWorkflowMinimumClientVersionString": "900", "WFWorkflowHasShortcutInputVariables": false,
+                "WFWorkflowIcon": ["WFWorkflowIconStartColor": 4282601983, "WFWorkflowIconGlyphNumber": 59511],
+                "WFWorkflowImportQuestions": [Any](), "WFWorkflowInputContentItemClasses": [Any](), "WFWorkflowTypes": [Any](),
+                "WFWorkflowOutputContentItemClasses": [Any](), "WFQuickActionSurfaces": [Any](), "WFWorkflowActions": actions]
+    }
+
+    public static func plistIA(adresse: String, jeton: String, modele: ModeleIPhone, uuids: [String]? = nil) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: dictionnaireIA(adresse: adresse, jeton: jeton, modele: modele, uuids: uuids),
+                                           format: .binary, options: 0)
+    }
+
+    /// « OrsoIA » signé par le Mac ; nil si la signature échoue (Mac non connecté à iCloud, ou hors macOS).
+    public static func fabriquerIA(adresse: String, jeton: String, modele: ModeleIPhone) -> Data? {
+        guard let brut = try? plistIA(adresse: adresse, jeton: jeton, modele: modele) else { return nil }
+        return signer(brut)
     }
 }

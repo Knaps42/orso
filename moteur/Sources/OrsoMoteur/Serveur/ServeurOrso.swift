@@ -21,6 +21,13 @@ public final class ServeurOrso: @unchecked Sendable {
     public var battementMCP: Double = 10
     /// Fabrique du raccourci Siri (remplaçable dans les tests).
     public var fabriqueRaccourci: @Sendable (_ adresse: String, _ jeton: String) -> Data? = { a, j in Raccourci.fabriquer(adresse: a, jeton: j) }
+    /// Fabrique du raccourci « OrsoIA » (IA d'Apple de l'iPhone) ; remplaçable dans les tests.
+    public var fabriqueRaccourciIA: @Sendable (_ adresse: String, _ jeton: String, _ modele: ModeleIPhone) -> Data? = { a, j, m in
+        Raccourci.fabriquerIA(adresse: a, jeton: j, modele: m)
+    }
+    /// Relais vers l'IA d'Apple de l'iPhone (réglé par l'assemblage du moteur ; nil = routes /ia fermées).
+    public var relaisIA: RelaisIPhone?
+    public var modeleIA: ModeleIPhone = .appareil
     let journal: @Sendable (String) -> Void
     let mcp = TachesMCP()
     let raccourcis = RaccourcisPrets()
@@ -78,6 +85,10 @@ public final class ServeurOrso: @unchecked Sendable {
         r.ajouter("GET", "/micro_app") { [unowned self] q in await self.microApp(q) }
         r.ajouter("POST", "/raccourci") { [unowned self] q in await self.raccourciDemande(q) }
         r.ajouter("GET", "/raccourci/{code}/Orso.shortcut") { [unowned self] q in await self.raccourciFichier(q) }
+        r.ajouter("POST", "/raccourci-ia") { [unowned self] q in await self.raccourciIADemande(q) }
+        r.ajouter("GET", "/raccourci/{code}/OrsoIA.shortcut") { [unowned self] q in await self.raccourciFichier(q, nom: "OrsoIA.shortcut") }
+        r.ajouter("GET", "/ia/demande") { [unowned self] q in await self.iaDemande(q) }
+        r.ajouter("POST", "/ia/reponse") { [unowned self] q in await self.iaReponse(q) }
         r.ajouter("*", "/mcp") { [unowned self] q in await self.routeMCP(q) }
         r.ajouter("GET", "/icone.png") { _ in .donnees(Icone.png, type: "image/png") }
         if moteur.avecAssistant {
@@ -222,12 +233,49 @@ public final class ServeurOrso: @unchecked Sendable {
         return .json(["lien": .texte("/raccourci/\(code)/Orso.shortcut")])
     }
 
-    func raccourciFichier(_ q: RequeteHTTP) async -> ReponseHTTP {
+    func raccourciFichier(_ q: RequeteHTTP, nom: String = "Orso.shortcut") async -> ReponseHTTP {
         guard let contenu = await raccourcis.prendre(q.parametres["code"] ?? "") else {
             return .erreur(404, "Lien expiré : redemande-le depuis la page Orso.")
         }
         return .donnees(contenu, type: "application/octet-stream", entetes: [
-            ("Content-Disposition", "attachment; filename=\"Orso.shortcut\""), ("Cache-Control", "no-store")])
+            ("Content-Disposition", "attachment; filename=\"\(nom)\""), ("Cache-Control", "no-store")])
+    }
+
+    // MARK: - IA d'Apple par l'iPhone (raccourci « OrsoIA »)
+
+    /// La page demande le raccourci « OrsoIA » : fabriqué et signé par le Mac, servi une fois (5 min).
+    func raccourciIADemande(_ q: RequeteHTTP) async -> ReponseHTTP {
+        guard await bearerValable(q) else { return .erreur(401) }
+        guard relaisIA != nil else { return .json(["erreur": "L'IA d'Apple par l'iPhone n'est pas activée sur ce Mac."]) }
+        guard let base = await moteur.adresseReseau() else {
+            return .json(["erreur": "Le réseau privé n'est pas encore prêt : termine les réglages sur le Mac."])
+        }
+        let jeton = moteur.jeton, fabrique = fabriqueRaccourciIA, modele = modeleIA
+        guard let contenu = await Task.detached(operation: { fabrique(base, jeton, modele) }).value else {
+            return .json(["erreur": "Le Mac n'a pas pu signer le raccourci (il faut être connecté à iCloud sur le Mac)."])
+        }
+        let code = await raccourcis.deposer(contenu)
+        return .json(["lien": .texte("/raccourci/\(code)/OrsoIA.shortcut")])
+    }
+
+    /// Le raccourci vient chercher la demande en attente (jeton Bearer). Rien en attente : texte vide.
+    func iaDemande(_ q: RequeteHTTP) async -> ReponseHTTP {
+        guard await bearerValable(q) else { return .erreur(401) }
+        guard let relais = relaisIA else { return .erreur(404) }
+        let d = await relais.prendre()     // rien en attente : texte vide, le modèle répond à vide et le Mac ignore la réponse
+        journal(d == nil ? "ia iphone : rien en attente" : "ia iphone : demande prise")
+        return .json(["id": .texte(d?.id ?? ""), "texte": .texte(d?.texte ?? "")], entetes: [("Cache-Control", "no-store")])
+    }
+
+    /// Le raccourci rend la réponse du modèle d'Apple.
+    func iaReponse(_ q: RequeteHTTP) async -> ReponseHTTP {
+        guard await bearerValable(q) else { return .erreur(401) }
+        guard let relais = relaisIA else { return .erreur(404) }
+        guard let d = q.json?.objet, let id = d["id"]?.texte, !id.isEmpty else { return .erreur(400, "Il manque l'identifiant.") }
+        let texte = ServeurOrso.couper((d["texte"] ?? .texte("")).enTexte, 20_000)
+        let ok = await relais.repondre(id: id, texte: texte)
+        journal(ok ? "ia iphone : réponse reçue" : "ia iphone : réponse sans demande")
+        return .json(["ok": .booleen(ok)])
     }
 
     /// Réduit le son à 16 kHz et l'envoie par paquets de 100 ms (inchangé).

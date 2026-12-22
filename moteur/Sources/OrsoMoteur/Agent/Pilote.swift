@@ -16,6 +16,12 @@ import Foundation
 /// Le routeur de cerveaux (dossier Cerveaux/) : choisit l'IA pour une tâche, sous la politique de confidentialité.
 public protocol SourceCerveaux: AnyObject, Sendable {
     func cerveauPour(tache: String) async -> Cerveau?
+    /// « Utilise ChatGPT », « passe au modèle local », « quelle IA utilises-tu ? » : la phrase à dire, ou nil.
+    func commandeCerveau(_ phrase: String) async -> String?
+}
+
+extension SourceCerveaux {
+    public func commandeCerveau(_ phrase: String) async -> String? { nil }
 }
 
 public struct AppliDevant: Sendable, Equatable {
@@ -580,6 +586,10 @@ public actor Pilote: Outils {
         }
         if let info = reglageConfidentialite(s) {
             if politique.mode == .localStrict, session?.fournisseurDistant != nil { await fermerConversation() }
+            return info
+        }
+        if let info = await cerveaux.commandeCerveau(texte) {
+            await fermerConversation()          // la conversation suivante part avec le cerveau choisi
             return info
         }
         if Motif(#"(?:orso[ ,]*)?(?:coupe|eteins|ferme|desactive) (?:le |ton )?micro|micro (?:off|coupe)"#).entier(s) {

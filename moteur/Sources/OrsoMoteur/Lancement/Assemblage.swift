@@ -70,6 +70,7 @@ public final class SourceDifferee: SourceCerveaux, @unchecked Sendable {
         set { v.withLock { _source = newValue } }
     }
     public func cerveauPour(tache: String) async -> Cerveau? { await source?.cerveauPour(tache: tache) }
+    public func commandeCerveau(_ phrase: String) async -> String? { await source?.commandeCerveau(phrase) }
 }
 
 // MARK: - réglages des cerveaux
@@ -105,7 +106,22 @@ public struct ReglagesCerveaux: Codable, Equatable, Sendable {
     public var lmstudio: [String]?
     public var api: [API]?
     public var plafond_usd: Double?
+    /// Cerveau choisi par l'utilisateur (menu ou « utilise ChatGPT ») ; absent = choix automatique.
+    public var choisi: String?
+    /// IA d'Apple via l'iPhone : faux pour ne jamais la proposer (par défaut : proposée quand un iPhone a le raccourci).
+    public var iphone: Bool?
+    /// « appareil » (défaut, rien ne part chez Apple) ou « cloud » (Private Cloud Compute).
+    public var iphone_modele: ModeleIPhone?
     public init() {}
+
+    /// Enregistre le choix dans cerveaux.json sans toucher au reste du fichier (0600).
+    public static func enregistrerChoix(_ id: String?, dossier: URL) {
+        let f = dossier.appendingPathComponent("cerveaux.json")
+        var d = ((try? Data(contentsOf: f)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        if let id { d["choisi"] = id } else { d.removeValue(forKey: "choisi") }
+        guard let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? ecrirePrive(String(decoding: data, as: UTF8.self), vers: f)
+    }
 
     public static func lire(_ dossier: URL) -> ReglagesCerveaux {
         guard let d = try? Data(contentsOf: dossier.appendingPathComponent("cerveaux.json")),
@@ -124,10 +140,13 @@ public struct ContexteCerveaux: Sendable {
     public var lanceur: Lanceur
     public var coffre: Coffre
     public var transport: TransportHTTP
+    /// Relais vers l'IA d'Apple de l'iPhone (nil : pas de serveur téléphone).
+    public var relaisIPhone: RelaisIPhone?
     public init(dossier: URL, mcpURL: String = "http://127.0.0.1:8765/mcp", mcpJeton: String, consignes: @escaping @Sendable (String) -> String,
-                lanceur: Lanceur = LanceurSysteme(), coffre: Coffre, transport: TransportHTTP = TransportURLSession()) {
+                lanceur: Lanceur = LanceurSysteme(), coffre: Coffre, transport: TransportHTTP = TransportURLSession(),
+                relaisIPhone: RelaisIPhone? = nil) {
         self.dossier = dossier; self.mcpURL = mcpURL; self.mcpJeton = mcpJeton; self.consignes = consignes
-        self.lanceur = lanceur; self.coffre = coffre; self.transport = transport
+        self.lanceur = lanceur; self.coffre = coffre; self.transport = transport; self.relaisIPhone = relaisIPhone
     }
 
     public func config(_ agent: String, nom: String, executable: String?) -> ConfigAgent {
@@ -164,6 +183,10 @@ public enum AssemblageCerveaux {
         if c.appleIntelligence && r.apple != false {
             e.append(EntreeRouteur(CerveauApple(consignes: x.consignes("Apple Intelligence (sur le Mac)")), cout: .gratuit,
                                    vitesse: .rapide, tachesLongues: false))
+        }
+        if let relais = x.relaisIPhone, r.iphone != false {
+            e.append(EntreeRouteur(CerveauIPhone(relais: relais, modele: r.iphone_modele ?? .appareil), cout: .gratuit,
+                                   vitesse: .lente, tachesLongues: false))
         }
         let ollama = r.ollama ?? (c.ollama ? Array(modelesOllama.prefix(1)) : [])
         for m in ollama {
@@ -222,7 +245,24 @@ public enum AssemblageCerveaux {
 
     /// Le routeur d'Orso : le Pilote obtient lui-même les accords (`confirmationParAppelant`).
     public static func routeur(_ entrees: [EntreeRouteur], reglages: ReglagesCerveaux, politique: PolitiqueAgent,
-                               annoncer: (@Sendable (String) -> Void)? = nil) -> RouteurCerveaux {
-        RouteurCerveaux(entrees, ordre: reglages.ordre ?? [], politique: politique, annoncer: annoncer, confirmationParAppelant: true)
+                               annoncer: (@Sendable (String) -> Void)? = nil, surChoix: (@Sendable (String?) -> Void)? = nil,
+                               inactifs: [LigneCerveau] = []) -> RouteurCerveaux {
+        RouteurCerveaux(entrees, ordre: reglages.ordre ?? [], politique: politique, annoncer: annoncer, confirmationParAppelant: true,
+                        choisi: reglages.choisi, surChoix: surChoix, inactifs: inactifs)
+    }
+
+    /// Clés d'API présentes dans le coffre pour une API qui n'est pas activée : montrées dans le menu, jamais utilisées
+    /// (API payantes désactivées par défaut : il faut un tarif et un plafond dans cerveaux.json).
+    public static func clesSansActivation(coffre: Coffre, reglages r: ReglagesCerveaux) -> [LigneCerveau] {
+        let actives = Set((r.api ?? []).filter { $0.active == true }.map { profil($0.fournisseur, $0.modele)?.compteCoffre ?? "" })
+        let connus: [(String, String, String)] = [("openai", "OpenAI API", "openai"), ("mistral", "Mistral API", "mistral"),
+            ("xai", "xAI Grok API", "grok"), ("deepseek", "DeepSeek API", "deepseek"), ("groq", "Groq API", "groq"),
+            ("openrouter", "OpenRouter API", "openrouter"), ("anthropic", "Claude API", "anthropic-api"), ("gemini", "Gemini API", "gemini-api")]
+        return connus.compactMap { (compte, nom, famille) in
+            guard !actives.contains(compte), let k = coffre.lire(compte), !k.isEmpty else { return nil }
+            return LigneCerveau(id: famille + ":", nom: nom, disponible: false,
+                                raison: "clé présente, API payante non activée : règle un modèle, un tarif et un plafond dans cerveaux.json.",
+                                choisi: false, destinataire: "envoyé à \(nom)")
+        }
     }
 }
