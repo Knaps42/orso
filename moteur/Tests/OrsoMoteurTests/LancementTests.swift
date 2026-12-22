@@ -217,6 +217,28 @@ final class LancementTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("différent de celui attendu"))
         }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: d2.path).isEmpty)
+        // archive qui ne contient pas le modèle complet : rien n'est mis à sa place, pas de plantage
+        let src3 = dossierTemporaire("src3")
+        try FileManager.default.createDirectory(at: src3.appendingPathComponent("parakeet"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: src3.appendingPathComponent("parakeet/autre.txt"))
+        let r3 = await LanceurSysteme().executer(CommandeLancee(executable: tar, arguments: ["-cjf", src3.appendingPathComponent("p.tar.bz2").path, "parakeet"],
+                                                                environnement: ["PATH": "/usr/bin:/bin:/usr/local/bin"], dossier: src3.path))
+        XCTAssertEqual(r3.code, 0)
+        let tronquee = try Data(contentsOf: src3.appendingPathComponent("p.tar.bz2"))
+        let d3 = dossierTemporaire("modeles3")
+        do {
+            try await ModelesVoix.installer(dans: d3, liste: [(nom: "parakeet.tar.bz2", adresse: "parakeet.tar.bz2", empreinte: EmpreinteSHA256.hex(tronquee))],
+                                            base: "https://exemple.test/", telechargeur: FauxTelechargeur(contenus: ["parakeet.tar.bz2": tronquee]))
+            XCTFail("devait refuser")
+        } catch {
+            XCTAssertTrue("\(error)".contains("décompression impossible"))
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: d3.path).isEmpty)
+        // dossier abîmé déjà présent (sans tokens.txt) : effacé puis réinstallé
+        let d4 = dossierTemporaire("modeles4")
+        try FileManager.default.createDirectory(at: d4.appendingPathComponent("parakeet"), withIntermediateDirectories: true)
+        try await ModelesVoix.installer(dans: d4, liste: [liste[1]], base: "https://exemple.test/", telechargeur: t)
+        XCTAssertTrue(ModelesVoix.complet(d4.appendingPathComponent("parakeet")))
     }
 
     // MARK: assistant d'installation

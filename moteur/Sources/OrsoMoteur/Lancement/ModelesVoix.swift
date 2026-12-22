@@ -102,6 +102,14 @@ public struct TelechargeurURLSession: Telechargeur {
     }
 }
 
+/// Vrai au premier appel de `premiere()`, faux ensuite (sûr entre fils).
+public final class UneSeuleFois: @unchecked Sendable {
+    private let v = NSLock()
+    private var fait = false
+    public init() {}
+    public func premiere() -> Bool { v.withLock { defer { fait = true }; return !fait } }
+}
+
 public enum ModelesVoix {
     public static let BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
     public static let PARAKEET = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
@@ -120,13 +128,29 @@ public enum ModelesVoix {
         (PIPER + ".tar.bz2", "tts-models/" + PIPER + ".tar.bz2", "e9830a331a16f6cc5ef3116a287065e015d3495c3f56b974889a266da7f89a7f"),
     ]
 
+    /// Fichiers indispensables d'un modèle décompressé et leur taille minimale en octets : un dossier
+    /// tronqué (coupure pendant la décompression, disque plein…) n'est jamais considéré comme installé.
+    public static let ESSENTIELS: [String: [(fichier: String, taille: Int)]] = [
+        PIPER: [("tokens.txt", 100), ("fr_FR-upmc-medium.onnx", 50_000_000)],
+        PARAKEET: [("tokens.txt", 1_000), ("encoder.int8.onnx", 400_000_000),
+                   ("decoder.int8.onnx", 5_000_000), ("joiner.int8.onnx", 2_000_000)],
+    ]
+
+    /// Le modèle décompressé `dossier` est-il complet (présence ET taille minimale de chaque fichier) ?
+    /// Modèle inconnu de `ESSENTIELS` : `tokens.txt` non vide suffit.
+    public static func complet(_ dossier: URL) -> Bool {
+        let liste = ESSENTIELS[dossier.lastPathComponent] ?? [("tokens.txt", 1)]
+        return liste.allSatisfy { e in
+            let a = try? FileManager.default.attributesOfItem(atPath: dossier.appendingPathComponent(e.fichier).path)
+            return ((a?[.size] as? NSNumber)?.intValue ?? 0) >= e.taille
+        }
+    }
+
     /// Dossier du modèle Piper s'il est complet (dans l'app, sinon téléchargé), nil sinon.
     public static func piper(livres: URL, telecharges: URL) -> URL? {
         for d in [livres, telecharges] {
             let m = d.appendingPathComponent(PIPER)
-            let fm = FileManager.default
-            if fm.fileExists(atPath: m.appendingPathComponent("tokens.txt").path),
-               fm.fileExists(atPath: m.appendingPathComponent("fr_FR-upmc-medium.onnx").path) { return m }
+            if complet(m) { return m }
         }
         return nil
     }
@@ -161,23 +185,35 @@ public enum ModelesVoix {
         try fm.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for (i, m) in liste.enumerated() {
             let archive = m.nom.hasSuffix(".tar.bz2")
-            let final = archive ? d.appendingPathComponent(String(m.nom.dropLast(8)) + "/tokens.txt") : d.appendingPathComponent(m.nom)
-            if fm.fileExists(atPath: final.path) { continue }
+            let final = archive ? d.appendingPathComponent(String(m.nom.dropLast(8))) : d.appendingPathComponent(m.nom)
+            if archive ? complet(final) : fm.fileExists(atPath: final.path) { continue }
+            // modèle abîmé ou incomplet : effacé, puis retéléchargé
+            if fm.fileExists(atPath: final.path) { try? fm.removeItem(at: final) }
             guard let url = URL(string: base + m.adresse) else { throw ErreurOutil("adresse invalide") }
             avance("Téléchargement \(i + 1) sur \(liste.count)…")
             let tmp = d.appendingPathComponent(m.nom + ".part")
-            try await telechargeur.telecharger(url, vers: tmp)
-            guard try empreinte(tmp) == m.empreinte else {
+            try? fm.removeItem(at: tmp)
+            do { try await telechargeur.telecharger(url, vers: tmp) } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
+            guard (try? empreinte(tmp)) == m.empreinte else {
                 try? fm.removeItem(at: tmp)
                 throw ErreurOutil("\(m.nom) : fichier différent de celui attendu, installation annulée.")
             }
             if archive {
                 avance("Décompression…")
+                // décompressé à part, puis renommé d'un coup : jamais de dossier à moitié rempli à sa place
+                let etape = d.appendingPathComponent(".decompression-\(UUID().uuidString)", isDirectory: true)
+                defer { try? fm.removeItem(at: etape); try? fm.removeItem(at: tmp) }
+                try fm.createDirectory(at: etape, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let tar = ["/usr/bin/tar", "/bin/tar", "/usr/local/bin/tar"].first { fm.isExecutableFile(atPath: $0) } ?? "/usr/bin/tar"
-                let r = await LanceurSysteme().executer(CommandeLancee(executable: tar, arguments: ["-xjf", tmp.path, "-C", d.path],
-                                                                       environnement: ["PATH": "/usr/bin:/bin:/usr/local/bin"], dossier: d.path), delai: 600)
-                try? fm.removeItem(at: tmp)
-                guard r.code == 0, fm.fileExists(atPath: final.path) else { throw ErreurOutil("décompression impossible de \(m.nom)") }
+                let r = await LanceurSysteme().executer(CommandeLancee(executable: tar, arguments: ["-xjf", tmp.path, "-C", etape.path],
+                                                                       environnement: ["PATH": "/usr/bin:/bin:/usr/local/bin"], dossier: etape.path), delai: 600)
+                let extrait = etape.appendingPathComponent(final.lastPathComponent)
+                guard r.code == 0, complet(extrait) else { throw ErreurOutil("décompression impossible de \(m.nom)") }
+                try? fm.removeItem(at: final)
+                try fm.moveItem(at: extrait, to: final)
             } else {
                 try? fm.removeItem(at: final)
                 try fm.moveItem(at: tmp, to: final)

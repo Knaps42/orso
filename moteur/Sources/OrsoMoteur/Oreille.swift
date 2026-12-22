@@ -68,10 +68,9 @@ public final class Oreille {
     }
 
     public static func installes(_ d: URL) -> Bool {
-        ["silero_vad.onnx", "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
-         "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt"].allSatisfy {
+        ["silero_vad.onnx", "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"].allSatisfy {
             FileManager.default.fileExists(atPath: d.appendingPathComponent($0).path)
-        }
+        } && ModelesVoix.complet(d.appendingPathComponent(ModelesVoix.PARAKEET))
     }
 
     public func charger() throws {

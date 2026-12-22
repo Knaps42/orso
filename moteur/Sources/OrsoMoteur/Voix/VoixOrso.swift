@@ -86,6 +86,9 @@ public final class VoixOrso: Parole, @unchecked Sendable {
     private var dernierEssai = Date.distantPast
     private let sortie = SortieSonMac()
     private let chargement = DispatchQueue(label: "orso.voix.chargement")
+    /// Appelé avec le dossier du modèle quand ses fichiers sont là mais ne s'ouvrent pas (modèle abîmé) :
+    /// l'appelant l'efface et le retélécharge ; d'ici là, la voix du Mac répond.
+    public var reparer: (@Sendable (URL) -> Void)?
 
     /// `modeles` : dossier du modèle Piper s'il est installé. `espeak` : dossier contenant `espeak-ng`
     /// et `espeak-ng-data` (Contents/Resources/espeak dans l'app).
@@ -115,7 +118,10 @@ public final class VoixOrso: Parole, @unchecked Sendable {
         if let p = v.withLock({ piper }) { return p }
         guard force || v.withLock({ Date().timeIntervalSince(dernierEssai) > 30 }) else { return nil }
         v.withLock { dernierEssai = Date() }
-        guard let m = modeles(), let e = espeak, let p = VoixPiper.charger(modele: m, espeak: e, sortie: sortie) else { return nil }
+        guard let m = modeles(), let e = espeak else { return nil }
+        let reparer = self.reparer
+        guard let p = VoixPiper.charger(modele: m, espeak: e, sortie: sortie, secours: mac,
+                                        modeleAbime: { reparer?(m) }) else { return nil }
         v.withLock { piper = p }
         NSLog("Orso : voix Piper UPMC prête")
         return p

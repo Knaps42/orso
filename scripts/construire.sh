@@ -40,7 +40,13 @@ if command -v gh >/dev/null 2>&1 && gh release view wakeword-hey-orso >/dev/null
 else
   echo "== Modèle Hey Orso non encore entraîné : commandes sans mot d'appel disponibles"
 fi
-cp -R "$CACHE" "$M"
+# seuls les modèles nommés vont dans l'app (le cache contient aussi l'archive des sources espeak-ng, etc.)
+mkdir -p "$M"
+cp "$CACHE/silero_vad.onnx" "$CACHE/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx" "$M/"
+cp -R "$CACHE/$PARAKEET" "$M/"
+for f in hey_orso.onnx hey_orso.sha256 hey_orso.threshold; do
+  if [ -f "$CACHE/$f" ]; then cp "$CACHE/$f" "$M/"; fi
+done
 cp "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs/fr.wav "$SORTIE/essai-fr.wav" 2>/dev/null || true
 # la reconnaissance livrée est vérifiée sur ce même échantillon par les tests du moteur (swift test, vrais modèles)
 rm -rf "$M"/sherpa-onnx-nemo-parakeet-*/test_wavs "$M"/sherpa-onnx-nemo-parakeet-*/README.md "$M"/*.part "$M"/*.bz2
@@ -54,7 +60,7 @@ ROUE="$SORTIE/roue-sherpa"; rm -rf "$ROUE"; mkdir -p "$ROUE"
 INDEX=$(curl -fsSL --retry 3 https://pypi.org/simple/sherpa-onnx-core/)
 LIEN=""
 for motif in "macosx_[0-9_]*_${PUCE}\.whl" "macosx_[0-9_]*_universal2\.whl"; do
-  LIEN=$(echo "$INDEX" | grep -oE "href=\"[^\"]*sherpa_onnx_core-2\.0\.4-py3-none-$motif[^\"]*\"" | head -1 | sed -e 's/^href="//' -e 's/"$//')
+  LIEN=$(echo "$INDEX" | { grep -oE "href=\"[^\"]*sherpa_onnx_core-2\.0\.4-py3-none-$motif[^\"]*\"" || true; } | head -1 | sed -e 's/^href="//' -e 's/"$//')
   [ -n "$LIEN" ] && break
 done
 [ -n "$LIEN" ] || { echo "roue sherpa-onnx-core 2.0.4 introuvable pour $PUCE"; exit 1; }

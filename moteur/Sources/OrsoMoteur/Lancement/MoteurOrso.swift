@@ -179,6 +179,22 @@ public final class MoteurOrso: @unchecked Sendable {
         let livres = modeles, telecharges = dossier.appendingPathComponent("modeles", isDirectory: true)
         let voix = VoixOrso(dossier: dossier, modeles: { ModelesVoix.piper(livres: livres, telecharges: telecharges) })
         var telechargementVoix: Task<Void, Never>?
+        // modèle téléchargé abîmé (fichiers présents mais illisibles) : effacé puis retéléchargé, une fois par lancement
+        let reparationFaite = UneSeuleFois()
+        voix.reparer = { m in
+            guard m.deletingLastPathComponent().standardizedFileURL.path == telecharges.standardizedFileURL.path,
+                  reparationFaite.premiere() else { return }
+            NSLog("Orso : modèle de voix abîmé, retéléchargement ; voix du Mac en attendant")
+            try? FileManager.default.removeItem(at: m)
+            Task.detached(priority: .background) {
+                do {
+                    _ = try await ModelesVoix.installerPiper(dans: telecharges)
+                    voix.prechauffer()
+                } catch {
+                    NSLog("Orso : voix Piper non retéléchargée (\(error)) ; voix du Mac")
+                }
+            }
+        }
         if ModelesVoix.piper(livres: livres, telecharges: telecharges) != nil {
             voix.prechauffer()
         } else {
