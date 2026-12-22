@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 
 // Outil `terminal` : une commande shell, avec accord AVANT tout ce qui supprime, écrase, installe,
 // utilise sudo, change des réglages système ou publie. Les commandes qui lisent des secrets sont refusées :
@@ -77,6 +80,9 @@ public enum Terminal {
 }
 
 /// Exécution réelle par /bin/zsh (Mac) ou /bin/sh. Entrée fermée ; sortie et erreurs mêlées ; arrêt au délai.
+/// Lancement depuis un fil au masque de signaux vide (comme Cerveaux/Processus.swift) : lancé depuis un fil
+/// de Swift Concurrency, l'enfant hériterait de SIGINT/SIGTERM bloqués et ne s'arrêterait plus.
+/// Fin attendue par `waitpid` sur Linux (Process n'y signale pas toujours la fin).
 public final class ExecuteurProcessus: ExecuteurCommandes, @unchecked Sendable {
     public init() {}
 
@@ -95,24 +101,52 @@ public final class ExecuteurProcessus: ExecuteurCommandes, @unchecked Sendable {
         p.standardError = tube
         p.standardInput = FileHandle.nullDevice
         let lu = SortieLue()
-        tube.fileHandleForReading.readabilityHandler = { h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil } else { lu.ajouter(d) }
+        let fin = FinProcessus()
+        try ProcessusSysteme.lancerSansMasque(p)
+        let lecteur = tube.fileHandleForReading
+        Thread.detachNewThread {
+            while true {
+                let d = lecteur.availableData
+                if d.isEmpty { break }
+                lu.ajouter(d)
+            }
+            lu.finir()
         }
-        try p.run()
-        let fin = Date().addingTimeInterval(min(max(delai, 1), Terminal.DELAI_MAX))
-        var depasse = false
-        while p.isRunning {
-            if Date() > fin { depasse = true; arreter(p); break }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            if Task.isCancelled { arreter(p); break }
+        let pid = p.processIdentifier
+        Thread.detachNewThread {
+            #if os(Linux)
+            var st: Int32 = 0
+            let r = waitpid(pid, &st, 0)
+            if r == pid { fin.poser((st & 0x7f) == 0 ? (st >> 8) & 0xff : 128 + (st & 0x7f)) }
+            else { while p.isRunning { usleep(20_000) }; fin.poser(p.terminationStatus) }
+            #else
+            p.waitUntilExit()
+            fin.poser(p.terminationStatus)
+            #endif
         }
-        p.waitUntilExit()
-        tube.fileHandleForReading.readabilityHandler = nil
-        // un petit-enfant resté en vie garderait le tube ouvert : on ne lit la fin que si tout s'est terminé normalement
-        if !depasse, let reste = try? tube.fileHandleForReading.readToEnd() { lu.ajouter(reste) }
-        return ResultatCommande(code: p.terminationStatus, sortie: lu.texte, depasse: depasse)
+        let limite = Date().addingTimeInterval(min(max(delai, 1), Terminal.DELAI_MAX))
+        var depasse = false, arretDemande: Date?
+        while fin.code == nil {
+            if arretDemande == nil && (Date() > limite || Task.isCancelled) {
+                depasse = Date() > limite
+                arreter(p)
+                arretDemande = Date()
+            }
+            if let a = arretDemande, Date().timeIntervalSince(a) > 2 { kill(pid, SIGKILL); break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // un petit-enfant resté en vie garderait le tube ouvert : on n'attend la fin de la lecture qu'un instant
+        let finLecture = Date().addingTimeInterval(depasse ? 0.1 : 1)
+        while !lu.fini && Date() < finLecture { try? await Task.sleep(nanoseconds: 10_000_000) }
+        return ResultatCommande(code: fin.code ?? (depasse ? 143 : -1), sortie: lu.texte, depasse: depasse)
     }
+}
+
+final class FinProcessus: @unchecked Sendable {
+    private let v = NSLock()
+    private var _code: Int32?
+    func poser(_ c: Int32) { v.withLock { if _code == nil { _code = c } } }
+    var code: Int32? { v.withLock { _code } }
 }
 
 /// Arrête la commande et ses enfants directs (pkill -P), puis le shell.
@@ -120,14 +154,23 @@ func arreter(_ p: Process) {
     let k = Process()
     k.executableURL = URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: "/usr/bin/pkill") ? "/usr/bin/pkill" : "/bin/pkill")
     k.arguments = ["-TERM", "-P", String(p.processIdentifier)]
-    try? k.run()
-    k.waitUntilExit()
+    if (try? ProcessusSysteme.lancerSansMasque(k)) != nil {
+        #if os(Linux)
+        var st: Int32 = 0
+        _ = waitpid(k.processIdentifier, &st, 0)
+        #else
+        k.waitUntilExit()
+        #endif
+    }
     p.terminate()
 }
 
 final class SortieLue: @unchecked Sendable {
     private var d = Data()
+    private var _fini = false
     private let v = NSLock()
+    func finir() { v.withLock { _fini = true } }
+    var fini: Bool { v.withLock { _fini } }
     func ajouter(_ x: Data) { v.lock(); if d.count < 4_000_000 { d.append(x) }; v.unlock() }
     var texte: String { v.lock(); defer { v.unlock() }; return String(decoding: d, as: UTF8.self) }
 }

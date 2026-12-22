@@ -1,0 +1,228 @@
+import Foundation
+
+// Assemblage du moteur (partie testable sur Linux) : la vraie politique d'Agent/ vue par les cerveaux,
+// le routeur de Cerveaux/ comme source de cerveaux du Pilote, et la liste des cerveaux construite à partir
+// des capacités détectées et des réglages de l'utilisateur (~/.pilote-mac/cerveaux.json).
+//
+// Par défaut (pas de fichier) : seuls les agents officiels en ligne de commande détectés (Claude Code,
+// Codex, Gemini CLI, Antigravity ; leur connexion est vérifiée par `disponible()` au moment du choix) et les
+// IA locales (Apple Intelligence si disponible, Ollama s'il répond). Aucune API payante : une API ne
+// s'active que si l'utilisateur l'a activée, avec un tarif ET un plafond de dépense.
+
+// MARK: - politique
+
+/// La `Politique` d'Agent/ vue par les cerveaux (protocole `PolitiqueDonnees`). La décision est prise par le
+/// Pilote (son acteur possède la politique, et l'accord ponctuel de la tâche en cours compte). Tant que le
+/// Pilote n'est pas branché : Local strict.
+public final class PolitiqueAgent: PolitiqueDonnees, @unchecked Sendable {
+    private let v = NSLock()
+    private weak var _pilote: Pilote?
+    public init() {}
+    public var pilote: Pilote? {
+        get { v.withLock { _pilote } }
+        set { v.withLock { _pilote = newValue } }
+    }
+
+    public func decider(_ d: DemandeDonnees) async -> DecisionDonnees {
+        guard let p = pilote else { return await PolitiqueLocaleStricte().decider(d) }
+        return await p.deciderPourCerveaux(d)
+    }
+
+    /// Traduction pure (mêmes valeurs brutes « D1 »…, mêmes clés de fournisseur).
+    public static func traduire(_ d: Decision) -> DecisionDonnees {
+        switch d.verdict {
+        case .allow: return .autoriser
+        case .deny: return .refuser(d.raison)
+        case .requireConfirmation: return .confirmer(d.raison)
+        }
+    }
+}
+
+extension Pilote {
+    func deciderPourCerveaux(_ d: DemandeDonnees) -> DecisionDonnees {
+        guard let f = d.fournisseur else {
+            return .autoriser                       // reste sur le Mac
+        }
+        let classes = Set(d.niveaux.compactMap { ClasseDonnees(rawValue: $0.rawValue) })
+        return PolitiqueAgent.traduire(politique.decider(DemandeTransfert(f, classes, finalite: d.finalite, tache: d.tache ?? tacheId)))
+    }
+
+    /// Consignes d'Orso pour un cerveau donné par son nom (même texte que `consignes(pour:)`).
+    public func consignesTexte(cerveau nom: String) -> String { Consignes.texte(mode: politique.resume(), cerveau: nom) }
+
+    /// L'état complet (même contenu que « !etat » du canal d'essai), en JSON, pour le menu de l'app.
+    public func etatEssaiJSON() async -> String {
+        let r = await consigneEssai("!etat")
+        guard let d = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) else { return "{}" }
+        return String(decoding: d, as: UTF8.self)
+    }
+}
+
+extension RouteurCerveaux: SourceCerveaux {}
+
+/// Source de cerveaux branchée après coup (le routeur a besoin des consignes du Pilote, qui a besoin d'une source).
+public final class SourceDifferee: SourceCerveaux, @unchecked Sendable {
+    private let v = NSLock()
+    private var _source: SourceCerveaux?
+    public init() {}
+    public var source: SourceCerveaux? {
+        get { v.withLock { _source } }
+        set { v.withLock { _source = newValue } }
+    }
+    public func cerveauPour(tache: String) async -> Cerveau? { await source?.cerveauPour(tache: tache) }
+}
+
+// MARK: - réglages des cerveaux
+
+/// ~/.pilote-mac/cerveaux.json (tout est facultatif).
+/// ```
+/// { "ordre": ["claude-code", "ollama:qwen2.5:7b"],
+///   "agents": {"codex": false},                     // agents CLI détectés : actifs sauf « false »
+///   "apple": true, "ollama": ["qwen2.5:7b"], "lmstudio": [],
+///   "api": [{"fournisseur": "mistral", "modele": "mistral-large-latest", "active": true,
+///            "tarif": {"entree": 2, "sortie": 6}, "images": false}],
+///   "plafond_usd": 5 }
+/// ```
+public struct ReglagesCerveaux: Codable, Equatable, Sendable {
+    public struct API: Codable, Equatable, Sendable {
+        public var fournisseur: String          // openai, mistral, grok, deepseek, groq, openrouter, anthropic, gemini, lmstudio, llamacpp
+        public var modele: String
+        public var active: Bool?
+        public var tarif: TarifReglage?
+        public var images: Bool?
+        public init(fournisseur: String, modele: String, active: Bool? = nil, tarif: TarifReglage? = nil, images: Bool? = nil) {
+            self.fournisseur = fournisseur; self.modele = modele; self.active = active; self.tarif = tarif; self.images = images
+        }
+    }
+    public struct TarifReglage: Codable, Equatable, Sendable {
+        public var entree: Double, sortie: Double
+        public init(entree: Double, sortie: Double) { self.entree = entree; self.sortie = sortie }
+    }
+    public var ordre: [String]?
+    public var agents: [String: Bool]?
+    public var apple: Bool?
+    public var ollama: [String]?
+    public var lmstudio: [String]?
+    public var api: [API]?
+    public var plafond_usd: Double?
+    public init() {}
+
+    public static func lire(_ dossier: URL) -> ReglagesCerveaux {
+        guard let d = try? Data(contentsOf: dossier.appendingPathComponent("cerveaux.json")),
+              let r = try? JSONDecoder().decode(ReglagesCerveaux.self, from: d) else { return ReglagesCerveaux() }
+        return r
+    }
+}
+
+/// Ce qu'il faut pour fabriquer les cerveaux.
+public struct ContexteCerveaux: Sendable {
+    public var dossier: URL                  // ~/.pilote-mac (un sous-dossier privé par cerveau)
+    public var mcpURL: String                // http://127.0.0.1:8765/mcp
+    public var mcpJeton: String              // secret MCP de la passerelle
+    /// Consignes d'Orso pour un cerveau (nom affiché) : `Pilote.consignesTexte(cerveau:)`.
+    public var consignes: @Sendable (String) -> String
+    public var lanceur: Lanceur
+    public var coffre: Coffre
+    public var transport: TransportHTTP
+    public init(dossier: URL, mcpURL: String = "http://127.0.0.1:8765/mcp", mcpJeton: String, consignes: @escaping @Sendable (String) -> String,
+                lanceur: Lanceur = LanceurSysteme(), coffre: Coffre, transport: TransportHTTP = TransportURLSession()) {
+        self.dossier = dossier; self.mcpURL = mcpURL; self.mcpJeton = mcpJeton; self.consignes = consignes
+        self.lanceur = lanceur; self.coffre = coffre; self.transport = transport
+    }
+
+    public func config(_ agent: String, nom: String, executable: String?) -> ConfigAgent {
+        ConfigAgent(mcpURL: mcpURL, mcpJeton: mcpJeton, dossier: dossier.appendingPathComponent("cerveaux/\(agent)", isDirectory: true),
+                    consignes: consignes(nom), executable: executable, lanceur: lanceur, nomServeurMCP: "mac")
+    }
+}
+
+public enum AssemblageCerveaux {
+    /// Liste des cerveaux du routeur, et les notes à montrer (API ignorée faute de tarif…).
+    public static func entrees(capacites c: CapacitesPoste, reglages r: ReglagesCerveaux, contexte x: ContexteCerveaux,
+                               modelesOllama: [String] = []) -> (entrees: [EntreeRouteur], notes: [String]) {
+        var e: [EntreeRouteur] = []
+        var notes: [String] = []
+        let agents = r.agents ?? [:]
+        func actif(_ a: String) -> Bool { c.agents[a] != nil && agents[a] != false }
+        if actif("claude") {
+            e.append(EntreeRouteur(CerveauClaudeCode(config: x.config("claude-code", nom: "Claude Code (Anthropic)", executable: c.agents["claude"])),
+                                   cout: .abonnement, vitesse: .moyenne))
+        }
+        if actif("codex") {
+            e.append(EntreeRouteur(CerveauCodex(config: x.config("codex", nom: "Codex (OpenAI)", executable: c.agents["codex"])),
+                                   cout: .abonnement, vitesse: .moyenne))
+        }
+        if actif("gemini") {
+            e.append(EntreeRouteur(CerveauGeminiCLI(config: x.config("gemini", nom: "Gemini CLI (Google)", executable: c.agents["gemini"])),
+                                   cout: .abonnement, vitesse: .moyenne))
+        }
+        if actif("agy") {
+            e.append(EntreeRouteur(CerveauAntigravity(config: x.config("agy", nom: "Antigravity (Google)", executable: c.agents["agy"])),
+                                   cout: .abonnement, vitesse: .moyenne))
+        }
+        // IA locales : rien ne quitte le Mac
+        if c.appleIntelligence && r.apple != false {
+            e.append(EntreeRouteur(CerveauApple(consignes: x.consignes("Apple Intelligence (sur le Mac)")), cout: .gratuit,
+                                   vitesse: .rapide, tachesLongues: false))
+        }
+        let ollama = r.ollama ?? (c.ollama ? Array(modelesOllama.prefix(1)) : [])
+        for m in ollama {
+            let p = ProfilAPI.ollama(m)
+            e.append(EntreeRouteur(CerveauAPI(profil: p, transport: x.transport, coffre: x.coffre, consignes: x.consignes(p.nomAffiche)),
+                                   cout: .gratuit, vitesse: .moyenne))
+        }
+        for m in r.lmstudio ?? [] {
+            let p = ProfilAPI.lmStudio(m)
+            e.append(EntreeRouteur(CerveauAPI(profil: p, transport: x.transport, coffre: x.coffre, consignes: x.consignes(p.nomAffiche)),
+                                   cout: .gratuit, vitesse: .moyenne))
+        }
+        // API : désactivées par défaut ; payantes seulement avec un tarif et un plafond
+        let plafond = r.plafond_usd ?? 0
+        let budget = plafond > 0 ? Budget(plafondUSD: plafond) : nil
+        for a in r.api ?? [] where a.active == true {
+            guard var p = profil(a.fournisseur, a.modele) else { notes.append("API « \(a.fournisseur) » inconnue : ignorée."); continue }
+            p.active = true
+            if let i = a.images { p.images = i }
+            if p.payant {
+                guard let t = a.tarif else { notes.append("\(p.nomAffiche) : pas de tarif réglé, API ignorée (le plafond ne pourrait pas être tenu)."); continue }
+                guard budget != nil else { notes.append("\(p.nomAffiche) : pas de plafond de dépense réglé, API ignorée."); continue }
+                p.tarif = Tarif(entree: t.entree, sortie: t.sortie)
+            }
+            e.append(EntreeRouteur(CerveauAPI(profil: p, transport: x.transport, coffre: x.coffre, budget: p.payant ? budget : nil,
+                                              consignes: x.consignes(p.nomAffiche)),
+                                   cout: p.payant ? .payant : .gratuit, vitesse: .moyenne))
+        }
+        return (e, notes)
+    }
+
+    static func profil(_ f: String, _ m: String) -> ProfilAPI? {
+        switch f {
+        case "openai": return .openAI(m)
+        case "mistral": return .mistral(m)
+        case "grok", "xai": return .grok(m)
+        case "deepseek": return .deepSeek(m)
+        case "groq": return .groq(m)
+        case "openrouter": return .openRouter(m)
+        case "anthropic", "claude": return .anthropic(m)
+        case "gemini", "google": return .gemini(m)
+        case "ollama": return .ollama(m)
+        case "lmstudio": return .lmStudio(m)
+        case "llamacpp": return .llamaCpp(m)
+        default: return nil
+        }
+    }
+
+    /// Modèles installés dans Ollama (le premier sert par défaut), lus sur 127.0.0.1:11434.
+    public static func modelesOllama(_ t: TransportHTTP) async -> [String] {
+        guard let f = try? await t.envoyer(RequeteAPI(url: URL(string: "http://127.0.0.1:11434/api/tags")!, methode: "GET")),
+              f.statut == 200, let s = try? await f.corps(),
+              let j = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] else { return [] }
+        return ((j["models"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+    }
+
+    /// Le routeur d'Orso : le Pilote obtient lui-même les accords (`confirmationParAppelant`).
+    public static func routeur(_ entrees: [EntreeRouteur], reglages: ReglagesCerveaux, politique: PolitiqueAgent,
+                               annoncer: (@Sendable (String) -> Void)? = nil) -> RouteurCerveaux {
+        RouteurCerveaux(entrees, ordre: reglages.ordre ?? [], politique: politique, annoncer: annoncer, confirmationParAppelant: true)
+    }
+}
