@@ -185,6 +185,7 @@ public final class MoteurOrso: @unchecked Sendable {
         let assistant = AssistantInstallationOrso(dossier: dossier, jeton: jeton, port: Int(MoteurOrso.PORT), modelesLivres: modeles, sondes: SondesMac())
         let passerelle = PasserelleServeur(pilote: pilote, voyant: voyant, jeton: jeton, oreille: oreille, ecran: ecran,
                                            services: ServicesMacOrso(mains: mains, dossier: dossier), assistant: assistant, secretMCP: secret)
+        await pilote.reglerOubliVoix { [weak passerelle] in try? await passerelle?.oublierVoix() }
         let serveur = ServeurOrso(moteur: passerelle, ressources: ressources)
         try await serveur.demarrer(hote: "127.0.0.1", port: MoteurOrso.PORT)
         for n in notes { await pilote.dire(.systeme, n) }

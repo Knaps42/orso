@@ -42,6 +42,7 @@ public final class Oreille {
     var base = 0                   // index absolu du premier échantillon de `passe`
     var reste: [Float] = []
     var enAttente: (texte: String, quand: TimeInterval, sur: Bool, nomme: Bool)?
+    var refusNommes = 0
 
     public init(modeles: URL, dossier: URL, nom: String = "Orso") {
         self.modeles = modeles
@@ -117,12 +118,22 @@ public final class Oreille {
                 note = ressemblance(e, p)
                 notes = Array((notes + [note!]).suffix(8))
             }
-            // une autre voix (télé, quelqu'un d'autre) : jamais transcrite… sauf « stop », sans danger
-            if let n = note, duree >= 1.2, n < Oreille.SEUIL {
-                return estArret(transcrire(x)) ? [.stop] : [.autre]
-            }
         }
         let texte = transcrire(x)
+        if let n = note, duree >= 1.2, n < Oreille.SEUIL {
+            // voix qui ne ressemble pas à l'empreinte : on ne la jette plus en silence. Si elle appelle Orso par son
+            // nom, c'est toi (l'empreinte est périmée : micro ou pièce différents) → acceptée, et l'empreinte est
+            // réapprise après 2 refus de suite. Sinon : une autre voix (télé…), ignorée mais notée.
+            if estArret(texte) { return [.stop] }
+            if attention.couper(texte) != nil {
+                refusNommes += 1
+                if refusNommes >= 2 { oublierVoix() }
+            } else {
+                return texte.isEmpty ? [] : [.ignore("(autre voix) " + texte)]
+            }
+        } else if note != nil {
+            refusNommes = 0
+        }
         guard !texte.isEmpty else { return [] }
         if ARRETS.contains(simple(texte)) || estArret(texte) { return [.stop] }
         guard lisible(texte) else { return [] }

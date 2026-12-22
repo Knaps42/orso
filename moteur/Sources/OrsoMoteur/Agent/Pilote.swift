@@ -146,6 +146,9 @@ public actor Pilote: Outils {
     public private(set) var derniereActivite = Date.distantPast
     /// Dernière demande venue de l'utilisateur lui-même (voix, iPhone, Siri), pas du canal d'essai.
     public private(set) var derniereParoleUtilisateur = Date.distantPast
+    /// Efface l'empreinte de la voix (branché par le lancement, sur la file de l'oreille).
+    public var oublierVoix: (@Sendable () async -> Void)?
+    public func reglerOubliVoix(_ f: @escaping @Sendable () async -> Void) { oublierVoix = f }
     // tâche
     var tache: Task<Void, Never>?
     public private(set) var actif = false
@@ -567,6 +570,10 @@ public actor Pilote: Outils {
         let s = simplifier(texte)
         if Motif(#"^(?:prends|mets|utilise|change|changer|essaie)(?: de)?(?: la| une| ta)? voix(?: .+)?$"#).entier(s) {
             return "Pour changer de voix : menu Orso → Voix."
+        }
+        if Motif(#"^(?:oublie|efface|reinitialise|reapprends)(?: bien)? ma voix$"#).entier(s) {
+            await oublierVoix?()
+            return "C'est fait : j'ai oublié ton empreinte vocale. Je la réapprends toute seule quand tu dis « Orso, … »."
         }
         if Motif(#"^(?:apprends|retiens|enregistre|reconnais)(?: bien)? ma voix$"#).entier(s) {
             return "J'apprends ta voix tout seul : dis simplement « Orso, … » quelques fois, je n'ai besoin de rien d'autre."

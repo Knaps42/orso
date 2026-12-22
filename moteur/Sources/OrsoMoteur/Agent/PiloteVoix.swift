@@ -46,6 +46,7 @@ extension Pilote {
             paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
             signaler()
         case .ignore(let t):
+            if diagnosticActif(dossier, maintenant: horloge()) { journal.ecrire("entendu, pas pour Orso : \(t.prefix(120))") }
             entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
             if entendus.count > 5 { entendus.removeFirst() }
         case .voixApprise:
