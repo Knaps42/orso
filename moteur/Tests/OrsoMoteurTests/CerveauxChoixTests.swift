@@ -333,3 +333,18 @@ final class IPhoneIAServeurTests: XCTestCase {
         XCTAssertEqual(local.tours, 0)
     }
 }
+
+final class RepliAnnonceUneFoisTests: XCTestCase {
+    func testRepliNonRepeteEtVerificationMuette() async throws {
+        final class Boite: @unchecked Sendable { var dits: [String] = [] }
+        let b = Boite()
+        let r = RouteurCerveaux([EntreeRouteur(CerveauEnPanne("ollama:x"), cout: .gratuit),
+                                 EntreeRouteur(FauxCerveau("claude-code"), cout: .abonnement)],
+                                politique: FaussePolitique(decisions: ["anthropic": .autoriser]), annoncer: { b.dits.append($0) })
+        await (r.entrees[0].cerveau as! CerveauEnPanne).changer(dispo: false)
+        for _ in 0..<5 { _ = await r.cerveauPour(tache: "") }         // vérifications d'état (toutes les secondes)
+        XCTAssertEqual(b.dits.count, 0)
+        for _ in 0..<5 { _ = await r.cerveauPour(tache: "ouvre Safari") }
+        XCTAssertLessThanOrEqual(b.dits.count, 1)
+    }
+}

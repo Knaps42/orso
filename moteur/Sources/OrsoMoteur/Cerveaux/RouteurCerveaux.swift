@@ -116,7 +116,7 @@ public actor RouteurCerveaux {
         }.map(\.element)
     }
 
-    public func choisir(_ b: BesoinTache) async throws -> ChoixCerveau {
+    public func choisir(_ b: BesoinTache, silencieux: Bool = false) async throws -> ChoixCerveau {
         var ecartes: [String] = []
         var retenus: [Cerveau] = []
         var premier: (EntreeRouteur, Bool)?
@@ -151,14 +151,18 @@ public actor RouteurCerveaux {
             throw ErreurCerveau(.indisponible, "Aucun cerveau utilisable pour cette tâche. " + ecartes.joined(separator: " ; ") + ".")
         }
         let c = e.cerveau
-        if let elu = choisi, elu != c.identifiant, let nomElu = entrees.first(where: { $0.cerveau.identifiant == elu })?.cerveau.nomAffiche {
+        if silencieux {
+            // simple vérification d'état (« une IA est-elle joignable ? ») : rien à annoncer
+        } else if let elu = choisi, elu != c.identifiant, let nomElu = entrees.first(where: { $0.cerveau.identifiant == elu })?.cerveau.nomAffiche {
             let cle = elu + ">" + c.identifiant
             if dernierRepliAnnonce != cle {
                 dernierRepliAnnonce = cle
                 let pourquoi = ecartes.first { $0.hasPrefix(nomElu) }.map { String($0.dropFirst(nomElu.count + 3)) } ?? "indisponible"
                 annoncer?("\(nomElu) n'est pas utilisable (\(pourquoi)) : j'utilise \(c.nomAffiche).")
             }
-        } else if repli, c.fournisseurDistant != nil {
+        } else if repli, c.fournisseurDistant != nil, dernierRepliAnnonce != "repli>" + c.identifiant {
+            // une seule fois (avant : répété à chaque vérification, toutes les secondes)
+            dernierRepliAnnonce = "repli>" + c.identifiant
             annoncer?("J'utilise \(c.nomAffiche) : les cerveaux préférés ne sont pas utilisables pour cette tâche.")
         }
         let cerveau = CerveauAvecRepli(retenus, politique: politique, tache: b.tache, annoncer: annoncer)
@@ -168,7 +172,7 @@ public actor RouteurCerveaux {
     /// Même forme que `SourceCerveaux.cerveauPour(tache:)` d'Agent/ (le Pilote obtient lui-même les accords).
     public func cerveauPour(tache texte: String) async -> Cerveau? {
         let courte = texte.count < 80 && !texte.contains("\n")
-        return try? await choisir(BesoinTache(niveaux: [.d1, .d2], courte: courte)).cerveau
+        return try? await choisir(BesoinTache(niveaux: [.d1, .d2], courte: courte), silencieux: texte.isEmpty).cerveau
     }
 
     /// Texte court sans outils (intention, résumé, reformulation) par une IA LOCALE seulement : modèle d'Apple
