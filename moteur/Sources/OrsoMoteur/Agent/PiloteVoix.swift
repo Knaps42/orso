@@ -234,7 +234,12 @@ extension Pilote {
                 continue
             }
             guard let texte = try? String(contentsOf: f, encoding: .utf8) else { continue }
-            try? fm.moveItem(at: f, to: f.deletingPathExtension().appendingPathExtension("lu"))
+            // une consigne n'est traitée qu'UNE fois : si « x.lu » existe déjà (même nom réutilisé), le
+            // renommage échouait en silence et « x.txt » était rejoué chaque seconde (12 h de boucle le 22/12)
+            guard Self.marquerLu(f, fm: fm) else {
+                irritants.noter("repetition", "canal d'essai : consigne \(f.lastPathComponent) impossible à marquer lue, ignorée")
+                continue
+            }
             let r = await consigneEssai(texte.trimmingCharacters(in: .whitespacesAndNewlines))
             try? fm.createDirectory(at: resultats, withIntermediateDirectories: true)
             let sortie = resultats.appendingPathComponent(f.deletingPathExtension().lastPathComponent + ".json")
@@ -243,6 +248,20 @@ extension Pilote {
             }
         }
         return true
+    }
+
+    /// Renomme « x.txt » en « x.lu » (ou « x-2.lu », « x-3.lu »… si le nom est pris). Faux si le .txt est
+    /// toujours là : la consigne ne doit alors pas être traitée (sinon elle reviendrait à chaque passe).
+    static func marquerLu(_ f: URL, fm: FileManager = .default) -> Bool {
+        let base = f.deletingPathExtension()
+        for i in 1...50 {
+            let cible = i == 1 ? base.appendingPathExtension("lu")
+                               : base.deletingLastPathComponent().appendingPathComponent("\(base.lastPathComponent)-\(i).lu")
+            if fm.fileExists(atPath: cible.path) { continue }
+            if (try? fm.moveItem(at: f, to: cible)) != nil { return true }
+        }
+        if (try? fm.removeItem(at: f)) != nil { return true }
+        return !fm.fileExists(atPath: f.path)
     }
 
     /// Canal d'essai : chaque fichier .txt déposé dans `d` est une consigne, traitée comme si tu l'avais dite.
@@ -265,7 +284,7 @@ extension Pilote {
             return r
         }
         if texte == "!etat" {
-            let c = await cerveauDisponible("état")
+            let c = await cerveauDisponible("")     // vérification muette : aucune annonce de repli à voix haute
             r["confidentialite"] = politique.etat()
             r["ia_permise"] = iaPermise(c)
             r["cerveau"] = c?.nomAffiche ?? NSNull()

@@ -100,8 +100,9 @@ final class FauxCerveau: Cerveau, @unchecked Sendable {
 final class FausseSource: SourceCerveaux, @unchecked Sendable {
     var cerveau: Cerveau?
     private(set) var demandes = 0
+    private(set) var taches: [String] = []
     init(_ c: Cerveau?) { cerveau = c }
-    func cerveauPour(tache: String) async -> Cerveau? { demandes += 1; return cerveau }
+    func cerveauPour(tache: String) async -> Cerveau? { demandes += 1; taches.append(tache); return cerveau }
 }
 
 final class FausseEcoute: OreilleDuPilote {
@@ -907,6 +908,46 @@ final class PiloteTests: XCTestCase {
         b.horloge.avancer(49 * 3600)
         let encore = await b.pilote.traiterCanal(canal)
         XCTAssertFalse(encore)
+    }
+
+    /// Audit du 23/12 : « diag1.txt » déposé alors que « diag1.lu » existait déjà → le renommage échouait en
+    /// silence et la consigne était rejouée à chaque passe (toutes les secondes pendant 12 h).
+    func testCanalConsigneDejaLueNEstPasRejouee() async throws {
+        let c = FauxCerveau()
+        c.reponses = ["Fait.", "Fait.", "Fait."]
+        let b = await Banc(cerveau: c, mode: .cloudAutorise)
+        let fm = FileManager.default
+        let canal = b.dossier.appendingPathComponent("essai")
+        try fm.createDirectory(at: canal, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: b.dossier.appendingPathComponent("canal").path, contents: nil)
+        try fm.setAttributes([.modificationDate: b.horloge.t], ofItemAtPath: b.dossier.appendingPathComponent("canal").path)
+        try Data("!etat".utf8).write(to: canal.appendingPathComponent("diag1.lu"))       // reste d'un essai précédent
+        let f = canal.appendingPathComponent("diag1.txt")
+        try Data("Résume la page".utf8).write(to: f)
+        try fm.setAttributes([.modificationDate: b.horloge.t.addingTimeInterval(-10)], ofItemAtPath: f.path)
+        for _ in 0..<3 { _ = await b.pilote.traiterCanal(canal) }
+        await b.pilote.attendreRepos()
+        XCTAssertEqual(c.tours, 1, "la consigne ne doit être traitée qu'une fois")
+        XCTAssertFalse(fm.fileExists(atPath: f.path))
+        XCTAssertTrue(fm.fileExists(atPath: canal.appendingPathComponent("diag1-2.lu").path))
+        XCTAssertEqual(try String(contentsOf: canal.appendingPathComponent("diag1.lu"), encoding: .utf8), "!etat")   // l'ancien est gardé
+    }
+
+    /// « !etat » est une vérification : il demande le cerveau en mode muet (tâche vide), sinon le routeur annonce
+    /// « J'utilise … : les cerveaux préférés ne sont pas utilisables » à voix haute (2 952 fois le 22/12 avec la boucle).
+    func testEtatDuCanalDemandeLeCerveauEnSilence() async throws {
+        let b = await Banc(cerveau: FauxCerveau(), mode: .cloudAutorise)
+        let fm = FileManager.default
+        let canal = b.dossier.appendingPathComponent("essai")
+        try fm.createDirectory(at: canal, withIntermediateDirectories: true)
+        _ = fm.createFile(atPath: b.dossier.appendingPathComponent("canal").path, contents: nil)
+        try fm.setAttributes([.modificationDate: b.horloge.t], ofItemAtPath: b.dossier.appendingPathComponent("canal").path)
+        let f = canal.appendingPathComponent("etat.txt")
+        try Data("!etat".utf8).write(to: f)
+        try fm.setAttributes([.modificationDate: b.horloge.t.addingTimeInterval(-10)], ofItemAtPath: f.path)
+        _ = await b.pilote.traiterCanal(canal)
+        XCTAssertFalse(b.source.taches.isEmpty)
+        XCTAssertEqual(b.source.taches.filter { !$0.isEmpty }, [], "vérification d'état : tâche vide = choix muet")
     }
 
     func testProcedureRejoueeSansIA() async throws {

@@ -1,0 +1,21 @@
+# Audit quotidien d'Orso
+
+Une entrée par jour : anomalies vues (sans contenu de conversation), corrections, ce qui reste.
+
+## 2026-12-23 (version installée 0.83, canal essai)
+
+**Vu (22/12 → 23/12 03 h UTC)**
+- 573 `ignoree` (« pas adressée à Orso ») dans irritants.jsonl : de l'audio de vidéos ou de film, ignoré à raison. Aucun ordre de l'utilisateur après 16 h 34. Aucune ligne « (autre voix) ».
+- Annonce « J'utilise Claude Code (Anthropic) : les cerveaux préférés ne sont pas utilisables pour cette tâche » répétée **2 952 fois** entre 18 h 51 et 19 h 29 (≈ 1 par seconde), puis une fois à chaque réouverture du canal.
+- **Cause racine** : `traiterCanal` renommait `x.txt` en `x.lu` avec `try?`. Comme `diag1.lu` existait déjà (essai du 20/12), le renommage échouait en silence et `diag1.txt` (`!etat`) était retraité **à chaque passe, depuis le 22/12 15 h 26** : la boucle tournait encore au moment de l'audit (`resultats/diag1.json` récrit à 03 h 07). Avec une vraie consigne, l'action aurait été rejouée en boucle. En plus, `!etat` demandait le cerveau avec une tâche non vide, donc sans le mode muet, ce qui déclenchait l'annonce de repli à voix haute.
+- Fin de matinée et après-midi (versions 0.7x) : un glisser-déposer échoué dans un navigateur, des remarques sur la voix muette et sur les pop-up. Déjà traité hier (commits 95c6aa2, 2b8c8e3, f3ea745). À surveiller.
+
+**Corrigé (moteur/Sources/OrsoMoteur/Agent/PiloteVoix.swift)**
+1. `marquerLu` : `x.lu`, puis `x-2.lu`, `x-3.lu`… si le nom est pris. Si le `.txt` ne peut pas être retiré, la consigne n'est **pas** traitée et un irritant `repetition` est noté. Une consigne n'est jamais rejouée. Test : `testCanalConsigneDejaLueNEstPasRejouee`.
+2. `!etat` demande le cerveau en silence (tâche vide) : plus d'annonce de repli pendant un audit. Test : `testEtatDuCanalDemandeLeCerveauEnSilence`.
+Les deux tests échouent sans le correctif. Suite Linux : 248 tests, 0 échec.
+
+**Reste**
+- `voix_inscrite: false` selon `!etat` : l'empreinte de la voix de l'utilisateur n'est pas apprise. Il ne peut donc pas parler sans dire « Orso », et la télé n'est pas filtrée comme « autre voix ». Il faut trouver pourquoi `apprendre` ne se déclenche pas (phrases « Orso … » d'au moins 1,5 s ?) : prochain audit.
+- `diag1.txt` reste dans `~/Desktop/claude/pilote/consignes` (dossier en lecture seule pour l'audit). Avec la nouvelle version, il sera traité une fois, devenu `diag1-2.lu`, puis laissé tranquille.
+- irritants.jsonl n'a pas été renommé : l'audit n'avait qu'un accès en lecture seule.
