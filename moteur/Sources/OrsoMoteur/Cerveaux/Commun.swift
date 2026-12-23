@@ -87,16 +87,28 @@ public func niveauxDonnees(de message: [Bloc]) -> Set<NiveauDonnees> {
     return c
 }
 
-/// Recherche d'un exécutable : PATH puis dossiers d'installation habituels (une app lancée depuis le
-/// Finder n'a pas le PATH du terminal).
+/// Dossiers où Orso cherche les programmes, en plus du PATH (une app lancée depuis le Finder n'a pas le
+/// PATH du terminal) : d'abord ceux qu'Orso installe lui-même (~/.pilote-mac/outils/bin, npm --prefix),
+/// puis les installeurs officiels (~/.local/bin : Claude Code, Antigravity, Mistral Vibe, Codex ;
+/// ~/.grok/bin), npm global, Homebrew.
+public func dossiersOutils(maison: String) -> [String] {
+    ["\(maison)/.pilote-mac/outils/bin", "\(maison)/.local/bin", "/usr/local/bin", "/opt/homebrew/bin",
+     "\(maison)/.npm-global/bin", "\(maison)/.grok/bin", "\(maison)/.claude/local", "\(maison)/.bun/bin",
+     "\(maison)/.volta/bin", "/usr/bin"]
+}
+
+/// Dossiers jamais retenus : programmes d'un autre outil installés pour lui-même (le Claude Code de
+/// l'environnement Cowork, /opt/cowork/claude-bin, n'est pas celui de l'utilisateur ni connecté à son compte).
+let DOSSIERS_ETRANGERS = ["/opt/cowork/"]
+
+/// Recherche d'un exécutable : PATH puis dossiers d'installation habituels (`dossiersOutils`).
 public func trouverExecutable(_ nom: String, environnement: [String: String] = ProcessInfo.processInfo.environment,
                               existe: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
     let maison = environnement["HOME"] ?? NSHomeDirectory()
     var dossiers = (environnement["PATH"] ?? "").split(separator: ":").map(String.init)
-    dossiers += ["\(maison)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(maison)/.npm-global/bin",
-                 "\(maison)/.bun/bin", "\(maison)/.volta/bin", "/usr/bin"]
+    dossiers += dossiersOutils(maison: maison)
     var vus = Set<String>()
-    for d in dossiers where !d.isEmpty && vus.insert(d).inserted {
+    for d in dossiers where !d.isEmpty && vus.insert(d).inserted && !DOSSIERS_ETRANGERS.contains(where: { (d + "/").hasPrefix($0) }) {
         let c = (d as NSString).appendingPathComponent(nom)
         if existe(c) { return c }
     }

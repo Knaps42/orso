@@ -5,7 +5,8 @@ import Foundation
 // des capacités détectées et des réglages de l'utilisateur (~/.pilote-mac/cerveaux.json).
 //
 // Par défaut (pas de fichier) : seuls les agents officiels en ligne de commande détectés (Claude Code,
-// Codex, Gemini CLI, Antigravity ; leur connexion est vérifiée par `disponible()` au moment du choix) et les
+// Codex, Gemini CLI, Antigravity, Mistral Vibe, Grok CLI, Qwen Code, Copilot CLI : le forfait de
+// l'utilisateur ; leur connexion est vérifiée par `disponible()` au moment du choix) et les
 // IA locales (Apple Intelligence si disponible, Ollama s'il répond). Aucune API payante : une API ne
 // s'active que si l'utilisateur l'a activée, avec un tarif ET un plafond de dépense.
 
@@ -142,6 +143,8 @@ public struct ContexteCerveaux: Sendable {
     public var transport: TransportHTTP
     /// Relais vers l'IA d'Apple de l'iPhone (nil : pas de serveur téléphone).
     public var relaisIPhone: RelaisIPhone?
+    /// Environnement de départ des agents (HOME, PATH) ; les clés en sont retirées au lancement.
+    public var environnement: [String: String] = ProcessInfo.processInfo.environment
     public init(dossier: URL, mcpURL: String = "http://127.0.0.1:8765/mcp", mcpJeton: String, consignes: @escaping @Sendable (String) -> String,
                 lanceur: Lanceur = LanceurSysteme(), coffre: Coffre, transport: TransportHTTP = TransportURLSession(),
                 relaisIPhone: RelaisIPhone? = nil) {
@@ -151,7 +154,7 @@ public struct ContexteCerveaux: Sendable {
 
     public func config(_ agent: String, nom: String, executable: String?) -> ConfigAgent {
         ConfigAgent(mcpURL: mcpURL, mcpJeton: mcpJeton, dossier: dossier.appendingPathComponent("cerveaux/\(agent)", isDirectory: true),
-                    consignes: consignes(nom), executable: executable, lanceur: lanceur, nomServeurMCP: "mac")
+                    consignes: consignes(nom), executable: executable, lanceur: lanceur, environnement: environnement, nomServeurMCP: "mac")
     }
 }
 
@@ -163,21 +166,8 @@ public enum AssemblageCerveaux {
         var notes: [String] = []
         let agents = r.agents ?? [:]
         func actif(_ a: String) -> Bool { c.agents[a] != nil && agents[a] != false }
-        if actif("claude") {
-            e.append(EntreeRouteur(CerveauClaudeCode(config: x.config("claude-code", nom: "Claude Code (Anthropic)", executable: c.agents["claude"])),
-                                   cout: .abonnement, vitesse: .moyenne))
-        }
-        if actif("codex") {
-            e.append(EntreeRouteur(CerveauCodex(config: x.config("codex", nom: "Codex (OpenAI)", executable: c.agents["codex"])),
-                                   cout: .abonnement, vitesse: .moyenne))
-        }
-        if actif("gemini") {
-            e.append(EntreeRouteur(CerveauGeminiCLI(config: x.config("gemini", nom: "Gemini CLI (Google)", executable: c.agents["gemini"])),
-                                   cout: .abonnement, vitesse: .moyenne))
-        }
-        if actif("agy") {
-            e.append(EntreeRouteur(CerveauAntigravity(config: x.config("agy", nom: "Antigravity (Google)", executable: c.agents["agy"])),
-                                   cout: .abonnement, vitesse: .moyenne))
+        for a in AGENTS_CLI where actif(a) {
+            if let entree = entreeAgent(a, chemin: c.agents[a], contexte: x) { e.append(entree) }
         }
         // IA locales : rien ne quitte le Mac
         if c.appleIntelligence && r.apple != false {
@@ -218,6 +208,32 @@ public enum AssemblageCerveaux {
         return (e, notes)
     }
 
+    /// Agents en ligne de commande connus (nom de l'exécutable), dans l'ordre du menu.
+    public static let AGENTS_CLI = ["claude", "codex", "gemini", "agy", "vibe", "grok", "qwen", "copilot"]
+
+    /// Le cerveau d'un agent en ligne de commande (forfait de l'utilisateur), aussi pour un agent installé
+    /// après le lancement d'Orso (GestionnaireIA).
+    public static func entreeAgent(_ a: String, chemin: String?, contexte x: ContexteCerveaux) -> EntreeRouteur? {
+        switch a {
+        case "claude":
+            return EntreeRouteur(CerveauClaudeCode(config: x.config("claude-code", nom: "Claude Code (Anthropic)", executable: chemin)),
+                                 cout: .abonnement, vitesse: .moyenne)
+        case "codex":
+            return EntreeRouteur(CerveauCodex(config: x.config("codex", nom: "Codex (OpenAI)", executable: chemin)), cout: .abonnement, vitesse: .moyenne)
+        case "gemini":
+            return EntreeRouteur(CerveauGeminiCLI(config: x.config("gemini", nom: "Gemini CLI (Google)", executable: chemin)),
+                                 cout: .abonnement, vitesse: .moyenne)
+        case "agy":
+            return EntreeRouteur(CerveauAntigravity(config: x.config("agy", nom: "Antigravity (Google)", executable: chemin)),
+                                 cout: .abonnement, vitesse: .moyenne)
+        default:
+            let id = a == "grok" ? "grok-cli" : a
+            guard let r = RecetteAgent.par(identifiant: id) else { return nil }
+            return EntreeRouteur(CerveauAgentTexte(recette: r, config: x.config(a, nom: r.nomAffiche, executable: chemin)),
+                                 cout: .abonnement, vitesse: .moyenne, tachesLongues: r.outilsOrso)
+        }
+    }
+
     static func profil(_ f: String, _ m: String) -> ProfilAPI? {
         switch f {
         case "openai": return .openAI(m)
@@ -226,6 +242,7 @@ public enum AssemblageCerveaux {
         case "deepseek": return .deepSeek(m)
         case "groq": return .groq(m)
         case "openrouter": return .openRouter(m)
+        case "perplexity": return .perplexity(m)
         case "anthropic", "claude": return .anthropic(m)
         case "gemini", "google": return .gemini(m)
         case "ollama": return .ollama(m)

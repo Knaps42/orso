@@ -36,7 +36,7 @@ public struct CapacitesPoste: Sendable, Equatable {
 }
 
 public enum DetectionCapacites {
-    public static let AGENTS = ["claude", "codex", "gemini", "agy", "ollama"]
+    public static let AGENTS = ["claude", "codex", "gemini", "agy", "vibe", "grok", "qwen", "copilot", "ollama"]
 
     public static func detecter(transport: TransportHTTP = TransportURLSession(delai: 2),
                                 environnement: [String: String] = ProcessInfo.processInfo.environment,

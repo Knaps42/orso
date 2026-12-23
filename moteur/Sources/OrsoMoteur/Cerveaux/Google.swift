@@ -184,11 +184,24 @@ public actor CerveauAntigravity: Cerveau {
 
     public nonisolated var regleAutorisation: String { "mcp(\(config.nomServeurMCP)/*)" }
 
+    private var etatCache: (Date, EtatAgent)?
+
+    /// Commande officielle `agy login --status` : code 0 si connecté, 1 sinon (antigravity.google/docs/cli/install).
     public func etat() async -> EtatAgent {
-        guard config.trouver("agy") != nil else {
+        if let (d, e) = etatCache, Date().timeIntervalSince(d) < 60 { return e }
+        guard let exe = config.trouver("agy") else {
             return .absent("Antigravity CLI n'est pas installé (antigravity.google). Après l'installation, lance « agy » une fois pour te connecter.")
         }
-        return .inconnu("Antigravity CLI est installé ; sa connexion sera vérifiée à la première tâche (lance « agy » une fois pour te connecter).")
+        let r = await config.lanceur.executer(CommandeLancee(executable: exe, arguments: ["login", "--status"],
+                                                             environnement: environnement(), dossier: nil))
+        let e: EtatAgent
+        switch r.code {
+        case 0: e = .pret
+        case 1: e = .nonConnecte("Antigravity CLI n'est pas connecté : connecte-toi avec ton compte Google (« agy login »).")
+        default: e = .inconnu("Antigravity CLI est installé ; sa connexion sera vérifiée à la première tâche.")
+        }
+        etatCache = (Date(), e)
+        return e
     }
     public func disponible() async -> Bool { await etat().utilisable }
 

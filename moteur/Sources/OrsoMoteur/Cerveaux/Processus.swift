@@ -176,8 +176,9 @@ func environnementPropre(_ base: [String: String] = ProcessInfo.processInfo.envi
     var env: [String: String] = [:]
     for (k, v) in base where !(toujours + prefixes).contains(where: { k.hasPrefix($0) }) { env[k] = v }
     let maison = env["HOME"] ?? NSHomeDirectory()
-    let utiles = ["\(maison)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    let utiles = dossiersOutils(maison: maison) + ["/bin", "/usr/sbin", "/sbin"]
     var chemin = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        .filter { d in !DOSSIERS_ETRANGERS.contains { (d + "/").hasPrefix($0) } }
     for u in utiles where !chemin.contains(u) { chemin.append(u) }
     env["PATH"] = chemin.joined(separator: ":")
     return env
