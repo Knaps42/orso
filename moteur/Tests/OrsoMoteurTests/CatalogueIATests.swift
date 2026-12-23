@@ -144,7 +144,7 @@ final class CatalogueIATests: XCTestCase {
         let h = "/Users/moi"
         XCTAssertEqual(PlanIA.etapes(CatalogueIA.par(cle: "chatgpt")!, etat: .aInstaller, maison: h), [
             .verifierNode(min: 16),
-            .lancer(executable: "npm", arguments: ["install", "--prefix", "/Users/moi/.pilote-mac/outils", "--no-fund", "--no-audit", "@openai/codex"],
+            .lancer(executable: "npm", arguments: ["install", "-g", "--prefix", "/Users/moi/.pilote-mac/outils", "--no-fund", "--no-audit", "@openai/codex"],
                     variables: [:], message: "Installation de ChatGPT (Codex)…"),
             .verifierInstalle("codex"), .connexionNavigateur(executable: "codex", arguments: ["login"]), .brancher])
         let copilot = PlanIA.etapes(CatalogueIA.par(cle: "copilot")!, etat: .aInstaller, maison: h)
@@ -262,8 +262,12 @@ final class CatalogueIATests: XCTestCase {
         let lanceur = LanceurScripte { c in
             if c.arguments == ["--version"] { return (["v20.11.1"], 0) }
             if c.arguments.first == "install" {
-                let f = h + "/.pilote-mac/outils/bin/codex"
-                FileManager.default.createFile(atPath: f, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+                // comme le vrai npm : avec -g, le programme va dans <prefix>/bin ; sans -g, dans <prefix>/node_modules/.bin
+                guard let i = c.arguments.firstIndex(of: "--prefix"), i + 1 < c.arguments.count else { return (["pas de --prefix"], 1) }
+                let prefixe = c.arguments[i + 1]
+                let dossier = c.arguments.contains("-g") ? prefixe + "/bin" : prefixe + "/node_modules/.bin"
+                try? FileManager.default.createDirectory(atPath: dossier, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: dossier + "/codex", contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
                 return (["added 1 package"], 0)
             }
             if c.arguments == ["login", "status"] { return (["Logged in using ChatGPT"], 0) }
@@ -278,7 +282,8 @@ final class CatalogueIATests: XCTestCase {
         XCTAssertTrue(phrase.hasPrefix("D'accord, j'installe ChatGPT (Codex)"), phrase)
         await g.attendre()
         let npm = lanceur.toutes.first { $0.arguments.first == "install" }
-        XCTAssertEqual(npm?.arguments, ["install", "--prefix", h + "/.pilote-mac/outils", "--no-fund", "--no-audit", "@openai/codex"])
+        XCTAssertEqual(npm?.arguments, ["install", "-g", "--prefix", h + "/.pilote-mac/outils", "--no-fund", "--no-audit", "@openai/codex"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: h + "/.pilote-mac/outils/bin/codex"))      // là où Orso le cherche
         XCTAssertFalse(lanceur.toutes.contains { $0.executable.contains("sudo") || $0.arguments.contains("sudo") })
         let ids = await routeur.liste().map(\.id)
         XCTAssertTrue(ids.contains("codex"))

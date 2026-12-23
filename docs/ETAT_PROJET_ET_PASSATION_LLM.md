@@ -177,6 +177,46 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — corrections de la relecture du 23/12 (`fix/relecture-23`, base `feat/moteur-swift` 490798c)
+- Objectif : corriger les 11 défauts relevés par la relecture, chacun avec un test qui échoue sans le correctif
+  (`moteur/Tests/OrsoMoteurTests/Relecture23Tests.swift`, plus tests existants adaptés).
+- Faits et décisions :
+  1. `npm install -g --prefix ~/.pilote-mac/outils` (sans -g, le programme restait dans node_modules/.bin, Orso cherche outils/bin) ;
+     le faux npm des tests place le binaire comme le vrai npm.
+  2. Empreinte vocale : AVANT l'inscription, seules les phrases au nom FORT (« Orso », variantes sûres, au début ou à la fin)
+     ou la première phrase après ⌘⌘ (`Attention.raccourci()` / `prendreRaccourci()`, 20 s) peuvent être apprises, plus
+     « apprends ma voix ». `|| actif` retiré de la validation (PiloteVoix). `refusNommes` ne repart à zéro que sur une
+     phrase nommée reconnue (`Oreille.jugerVoix`).
+  3. Nom faible seul (« as », « os », « ours ») : « Oui ? » et 8 s d'écoute (`Attention.OUI_FAIBLE`), jamais « de confiance »
+     (même suivi d'une demande). Installation d'une IA demandée À LA VOIX (ou par texte) : « J'installe ChatGPT ? »
+     (`GestionnaireIA.pourFamille`, réponse via `RouteurCerveaux.reglerConfirmateur` → `repondreConfirmation`, 30 s ; toute
+     autre phrase l'abandonne). Depuis le menu : pas de confirmation. Une connexion (IA déjà installée) n'est pas confirmée.
+  4. « Apprends ma voix » : 2 essais au plus, échéance globale de 120 s jamais renouvelée, « annule » / « laisse tomber »
+     arrête (`Evenement.inscriptionArretee(echec:)`), `oublierVoix` aussi.
+  5. `se_souvenir` : appliqué d'office seulement si la note reprend ≥ 60 % des mots utiles dits par l'utilisateur pendant
+     le tour (`Memoire.reprendParoles`) ET porte sur le comportement d'Orso (`Memoire.COMPORTEMENT`) ET n'est pas sensible ;
+     sinon à valider. SENSIBLE élargi (maladies courantes, diabète, cancer, enceinte, ma femme/mon mari/mon fils/ma fille,
+     salaire/je gagne, €/euros, loyer…). Bulle : « Noté : <texte retenu> » ou « Noté, à valider dans Mémoire : … ».
+     Conséquence assumée : une méthode trouvée par le cerveau attend désormais sa validation.
+  6. `[Ta bulle]` : l'état seulement (affichée ou non, depuis quand, nombre de cartes et de caractères) ; le texte d'une
+     carte n'est donné que si c'est une réponse affichée par CE cerveau (`Pilote.reponsesAffichees`), jamais ta phrase,
+     un message système ni une carte de souvenir.
+  7. Agent texte sans reprise (Vibe) : après une correction, le nouveau processus reçoit consignes + demande d'origine + corrections.
+  8. Marqueur `.orso-connecte` supprimé sur une erreur « pas connecté » et retiré au début du script de connexion.
+     Qwen : doc officielle Qwen Code (auth, mise à jour du 17/12/2026) : « Qwen OAuth » = « Qwen Account with Subscription »,
+     forfait Plus ou Pro ; l'offre gratuite a été arrêtée le 15/04/2026 (doc 0.17.0 et presse). Qwen reste au catalogue,
+     note « forfait requis (Plus/Pro) ». La doc conseille une clé d'API pour les usages non interactifs : à surveiller
+     (Orso fait la connexion dans Terminal, puis lance `qwen` sans interface).
+  9. Choisir une autre IA annule l'installation/connexion en cours (`GestionnaireIA.annulerEnCours`, et tout choix fait
+     ailleurs — `RouteurCerveaux.numeroChoix` — l'arrête à l'étape suivante ; elle ne reprend jamais la main). Limite : un
+     `npm install` déjà lancé va à son terme (le lanceur ne sait pas l'interrompre), seule la suite est annulée.
+  10. `BulleAffichee.duree(caracteres:defile:)` : pas d'effacement automatique tant qu'une réponse défile ;
+      `BulleAffichee.hauteurParCarte` : la hauteur maximale est répartie entre toutes les cartes affichées (mac/bulle.swift,
+      `EtatBulle.hauteurCarte`). mac/*.swift relu à la main, non compilé (Linux).
+  11. `pasMoi()` : « c'est pas moi / pas à toi / c'était la télé » sur la phrase ENTIÈRE.
+- Tests : `swift build && swift test` sous Linux (Swift 6.0.3) : 326 tests, 0 échec (dont 23 nouveaux).
+- Suite : compiler l'app sur macOS (bulle.swift) ; vérifier sur le Mac l'apprentissage de la voix avec ⌘⌘.
+
 ### 2026-12-23 — toutes les IA dans le menu et à la voix, par le FORFAIT de l'utilisateur (`fix/toutes-ia`)
 - Agent/LLM : Claude (Opus), sous-agent.
 - Objectif : « il manque toutes les autres IA » ; règle de l'utilisateur : utiliser les forfaits des IA, pas des API.
@@ -193,7 +233,7 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
   Gemini CLI ne sert plus les comptes gratuits depuis le 18/06/2026) ; Mistral Vibe (mistral.ai/vibe/install.sh, `vibe --setup`
   connexion navigateur compte Mistral, `-p`, `--output text`, MCP `[[mcp_servers]]`) ; Grok CLI (x.ai/cli/install.sh,
   `grok login`, `-p`, forfait SuperGrok/X Premium+) ; Qwen Code (`npm @qwen-code/qwen-code`, Node ≥ 22, « Qwen OAuth » =
-  abonnement Plus/Pro) ; Copilot CLI (gh.io/copilot-install avec PREFIX, `copilot login`, `-s`, `--additional-mcp-config`) ;
+  abonnement Plus/Pro ; offre gratuite arrêtée le 15/04/2026) ; Copilot CLI (gh.io/copilot-install avec PREFIX, `copilot login`, `-s`, `--additional-mcp-config`) ;
   Ollama (Ollama-darwin.zip → ~/Applications, modèle via /api/pull) ; LM Studio (puce Apple seulement) ; Apple ;
   Perplexity et DeepSeek « via le site » (pas d'outil officiel avec le forfait : Orso ouvre le site officiel).
 - Décisions : choisir une IA absente = accord pour l'installer ; le choix courant n'est changé qu'une fois la nouvelle prête

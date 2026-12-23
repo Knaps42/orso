@@ -7,9 +7,12 @@ import Foundation
 /// - conversation ouverte : toute phrase passe, sans redire le nom (voir Attention) ;
 /// - l'empreinte de ta voix s'apprend toute seule (23/12 : elle ne l'était jamais, le nom étant mal transcrit) :
 ///   chaque phrase d'au moins 1,2 s, dite dans une conversation que TU as ouverte (nom ou raccourci ⌘⌘), qui a
-///   donné une action ou une réponse, sans écho d'Orso ni télé dominante, compte ; 4 phrases cohérentes suffisent,
-///   puis l'empreinte suit ta voix (moyenne glissante). Une phrase suivie de « c'est pas moi / pas à toi » n'est
-///   jamais apprise. « Orso, apprends ma voix » : 3 phrases courtes, et c'est inscrit tout de suite ;
+///   donné une action ou une réponse, sans écho d'Orso ni télé dominante, compte. AVANT l'inscription, seules les
+///   phrases qui commencent par le nom bien reconnu (« Orso, … ») ou la première phrase après ⌘⌘ comptent
+///   (une vidéo qui parle pendant la conversation ne doit jamais devenir « ta voix ») ; 4 phrases cohérentes
+///   suffisent, puis l'empreinte suit ta voix (moyenne glissante). Une phrase suivie de « c'est pas moi / pas à
+///   toi » n'est jamais apprise. « Orso, apprends ma voix » : 3 phrases courtes, inscrit tout de suite (2 essais
+///   au plus, 2 min en tout, « annule » pour arrêter) ;
 /// - une phrase peut durer 60 s (20 s avant) ; une phrase qui finit en suspens (« … et que tu ») attend
 ///   sa suite 2,5 s au lieu d'être envoyée coupée.
 /// À utiliser depuis une seule file d'exécution.
@@ -27,6 +30,8 @@ public final class Oreille {
     public static let PHRASES_INSCRIPTION = 3
     public static let DUREE_INSCRIPTION = 0.8
     public static let ATTENTE_INSCRIPTION: TimeInterval = 120
+    /// Essais d'inscription (une série de 3 phrases chacun) avant d'abandonner.
+    public static let ESSAIS_INSCRIPTION = 2
     /// Fenêtre où l'on compte les phrases de tiers (télé, vidéo) : à partir de 2, l'audio tiers domine.
     public static let FENETRE_TIERS: TimeInterval = 30
 
@@ -45,6 +50,8 @@ public final class Oreille {
         case inscription(reste: Int)
         /// Les phrases de l'inscription ne se ressemblaient pas assez (bruit, autre voix) : on recommence.
         case inscriptionRatee
+        /// L'inscription s'arrête : « annule » (echec faux) ou essais épuisés (echec vrai).
+        case inscriptionArretee(echec: Bool)
         case finSession
     }
 
@@ -70,7 +77,7 @@ public final class Oreille {
     let verrou = NSLock()
     var candidates: [Candidate] = []          // phrases rendues au Pilote : ont-elles servi ?
     var aApprendre: [Candidate] = []          // ont servi : apprises après DELAI_VALIDATION sans « c'est pas moi »
-    var inscription: (reste: Int, jusqua: TimeInterval, empreintes: [[Float]])?
+    var inscription: (reste: Int, jusqua: TimeInterval, empreintes: [[Float]], essai: Int)?
     var tiersRecents: [TimeInterval] = []     // phrases de tiers entendues récemment (télé, vidéo, autre voix)
     var orsoParleT: TimeInterval = -.infinity
     /// Orso parle-t-il en ce moment ? (Branché sur la voix d'Orso.) Son écho ne sert jamais à apprendre ta voix.
@@ -235,23 +242,11 @@ public final class Oreille {
         // « apprends ma voix » en cours : les phrases servent à l'inscription, rien n'est lancé
         if let r = phraseInscription(x, emp, texte: texte, duree: duree, maintenant: maintenant) { return r }
         let s0 = simple(texte)
+        // la première phrase après ⌘⌘ (consommée ici, qu'elle serve ou non)
+        let apresRaccourci = !texte.isEmpty && attention.prendreRaccourci()
         // « c'est pas moi », « pas à toi » : ce qui vient d'être entendu ne servira jamais à apprendre ta voix
-        if PAS_MOI.debut(s0) { rejeterVoix() }
-        if let n = note, duree >= 1.2, n < Oreille.SEUIL {
-            // voix qui ne ressemble pas à l'empreinte : on ne la jette plus en silence. Si elle appelle Orso par son
-            // nom (bien reconnu), c'est toi (l'empreinte est périmée : micro ou pièce différents) → acceptée, et
-            // l'empreinte est réapprise après 2 refus de suite. Sinon : une autre voix (télé…), ignorée mais notée.
-            if estArret(texte) { return [.stop] }
-            if attention.nomFort(texte) {
-                refusNommes += 1
-                if refusNommes >= 2 { oublierVoix(); surRepliVoix?() }
-            } else {
-                if !texte.isEmpty { tiersRecents.append(maintenant) }
-                return texte.isEmpty ? [] : [.ignore("(autre voix) " + texte)]
-            }
-        } else if note != nil {
-            refusNommes = 0
-        }
+        if pasMoi(s0) { rejeterVoix() }
+        if let r = jugerVoix(note: note, duree: duree, texte: texte, maintenant: maintenant) { return r }
         guard !texte.isEmpty else { return [] }
         if ARRETS.contains(s0) || estArret(texte) { return [.stop] }
         guard lisible(texte) else { return [] }
@@ -282,9 +277,32 @@ public final class Oreille {
             enAttente = (texteFinal, maintenant, sur, nomme, false)
             return [.enSuspens(texteFinal)]
         }
-        noterCandidate(x, emp, texte: texteFinal, duree: duree, nomme: avis.nomme, s: s0,
-                       question: texte.trimmingCharacters(in: .whitespaces).hasSuffix("?"), maintenant: maintenant)
+        noterCandidate(x, emp, texte: texteFinal, duree: duree, nomme: avis.nomFort, s: s0,
+                       question: texte.trimmingCharacters(in: .whitespaces).hasSuffix("?"), maintenant: maintenant,
+                       raccourci: apresRaccourci)
         return [.ordre(texte: texteFinal, sur: sur, nomme: nomme)]
+    }
+
+    /// Voix qui ne ressemble pas à l'empreinte : on ne la jette pas en silence. Si elle appelle Orso par son nom
+    /// (bien reconnu), c'est toi (l'empreinte est périmée : micro ou pièce différents) → acceptée, et l'empreinte est
+    /// réapprise après 2 refus de ce genre. Sinon : une autre voix (télé…), ignorée mais notée. Le compte des refus
+    /// ne repart à zéro que sur une phrase NOMMÉE reconnue : une phrase sans le nom qui ressemble à l'empreinte
+    /// (la télé, si l'empreinte a été apprise sur elle) ne doit pas empêcher de la réapprendre.
+    /// nil : la phrase continue son chemin.
+    func jugerVoix(note: Float?, duree: Double, texte: String, maintenant: TimeInterval) -> [Evenement]? {
+        guard let n = note else { return nil }
+        if duree >= 1.2, n < Oreille.SEUIL {
+            if estArret(texte) { return [.stop] }
+            if attention.nomFort(texte) {
+                refusNommes += 1
+                if refusNommes >= 2 { oublierVoix(); surRepliVoix?() }
+                return nil
+            }
+            if !texte.isEmpty { tiersRecents.append(maintenant) }
+            return texte.isEmpty ? [] : [.ignore("(autre voix) " + texte)]
+        }
+        if attention.nomFort(texte) { refusNommes = 0 }
+        return nil
     }
 
     // MARK: apprentissage de ta voix
@@ -298,13 +316,16 @@ public final class Oreille {
 
     /// Une phrase rendue au Pilote peut servir à apprendre ta voix… s'il confirme qu'elle a donné une action ou une
     /// réponse (`voixUtile`). Conditions : au moins 1,2 s, conversation ouverte par toi (nom ou ⌘⌘), Orso muet
-    /// pendant la phrase, pas de télé dominante, une phrase qui s'adresse à Orso. Voix déjà apprise : seule une
-    /// phrase qui lui ressemble déjà la fait évoluer (jamais vers la télé).
+    /// pendant la phrase, pas de télé dominante, une phrase qui s'adresse à Orso. `nomme` : la phrase porte le nom
+    /// BIEN reconnu ; `raccourci` : c'est la première phrase après ⌘⌘. Avant l'inscription, il faut l'un des deux
+    /// (en conversation, toute phrase passe, la télé comprise : elle ne doit pas devenir « ta voix »). Voix déjà
+    /// apprise : seule une phrase qui lui ressemble déjà la fait évoluer (jamais vers la télé).
     func noterCandidate(_ x: [Float], _ e: [Float]?, texte: String, duree: Double, nomme: Bool, s: String,
-                        question: Bool, maintenant: TimeInterval) {
+                        question: Bool, maintenant: TimeInterval, raccourci: Bool = false) {
         guard duree >= Oreille.DUREE_APPRENTISSAGE, attention.sessionDeConfiance,
               maintenant - orsoParleT > duree + SourdineMicro.MARGE + SourdineMicro.FIN_PHRASE,
-              !tiersDominant(maintenant), !PAS_MOI.debut(s) else { return }
+              !tiersDominant(maintenant), !pasMoi(s) else { return }
+        if profil == nil && !(nomme || raccourci) { return }
         guard nomme || question || Attention.ADRESSEE.debut(s) || ORDI.debut(s) || ORDRE.debut(s) else { return }
         let v = e ?? empreinte(x)
         guard !v.isEmpty else { return }
@@ -400,7 +421,7 @@ public final class Oreille {
     @discardableResult
     public func demarrerInscription() -> Bool {
         let t = attention.horloge()
-        verrou.withLock { inscription = (Oreille.PHRASES_INSCRIPTION, t + Oreille.ATTENTE_INSCRIPTION, []) }
+        verrou.withLock { inscription = (Oreille.PHRASES_INSCRIPTION, t + Oreille.ATTENTE_INSCRIPTION, [], 1) }
         return true
     }
 
@@ -416,6 +437,11 @@ public final class Oreille {
         if !texte.isEmpty && estArret(texte) {
             verrou.withLock { inscription = nil }
             return [.stop]
+        }
+        // « annule », « laisse tomber » : l'inscription s'arrête (rien n'est appris)
+        if !texte.isEmpty && Oreille.ANNULE_INSCRIPTION.entier(simple(texte).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!?"))) {
+            verrou.withLock { inscription = nil }
+            return [.inscriptionArretee(echec: false)]
         }
         // phrase trop courte, inaudible, ou Orso parlait (sa consigne lue à voix haute) : pas comptée
         guard duree >= Oreille.DUREE_INSCRIPTION, !texte.isEmpty, lisible(texte),
@@ -436,14 +462,23 @@ public final class Oreille {
             inscrire(i.empreintes)
             return [.voixApprise]
         }
-        verrou.withLock { inscription = (Oreille.PHRASES_INSCRIPTION, maintenant + Oreille.ATTENTE_INSCRIPTION, []) }
+        // 2 essais au plus, dans la même échéance (jamais renouvelée : l'inscription ne peut pas durer sans fin)
+        guard i.essai < Oreille.ESSAIS_INSCRIPTION else {
+            verrou.withLock { inscription = nil }
+            return [.inscriptionArretee(echec: true)]
+        }
+        verrou.withLock { inscription = (Oreille.PHRASES_INSCRIPTION, i.jusqua, [], i.essai + 1) }
         return [.inscriptionRatee]
     }
+
+    static let ANNULE_INSCRIPTION = Motif(#"(?:(?:orso|non|bon|euh)[ ,]+)*(?:annule|annuler|annule tout|annule l'inscription|laisse tomber|"#
+        + #"on arrete|arrete l'inscription|arrete d'apprendre ma voix|tant pis)"#)
 
     public func oublierVoix() {
         profil = nil
         appris = []
-        verrou.withLock { candidates.removeAll(); aApprendre.removeAll() }
+        refusNommes = 0
+        verrou.withLock { candidates.removeAll(); aApprendre.removeAll(); inscription = nil }
         try? FileManager.default.removeItem(at: fichierVoix)
     }
 

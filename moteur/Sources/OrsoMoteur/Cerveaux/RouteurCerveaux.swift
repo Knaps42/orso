@@ -90,6 +90,13 @@ public actor RouteurCerveaux {
     var installateur: (@Sendable (FamilleCerveau) async -> String?)?
 
     public func reglerInstallateur(_ f: (@Sendable (FamilleCerveau) async -> String?)?) { installateur = f }
+    /// Réponse à une confirmation d'installation demandée à la voix (« J'installe ChatGPT ? » → « oui ») : rend la
+    /// phrase à dire, ou nil si la phrase n'y répond pas.
+    var confirmateur: (@Sendable (String) async -> String?)?
+    public func reglerConfirmateur(_ f: (@Sendable (String) async -> String?)?) { confirmateur = f }
+    /// Augmente à chaque choix fait (menu, voix, installation finie) : une installation en cours s'arrête si
+    /// l'utilisateur a choisi autre chose entre-temps.
+    public private(set) var numeroChoix = 0
 
     public init(_ entrees: [EntreeRouteur], ordre: [String] = [], politique: PolitiqueDonnees = PolitiqueLocaleStricte(),
                 demanderAccord: (@Sendable (String) async -> Bool)? = nil, annoncer: (@Sendable (String) -> Void)? = nil,
@@ -227,6 +234,7 @@ public actor RouteurCerveaux {
     @discardableResult
     public func choisirCerveau(_ id: String?) async -> String {
         guard let id else {
+            numeroChoix += 1
             choisi = nil
             dernierRepliAnnonce = nil
             surChoix?(nil)
@@ -236,6 +244,7 @@ public actor RouteurCerveaux {
             if let l = inactifs.first(where: { $0.id == id }) { return "\(l.nom) n'est pas utilisable : \(l.raison)" }
             return "Je ne connais pas ce cerveau."
         }
+        numeroChoix += 1
         choisi = id
         dernierRepliAnnonce = nil
         surChoix?(id)
@@ -254,6 +263,7 @@ public actor RouteurCerveaux {
     /// « Utilise ChatGPT », « passe au modèle local », « quelle IA utilises-tu ? » : rend la phrase à dire,
     /// ou nil si ce n'est pas une commande de choix.
     public func commandeCerveau(_ phrase: String) async -> String? {
+        if let c = confirmateur, let r = await c(phrase) { return r }
         guard let cmd = CommandeCerveau.analyser(phrase) else { return nil }
         switch cmd {
         case .automatique:

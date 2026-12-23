@@ -282,6 +282,7 @@ public final class MoteurOrso: @unchecked Sendable {
             Task { await pilote?.dire(.systeme, t) }
         })
         await routeur.reglerInstallateur { [weak gestionnaire] f in await gestionnaire?.pourFamille(f) }
+        await routeur.reglerConfirmateur { [weak gestionnaire] p in await gestionnaire?.repondreConfirmation(p) }
         let choix = ChoixParRouteur(routeur: routeur, dossier: dossier, gestionnaire: gestionnaire)
 
         let ecran = SourceEcranOrso(SourceEcranMac(dossier: dossier))

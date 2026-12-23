@@ -191,6 +191,9 @@ public actor Pilote: Outils {
     var coupureAnnoncee = false
     /// Ce que montrait la bulle juste avant ta phrase (ta phrase la remplace aussitôt) : donné au cerveau.
     var bulleAvant: BulleAffichee?
+    /// Réponses affichées par chaque cerveau (texte tel que la bulle le garde, identifiant du cerveau) : seul le
+    /// texte de SES réponses est rendu à un cerveau quand il demande ce que montre la bulle.
+    var reponsesAffichees: [(texte: String, cerveau: String)] = []
     var numeroPhrase = 0                     // phrases finales et arrêts : un provisoire plus ancien est périmé
     var numeroArret = 0                      // « stop » arrivé pendant qu'une phrase était encore en traitement
     var relanceAccord: String?               // id de l'accord déjà redemandé une fois (phrase ni oui ni non)
@@ -332,12 +335,14 @@ public actor Pilote: Outils {
             voyant.annoncer(.action(texte))
         case .claude:
             derniereReponse = texte
+            if actif, let c = session { noterReponse(texte, de: c.identifiant) }
             if !actif {
                 voyant.annoncer(.reponse(texte))
                 parler(texte)
             }
         case .fin:
             let r = derniereReponse.isEmpty ? "C'est fait." : derniereReponse
+            if !derniereReponse.isEmpty, let c = session { noterReponse(r, de: c.identifiant) }
             voyant.annoncer(.reponse(r))
             parler(r)
             derniereReponse = ""
@@ -706,7 +711,7 @@ public actor Pilote: Outils {
             return "D'accord : dis-moi trois phrases courtes, l'une après l'autre (par exemple « quelle heure est-il »)."
         }
         // « c'est pas moi », « je parlais pas à toi » : la phrase précédente n'était pas pour Orso
-        if PAS_MOI.debut(s), s.split(separator: " ").count <= 10 {
+        if pasMoi(s), s.split(separator: " ").count <= 10 {
             ecoute?.rejeterVoix()
             irritants.noter("pas_pour_moi", "l'utilisateur dit que la phrase précédente n'était pas pour Orso")
             if actif {
@@ -1036,9 +1041,23 @@ public actor Pilote: Outils {
         return b.joined(separator: "\n\n")
     }
 
+    func noterReponse(_ texte: String, de cerveau: String) {
+        reponsesAffichees.append((BulleAffichee.propre(texte), cerveau))
+        if reponsesAffichees.count > 12 { reponsesAffichees.removeFirst(reponsesAffichees.count - 12) }
+    }
+
+    /// Ce texte de carte est-il une réponse affichée par ce cerveau ?
+    func reponseDe(_ carte: String, _ cerveau: String) -> Bool {
+        let t = BulleAffichee.propre(carte)
+        return !t.isEmpty && reponsesAffichees.contains { $0.cerveau == cerveau && $0.texte == t }
+    }
+
     func premierMessage(_ contexte: String, _ demande: String, _ c: Cerveau) async throws -> [Bloc] {
         var texte = (contexte.isEmpty ? "" : "[Contexte]\n\(contexte)\n\n") + "[Demande]\n\(demande)"
-        if let b = bulleAvant ?? voyant.bulleAffichee { texte += "\n\n" + b.resume(maintenant: horloge()) }
+        if let b = bulleAvant ?? voyant.bulleAffichee {
+            let id = c.identifiant
+            texte += "\n\n" + b.resume(maintenant: horloge(), aLui: { self.reponseDe($0, id) })
+        }
         bulleAvant = nil
         var photo: Photo?
         do {

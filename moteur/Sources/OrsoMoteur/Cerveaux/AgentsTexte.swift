@@ -90,7 +90,8 @@ public struct RecetteAgent: Sendable {
     /// Entrée standard non-TTY = mode sans interface ; `--output-format text`, `--approval-mode yolo` (seuls les
     /// outils d'Orso restent, et ils appliquent eux-mêmes accords et confidentialité). Réglages « système »
     /// d'Orso via QWEN_CODE_SYSTEM_SETTINGS_PATH : serveur MCP (httpUrl + en-tête), `mcp.allowed`, statistiques coupées.
-    /// Connexion : « Qwen OAuth » (compte Qwen avec abonnement), choisie par l'utilisateur dans `qwen` (/auth).
+    /// Connexion : « Qwen OAuth » (« Qwen Account with Subscription », forfait Plus ou Pro : l'offre gratuite a été
+    /// arrêtée le 15/04/2026), choisie par l'utilisateur dans `qwen` (/auth).
     public static let qwen = RecetteAgent(
         identifiant: "qwen", nomAffiche: "Qwen Code (Qwen)", fournisseur: "qwen", executable: "qwen",
         arguments: { c, reprise in
@@ -232,12 +233,16 @@ public actor CerveauAgentTexte: Cerveau {
         for (u, contenu) in recette.fichiers(config) { try ecrirePrive(contenu, vers: u) }
         interrompu = false
         precisions = []
-        var texte = message.compactMap { if case .texte(let t) = $0 { return t }; return nil }.joined(separator: "\n\n")
-        if !(conversation && recette.reprise), !config.consignes.isEmpty {
+        let demande = message.compactMap { if case .texte(let t) = $0 { return t }; return nil }.joined(separator: "\n\n")
+        /// Sans reprise de conversation, chaque processus repart de zéro : consignes et demande d'origine à chaque fois.
+        func avecConsignes(_ t: String) -> String {
+            guard !config.consignes.isEmpty else { return t }
             var consignes = config.consignes
             if !recette.outilsOrso { consignes += "\n(Tu n'as pas les outils d'Orso ici : réponds seulement, sans prétendre agir sur le Mac.)" }
-            texte = "[Consignes d'Orso]\n" + consignes + "\n\n[Demande]\n" + texte
+            return "[Consignes d'Orso]\n" + consignes + "\n\n[Demande]\n" + t
         }
+        var texte = conversation && recette.reprise ? demande : avecConsignes(demande)
+        var corrections: [String] = []
         var reponse = ""
         while true {
             reponse = try await unTour(exe, texte)
@@ -245,8 +250,13 @@ public actor CerveauAgentTexte: Cerveau {
             conversation = true
             if interrompu { interrompu = false; return "" }
             guard !precisions.isEmpty else { break }
-            texte = precisions.map { "[Correction de l'utilisateur] " + $0 }.joined(separator: "\n")
+            corrections += precisions
+            let c = precisions.map { "[Correction de l'utilisateur] " + $0 }.joined(separator: "\n")
             precisions = []
+            // reprise documentée : la conversation continue, la correction suffit ; sinon le nouveau processus
+            // ne sait rien de la tâche coupée : consignes + demande d'origine + toutes les corrections
+            texte = recette.reprise ? c
+                : avecConsignes(demande + "\n\n" + corrections.map { "[Correction de l'utilisateur] " + $0 }.joined(separator: "\n"))
         }
         return reponse
     }
@@ -267,6 +277,8 @@ public actor CerveauAgentTexte: Cerveau {
         if code != 0 {
             let d = masquerSecrets(String((p.erreurs.isEmpty ? sortie : p.erreurs).suffix(400)), secrets: [config.mcpJeton])
             if estErreurConnexion(d) {
+                // la session a expiré ou a été révoquée : le marqueur ne doit plus faire croire à une connexion
+                try? FileManager.default.removeItem(at: RecetteAgent.marqueur(config))
                 throw ErreurCerveau(.nonConnecte, "\(nomAffiche) n'est pas connecté : choisis-le dans le menu Cerveau pour te connecter.")
             }
             throw ErreurCerveau(.fournisseur, "\(nomAffiche) (code \(code)) : " + d, secrets: [config.mcpJeton])

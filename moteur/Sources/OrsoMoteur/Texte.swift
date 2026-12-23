@@ -129,11 +129,18 @@ func distance(_ a: String, _ b: String) -> Int {
 }
 
 /// « c'est pas moi », « je parlais pas à toi », « c'était la télé » : la phrase précédente n'était pas pour Orso.
-/// Elle ne doit jamais servir à apprendre ta voix.
+/// Elle ne doit jamais servir à apprendre ta voix. Toujours sur la phrase ENTIÈRE (`pasMoi`) : « c'est pas moi
+/// qui l'ai cassé » (la télé) ne doit rien effacer.
 public let PAS_MOI = Motif(#"^(?:(?:non|nan|mais|euh|eh|oh|ah|orso)[ ,]+)*(?:c'est pas moi|c'etait pas moi|ce n'est pas moi|ce n'etait pas moi|"#
     + #"pas moi|c'est pas (?:a|pour) toi|c'etait pas (?:a|pour) toi|ce n'est pas (?:a|pour) toi|ce n'etait pas (?:a|pour) toi|"#
     + #"pas (?:a|pour) toi|(?:je )?(?:ne )?(?:te )?parlais pas(?: a toi)?|je (?:ne )?te parlais pas|je (?:ne )?parlais pas a toi|"#
-    + #"je parlais a quelqu'un d'autre|c'(?:est|etait) la tele(?:vision)?|c'(?:est|etait) la video)\b"#)
+    + #"je parlais a quelqu'un d'autre|c'(?:est|etait) la tele(?:vision)?|c'(?:est|etait) la video)(?:[ ,]+orso)?"#)
+
+/// La phrase entière (simplifiée) dit « ce n'était pas pour toi ».
+public func pasMoi(_ s: String) -> Bool {
+    PAS_MOI_ENTIER.debut(simple(s).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!?")))
+}
+let PAS_MOI_ENTIER = Motif("(?:" + PAS_MOI.re.pattern + ")$")
 
 /// Une vraie phrase en lettres latines : « У » ou un bruit transcrit ne compte jamais comme un ordre.
 public func lisible(_ t: String) -> Bool {

@@ -111,7 +111,7 @@ struct SourdineMicro {
     /// L'événement passe-t-il ? (`maintenant` : heure du morceau de son qui l'a produit)
     func laisser(_ e: Oreille.Evenement, maintenant: TimeInterval) -> Bool {
         switch e {
-        case .stop, .voixApprise, .inscription, .inscriptionRatee, .autre: return true
+        case .stop, .voixApprise, .inscription, .inscriptionRatee, .inscriptionArretee, .autre: return true
         default: return maintenant - derniereParole > SourdineMicro.MARGE + SourdineMicro.FIN_PHRASE
         }
     }
@@ -452,7 +452,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         case .ignore: return "ignore"
         case .autre: return "autre"
         case .enSuspens, .partiel: return "partiel"
-        case .voixApprise, .inscription, .inscriptionRatee: return "inscription"
+        case .voixApprise, .inscription, .inscriptionRatee, .inscriptionArretee: return "inscription"
         case .finSession: return "fin"
         }
     }
@@ -466,6 +466,9 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         // la page affiche la phrase n° `fait` à lire (1 à 3) ; 4 = terminé
         case .inscription(let reste): return ["t": "voix", "quoi": "inscription", "fait": .nombre(Double(max(1, 4 - reste))),
                                               "texte": .texte("Encore \(reste) phrase\(reste > 1 ? "s" : "").")]
+        case .inscriptionArretee(let echec):
+            return ["t": "voix", "quoi": "inscription", "fait": 4,
+                    "texte": .texte(echec ? "Je n'ai pas réussi à isoler ta voix : réessaie plus tard, au calme." : "Inscription annulée.")]
         case .inscriptionRatee: return ["t": "voix", "quoi": "inscription", "fait": 1,
                                         "texte": "Voix pas assez nette (bruit ?) : recommence les trois phrases."]
         case .finSession: return nil
@@ -500,7 +503,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         return (try? await fo.faire { o -> Bool in
             let a = o.attention
             // le raccourci ⌘⌘ : c'est forcément toi, devant le Mac → conversation « de confiance » (apprend ta voix)
-            if quoi == "fermer" || (quoi == "basculer" && a.enSession) { a.fermerSession() } else { a.ouvrirSession(confiance: true) }
+            if quoi == "fermer" || (quoi == "basculer" && a.enSession) { a.fermerSession() } else { a.raccourci() }
             return a.enSession
         }) ?? false
     }

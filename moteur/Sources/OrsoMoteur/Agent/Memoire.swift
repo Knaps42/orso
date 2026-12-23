@@ -38,15 +38,55 @@ public final class Memoire: @unchecked Sendable {
         + #"|\bsk-[\w-]{8}|(?:\d[ .-]?){12,}|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,}"#)
 
     /// Souvenirs personnels sensibles (santé, religion, opinions, vie intime, famille, argent, adresse…) : ceux-là
-    /// restent à valider par l'utilisateur. Le reste (façon dont Orso doit se comporter, méthodes, goûts) est appliqué
-    /// tout de suite, sans lui demander (« sois autonome »). Lu sur le texte simplifié (minuscules, sans accents).
+    /// restent toujours à valider par l'utilisateur. Lu sur le texte simplifié (minuscules, sans accents).
     public static let SENSIBLE = Motif(#"sante|malad|medic|medecin|docteur|hopital|traitement|therap|\bpsy|depress|anxi|handicap|enceinte|grossesse"#
+        + #"|diabet|cancer|tumeur|chimio|grippe|rhume|covid|angine|bronchit|\bgastro\b|migraine|asthme|allergi|cholesterol|\btension|hypertension"#
+        + #"|cardiaque|\bavc\b|epilep|fausse couche|\bivg\b|\bvih\b|\bsida\b|\bist\b|insomni|burn.?out|ordonnance|chirurg"#
         + #"|religi|priere|musulman|chretien|catholique|juif|juive|bouddh|athee|politi|\bvote|\bparti\b|syndic|sexu|\bgay\b|lesbi|homo|\btrans\b|orientation"#
         + #"|couple|copine|copain|petite amie|petit ami|\bex\b|rupture|divorc|amoureu|\bdrague|famille|enfant|\bparents?\b|\bmere\b|\bpere\b|frere|soeur|œur"#
-        + #"|argent|salaire|dette|credit|banque|bancaire|impot|chomage|\badresse|habite|domicile|telephone|\bne le\b|naissance|origine|ethni|casier|police|justice"#)
+        + #"|\b(?:ma|ta|sa|mon|ton|son) (?:femme|mari|fils|fille|epoux|epouse|compagne|compagnon|conjoint|bebe)\b|\bfemme\b|\bmari\b|\bfils\b|\bfille\b|\bbebe\b"#
+        + #"|argent|salaire|\bje gagne|\bil gagne|\belle gagne|gagne \d|dette|credit|pret immo|banque|bancaire|impot|chomage|\brsa\b|\bcaf\b|loyer"#
+        + #"|€|\d ?euros?\b|\beuros?\b|\$|dollars?|\bk ?€"#
+        + #"|\badresse|habite|domicile|telephone|\bne le\b|naissance|origine|ethni|casier|police|justice|\bavocat|\bproces\b"#)
 
-    /// Une note proposée par le cerveau est-elle appliquée tout de suite (sans validation) ?
-    public static func appliqueeDirectement(_ texte: String) -> Bool { !SENSIBLE.trouve(simple(texte)) }
+    /// La note décrit la façon dont Orso doit se comporter (consigne qui lui est adressée : « ne me propose pas »,
+    /// « réponds plus court », « ouvre toujours Netflix dans Safari »), pas un fait sur l'utilisateur.
+    public static let COMPORTEMENT = Motif(#"\b(?:tu|toi|te|t'|ne me|me|moi|orso|reponds?|repondre|parle|parler|dis|dire|agis|agir|propose|proposer|"#
+        + #"demande|demander|utilise|utiliser|ouvre|ouvrir|lance|lancer|evite|eviter|arrete|sois|fais|faire|ecris|ecrire|tutoie|vouvoie|"#
+        + #"resume|explique|montre|mets|mettre|choisis|choisir|confirme|previens|attends|toujours|jamais|plus court|plus long|"#
+        + #"a voix haute|par ecrit|directement|sans (?:me )?demander)\b"#)
+
+    /// Souvenir personnel sensible (toujours à valider).
+    public static func sensible(_ texte: String) -> Bool { SENSIBLE.trouve(simple(texte)) }
+
+    /// Mots qui portent le sens (3 lettres ou plus, hors mots vides), pour recouper une note avec tes paroles.
+    static func motsUtiles(_ t: String) -> [String] {
+        let vides: Set<String> = ["les", "des", "une", "est", "que", "qui", "pas", "pour", "dans", "avec", "sur", "par", "aux", "son", "ses",
+                                  "mes", "tes", "nos", "vos", "ces", "cet", "cette", "mais", "plus", "tout", "tous", "toute", "toutes",
+                                  "elle", "lui", "ils", "eux", "leur", "leurs", "utilisateur", "orso", "quand", "comme", "alors", "donc",
+                                  "aussi", "bien", "tres", "faut", "veut", "veux", "doit", "dois"]
+        return simple(t).split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init).filter { $0.count >= 3 && !vides.contains($0) }
+    }
+
+    /// La note reprend les mots de l'utilisateur : au moins 60 % de ses mots utiles (même racine de 5 lettres) se
+    /// retrouvent dans ce qu'il a dit pendant ce tour. Un texte lu à l'écran, ou inventé par le cerveau, ne passe pas.
+    public static func reprendParoles(_ note: String, _ paroles: [String]) -> Bool {
+        let m = motsUtiles(note)
+        guard !m.isEmpty else { return false }
+        func racine(_ x: String) -> String { String(x.prefix(5)) }
+        let dits = Set(paroles.flatMap(motsUtiles).map(racine))
+        let communs = m.filter { dits.contains(racine($0)) }.count
+        return Double(communs) / Double(m.count) >= 0.6
+    }
+
+    /// Une note proposée par le cerveau est-elle appliquée tout de suite (sans validation) ? Seulement si elle
+    /// reprend les mots que l'utilisateur vient de dire ET porte sur le comportement d'Orso, sans rien de sensible.
+    /// Tout le reste (fait sur l'utilisateur, méthode trouvée par le cerveau, texte lu à l'écran) attend sa validation.
+    public static func appliqueeDirectement(_ texte: String, paroles: [String]) -> Bool {
+        let s = simple(texte)
+        return !SENSIBLE.trouve(s) && COMPORTEMENT.trouve(s) && reprendParoles(texte, paroles)
+    }
 
     let f: URL
     public private(set) var notes: [Note] = []

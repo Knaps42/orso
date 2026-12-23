@@ -6,9 +6,10 @@
 //   {"etat": "repos|ecoute|reflechit|agit|accord", "texte": "…"}   {"bulle": "…", "qui": "claude|systeme|toi"}
 // Rien de tout cela n'apparaît dans les captures d'écran d'Orso : le moteur lit donc ce que montre la bulle
 // (`resume`, donné au cerveau à chaque demande) pour qu'Orso ne dise jamais « je ne vois pas de bulle ».
-// Une réponse prend la taille de son texte (jusqu'à 70 % de la hauteur de l'écran, puis elle défile, fin visible),
-// s'efface seule (4 s + 60 ms par caractère, 45 s au plus), disparaît en fondu dès qu'une vidéo ou une appli passe
-// en plein écran ou qu'on dit « cache la bulle ». Un clic la garde ; un second clic la ferme.
+// Une réponse prend la taille de son texte (70 % de la hauteur de l'écran au plus, partagés entre les cartes
+// affichées ; au-delà elle défile, fin visible), s'efface seule (4 s + 60 ms par caractère, 45 s au plus) SAUF
+// tant qu'elle défile (elle reste jusqu'au clic ou à la demande suivante), disparaît en fondu dès qu'une vidéo
+// ou une appli passe en plein écran ou qu'on dit « cache la bulle ». Un clic la garde ; un second clic la ferme.
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -31,11 +32,23 @@ final class EtatBulle: ObservableObject {
     @Published var orbe = false
     /// Un clic a gardé les réponses à l'écran : elles ne s'effacent plus seules.
     @Published var gardee = false
-    /// Hauteur au-delà de laquelle le texte d'une carte défile (70 % de l'écran, moins la marge).
+    /// Hauteur au-delà de laquelle le texte d'une carte SEULE défile (70 % de l'écran, moins la marge).
     @Published var hauteurMax: CGFloat = 520
     /// La souris est sur la bulle : rien ne s'efface pendant qu'on lit.
     var survol = false
     var visible: Bool { orbe || !vivant.isEmpty || !cartes.isEmpty }
+    /// Hauteur au-delà de laquelle le texte de CHAQUE carte défile : `hauteurMax` réparti entre toutes les cartes
+    /// affichées (carte d'état comprise ; l'orbe seule prend sa place), pour que la pile tienne dans l'écran.
+    var hauteurCarte: CGFloat {
+        let n = cartes.count + (vivant.isEmpty ? 0 : 1)
+        let reserve: Double = orbe && vivant.isEmpty ? 46 : 0          // orbe de 40 points + espacement
+        return CGFloat(BulleAffichee.hauteurParCarte(total: Double(hauteurMax), cartes: n, reserve: reserve))
+    }
+    /// Le texte de cette carte dépasse sa hauteur : elle défile.
+    func defile(_ c: Carte) -> Bool {
+        VueCarte<EmptyView>.hauteur(c.texte, taille: c.sorte == .reponse ? 14 : 13, semigras: false,
+                                    largeur: VueCarte<EmptyView>.largeur(c.texte)) > hauteurCarte
+    }
 }
 
 private let teintes: [String: Color] = [
@@ -174,14 +187,14 @@ struct VueBulle: View {
             }
             if !e.vivant.isEmpty {
                 VueCarte(icone: Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau), texte: e.vivant,
-                         poids: .semibold, hauteurMax: e.hauteurMax)
+                         poids: .semibold, hauteurMax: e.hauteurCarte)
                     .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity))
             }
             ForEach(e.cartes) { c in
                 VueCarte(icone: IconeCarte(sorte: c.sorte), texte: c.texte,
                          taille: c.sorte == .reponse ? 14 : 13,
                          couleur: c.sorte == .toi ? .white.opacity(0.75) : .white,
-                         hauteurMax: e.hauteurMax,
+                         hauteurMax: e.hauteurCarte,
                          gardee: e.gardee && (c.sorte == .reponse || c.sorte == .systeme))
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                             removal: .opacity.combined(with: .scale(scale: 0.95))))
@@ -346,11 +359,8 @@ final class Bulle: NSObject {
 
     // MARK: messages du moteur
 
-    private static func propre(_ t: String) -> String {
-        let s = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "«» \""))
-        return String(s.prefix(6000))
-    }
+    /// Même nettoyage que le moteur (il reconnaît ainsi les réponses de chaque cerveau dans `resume`).
+    private static func propre(_ t: String) -> String { BulleAffichee.propre(t) }
 
     func recevoir(_ m: [String: Any]) {
         if let etat = m["etat"] as? String {
@@ -419,6 +429,8 @@ final class Bulle: NSObject {
             guard let s = self, s.e.cartes.contains(where: { $0.id == c.id }) else { return }
             if c.sorte == .reponse || c.sorte == .systeme {
                 if s.e.gardee { return }                                    // gardée par un clic : reste jusqu'au second
+                // elle défile (plus longue que sa carte) : pas d'effacement automatique tant que c'est le cas
+                if BulleAffichee.duree(caracteres: c.texte.count, defile: s.e.defile(c)) == nil { return s.expirer(c, dans: 3) }
                 // on la lit, souris dessus : un peu plus (2 min au plus, au cas où la sortie de la souris n'arrive jamais)
                 if s.e.survol && Date().timeIntervalSince(c.depuis) < 120 { return s.expirer(c, dans: 3) }
             }

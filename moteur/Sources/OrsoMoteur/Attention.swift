@@ -7,7 +7,8 @@ import Foundation
 ///   dans une phrase qui s'adresse à un assistant ; l'un ou l'autre ouvre la conversation. Sans le nom et avant
 ///   que ta voix soit apprise, rien n'est lancé (la télé disait « ouvre … ») : la phrase est seulement notée ;
 /// - le nom est souvent mal transcrit (« Or so », « Orsa », « Ours », « Or saute », « as », « os ») : les variantes
-///   sûres passent comme « Orso », les variantes faibles seulement seules (« oui ? ») ou suivies d'une demande ;
+///   sûres passent comme « Orso », les variantes faibles seulement seules (« oui ? », puis 8 s pour la demande) ou
+///   suivies d'une demande, et jamais « de confiance » (elles n'apprennent pas ta voix) ;
 /// - conversation ouverte : TOUTE phrase passe, sans nom ni formule de commande, et prolonge la conversation ;
 /// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après ;
 /// - une fois ta voix apprise (`voixConnue`), seule une phrase de ta voix reconnue (`voixSure`) ou qui nomme
@@ -16,6 +17,11 @@ import Foundation
 public final class Attention {
     /// La conversation reste ouverte 15 min après le dernier échange (3 min avant : trop court, il fallait redire « Orso »).
     public static let SESSION: TimeInterval = 900
+    /// Un nom faible tout seul (« as », « os », « ours ») : « Oui ? », puis 8 s seulement pour dire la demande
+    /// (un « os » de la télé n'ouvre pas 15 min d'écoute).
+    public static let OUI_FAIBLE: TimeInterval = 8
+    /// Après le raccourci ⌘⌘, la première phrase entendue dans ce délai peut servir à apprendre ta voix.
+    public static let APRES_RACCOURCI: TimeInterval = 20
 
     /// Sûreté d'un nom reconnu en début de phrase.
     public enum ForceNom: Equatable { case fort, faible }
@@ -30,6 +36,8 @@ public final class Attention {
     /// La conversation a été ouverte par toi à coup sûr : ton nom bien reconnu, ou le raccourci ⌘⌘.
     /// Seules ses phrases peuvent servir à apprendre ta voix (jamais une conversation ouverte par une vidéo).
     public private(set) var confiance = false
+    /// Heure du dernier raccourci ⌘⌘ dont la première phrase n'a pas encore été entendue.
+    var raccourciT: TimeInterval?
 
     public init(nom: String = "Orso") {
         let n = simple(nom)
@@ -43,7 +51,21 @@ public final class Attention {
         confiance = confiance || c
         finSession = max(finSession, horloge() + secondes)
     }
-    public func fermerSession() { finSession = 0; confiance = false }
+    public func fermerSession() { finSession = 0; confiance = false; raccourciT = nil }
+
+    /// Le raccourci ⌘⌘ : c'est forcément toi, devant le Mac. Conversation de confiance, et la PREMIÈRE phrase qui suit
+    /// (dans APRES_RACCOURCI secondes) peut servir à apprendre ta voix.
+    public func raccourci() {
+        ouvrirSession(confiance: true)
+        raccourciT = horloge()
+    }
+
+    /// Vrai si cette phrase est la première après ⌘⌘ (consommé : vrai une seule fois).
+    public func prendreRaccourci() -> Bool {
+        defer { raccourciT = nil }
+        guard let r = raccourciT else { return false }
+        return horloge() - r <= Attention.APRES_RACCOURCI
+    }
     public var enSession: Bool { occupe || horloge() < finSession }
     public var sessionDeConfiance: Bool { enSession && confiance }
 
@@ -134,6 +156,9 @@ public final class Attention {
         public var nomProche = false
         /// Sans le nom, avant que ta voix soit apprise : rien n'est lancé, la phrase est seulement notée.
         public var sansNomAvantVoix = false
+        /// Le nom est bien reconnu (« Orso » ou une variante sûre, au début ou à la fin) : seules ces phrases
+        /// peuvent servir à apprendre ta voix avant qu'elle soit inscrite.
+        public var nomFort = false
     }
 
     public static let INTERJECTION = Motif(#"(?:thank you(?: so much)?|thanks|thank|yeah|yep|wow|damn|nice|cool|good|great|oh(?: my god)?|oh yeah|ah|haha|hahaha|lol|merci(?: beaucoup)?|trop bien|waouh|ouah|putain|oh putain|mdr|bravo)"#)
@@ -163,8 +188,9 @@ public final class Attention {
                 return Avis(pourMoi: false, phrase: "", nomme: true, finSession: true)
             }
             if reste.isEmpty {                  // « Orso ? » seul : il répond présent, la conversation s'ouvre
-                ouvrirSession(confiance: fort)
-                return Avis(pourMoi: true, phrase: "", nomme: true)
+                // nom faible seul (« as », « os ») : 8 s pour dire la demande, jamais « de confiance »
+                if fort { ouvrirSession(confiance: true) } else { ouvrirSession(Attention.OUI_FAIBLE) }
+                return Avis(pourMoi: true, phrase: "", nomme: true, nomFort: fort)
             }
             let question = brut.hasSuffix("?") || Motif(#"-(?:tu|vous)\b"#).trouve(reste)
             if !enSession && TIERS.debut(reste) && !question
@@ -172,10 +198,10 @@ public final class Attention {
                      || Motif(#"^il (?:faut|faudrait) que tu\b"#).debut(reste)) {
                 return Avis(pourMoi: false, phrase: "", nomme: true)     // « Orso est sympa » : on parle de lui
             }
-            ouvrirSession(confiance: true)
+            ouvrirSession(confiance: fort)      // un nom faible ne rend jamais la conversation « de confiance »
             let phrase = brut.split(separator: " ").dropFirst(k).joined(separator: " ")
                 .trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
-            return Avis(pourMoi: true, phrase: phrase, nomme: true)
+            return Avis(pourMoi: true, phrase: phrase, nomme: true, nomFort: fort)
         }
         let mots = motsNets(brut)
         for n in [1, 2] where mots.count > n && longueurNom(mots[(mots.count - n)...]) == n {   // « …, Orso »
@@ -184,7 +210,7 @@ public final class Attention {
                 ouvrirSession(confiance: true)
                 let phrase = brut.split(separator: " ").dropLast(n).joined(separator: " ")
                     .trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
-                return Avis(pourMoi: true, phrase: phrase, nomme: true)
+                return Avis(pourMoi: true, phrase: phrase, nomme: true, nomFort: true)
             }
         }
         // Bruit de fond pendant une conversation (vidéo, autre personne) : une interjection seule ne lui est pas adressée.

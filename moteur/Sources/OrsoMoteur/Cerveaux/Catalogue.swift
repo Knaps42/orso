@@ -29,7 +29,8 @@ public enum EtatIA: Equatable, Sendable {
 }
 
 public enum InstallationIA: Equatable, Sendable {
-    /// Paquet npm officiel, installé sans sudo dans ~/.pilote-mac/outils (npm --prefix) ; version minimale de Node.
+    /// Paquet npm officiel, installé sans sudo en global sous ~/.pilote-mac/outils (`npm install -g --prefix` : le
+    /// programme arrive dans outils/bin, là où Orso le cherche ; sans -g il resterait dans node_modules/.bin) ; version minimale de Node.
     case npm(paquet: String, nodeMin: Int)
     /// Installeur officiel (curl | bash) qui s'installe dans le dossier de l'utilisateur ; variables passées au script.
     case script(url: String, variables: [String: String])
@@ -110,9 +111,11 @@ public enum CatalogueIA {
                    note: "forfait SuperGrok ou X Premium+ ; répond seulement (n'agit pas sur le Mac)"),
         IAProposee(cle: "qwen", nom: "Qwen (Qwen Code)", famille: .qwen, agent: "qwen", executable: "qwen", cerveau: "qwen",
                    installation: .npm(paquet: "@qwen-code/qwen-code", nodeMin: 22),
-                   connexion: .terminal([], conseil: "Tape /auth, choisis « Qwen OAuth » (compte Qwen), puis /quit quand c'est fait."),
+                   connexion: .terminal([], conseil: "Tape /auth, choisis « Qwen Account with Subscription » (Qwen OAuth, forfait Plus ou Pro), puis /quit quand c'est fait."),
                    condition: .toujours, site: nil, destinataire: "envoyé à Qwen (Alibaba)",
-                   source: "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/", note: "compte Qwen avec forfait Plus ou Pro"),
+                   source: "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/",
+                   // l'offre gratuite « Qwen OAuth » a été arrêtée le 15/04/2026 ; la connexion par compte demande un forfait
+                   note: "forfait requis (Plus/Pro) : l'offre gratuite Qwen OAuth est arrêtée depuis le 15/04/2026"),
         IAProposee(cle: "copilot", nom: "GitHub Copilot (Copilot CLI)", famille: .copilot, agent: "copilot", executable: "copilot", cerveau: "copilot",
                    installation: .script(url: "https://gh.io/copilot-install", variables: ["PREFIX": "{outils}"]),
                    connexion: .terminal(["login"], conseil: "Suis les indications pour te connecter avec ton compte GitHub."),
@@ -199,7 +202,7 @@ public enum EtapeIA: Equatable, Sendable {
 }
 
 public enum PlanIA {
-    /// Dossier des outils installés par Orso (npm --prefix, PREFIX des installeurs).
+    /// Dossier des outils installés par Orso (npm install -g --prefix, PREFIX des installeurs) ; programmes dans `bin`.
     public static func outils(maison: String) -> String { "\(maison)/.pilote-mac/outils" }
 
     /// Modèle Ollama conseillé selon la mémoire (petit : un Mac Intel n'a pas de GPU utile).
@@ -214,7 +217,7 @@ public enum PlanIA {
             switch ia.installation {
             case .npm(let paquet, let min):
                 e += [.verifierNode(min: min),
-                      .lancer(executable: "npm", arguments: ["install", "--prefix", outils(maison: maison), "--no-fund", "--no-audit", paquet],
+                      .lancer(executable: "npm", arguments: ["install", "-g", "--prefix", outils(maison: maison), "--no-fund", "--no-audit", paquet],
                               variables: [:], message: "Installation de \(ia.nom)…")]
             case .script(let url, let variables):
                 var v: [String: String] = [:]
@@ -244,15 +247,16 @@ public enum PlanIA {
         return e
     }
 
-    /// Script `.command` ouvert dans Terminal pour une connexion interactive : la commande officielle, puis
-    /// le marqueur `.orso-connecte` si elle s'est terminée sans erreur. Valeurs entre apostrophes échappées.
+    /// Script `.command` ouvert dans Terminal pour une connexion interactive : l'ancien marqueur `.orso-connecte`
+    /// retiré d'abord (une connexion ratée ne doit pas passer pour réussie), la commande officielle, puis le
+    /// marqueur si elle s'est terminée sans erreur. Valeurs entre apostrophes échappées.
     public static func scriptConnexion(nom: String, executable: String, arguments: [String], variables: [String: String],
                                        conseil: String, marqueur: String, chemin: String) -> String {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         var l = ["#!/bin/bash", "# Écrit par Orso : connexion officielle de \(nom), faite par toi-même.",
                  "export PATH=\(q(chemin)):\"$PATH\""]
         for (k, v) in variables.sorted(by: { $0.key < $1.key }) { l.append("export \(k)=\(q(v))") }
-        l += ["clear", "echo \(q("Orso : connexion à \(nom). " + conseil))", "echo",
+        l += ["rm -f \(q(marqueur))", "clear", "echo \(q("Orso : connexion à \(nom). " + conseil))", "echo",
               ([q(executable)] + arguments.map(q)).joined(separator: " ") + " && touch \(q(marqueur)) && echo && echo \(q("C'est fait : tu peux fermer cette fenêtre, Orso a pris le relais."))"]
         return l.joined(separator: "\n") + "\n"
     }

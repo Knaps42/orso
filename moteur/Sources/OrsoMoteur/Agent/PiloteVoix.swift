@@ -51,7 +51,8 @@ extension Pilote {
                 let avant = dits, enFileAvant = enFile
                 await instruction(texte, parVoix: true)
                 // la phrase a donné une action (ordre, tâche) ou une réponse : elle peut servir à apprendre ta voix
-                if dits > avant + 1 || enFile > enFileAvant || actif { ecoute?.voixUtile(texte) }
+                // (pas « une tâche tourne » : une phrase de la télé pendant une tâche n'a rien donné, elle ne prouve rien)
+                if dits > avant + 1 || enFile > enFileAvant { ecoute?.voixUtile(texte) }
             }
         case .stop:
             precoce = nil
@@ -110,7 +111,12 @@ extension Pilote {
             dernierEtat = ""
         case .inscriptionRatee:
             irritants.noter("voix_inscription", "inscription ratée : phrases trop différentes (bruit ou autre voix)")
-            dire(.systeme, "Je n'ai pas reconnu une seule et même voix (bruit ou autre voix ?). Recommence : trois phrases courtes.")
+            dire(.systeme, "Je n'ai pas reconnu une seule et même voix (bruit ou autre voix ?). Dernier essai : trois phrases courtes.")
+        case .inscriptionArretee(let echec):
+            irritants.noter("voix_inscription", echec ? "inscription abandonnée après 2 essais" : "inscription annulée")
+            dire(.systeme, echec ? "Je n'arrive pas à isoler ta voix (bruit ou autre voix ?) : je m'arrête là. Réessaie plus tard, au calme, "
+                 + "ou continue à me parler en disant « Orso » : je l'apprendrai au fil des phrases."
+                 : "D'accord, j'arrête d'apprendre ta voix.")
         case .autre:
             break
         }

@@ -168,13 +168,41 @@ public struct BulleAffichee: Sendable, Equatable {
     /// Durée d'affichage d'une réponse avant qu'elle s'efface seule : 4 s + 60 ms par caractère, 45 s au plus.
     public static func duree(caracteres n: Int) -> Double { min(45, 4 + 0.06 * Double(max(0, n))) }
 
-    /// La ligne donnée au cerveau avec chaque demande.
-    public func resume(maintenant: Date) -> String {
+    /// Durée avant l'effacement automatique, ou nil : une carte dont le texte dépasse sa hauteur (elle défile) ne
+    /// s'efface pas seule tant qu'elle défile (on n'a pas pu tout lire) ; un clic la ferme.
+    public static func duree(caracteres n: Int, defile: Bool) -> Double? { defile ? nil : duree(caracteres: n) }
+
+    /// Hauteur maximale du texte de CHAQUE carte quand `cartes` cartes sont affichées : `total` (hauteur maximale du
+    /// texte d'une carte seule, 70 % de l'écran moins les marges) est réparti entre elles, chaque carte ajoutant
+    /// ses marges intérieures (`marge`) et l'espace entre cartes (`espace`) ; `reserve` : autre chose affiché (orbe).
+    public static func hauteurParCarte(total: Double, cartes: Int, marge: Double = 18, espace: Double = 6, reserve: Double = 0,
+                                       minimum: Double = 60) -> Double {
+        let n = Double(max(1, cartes))
+        let dispo = total + marge - reserve - n * marge - (n - 1) * espace
+        return max(minimum, (dispo / n).rounded(.down))
+    }
+
+    /// Texte d'une carte tel que la bulle le garde (espaces réduits, guillemets retirés aux bords, 6000 caractères).
+    public static func propre(_ t: String) -> String {
+        let s = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "«» \""))
+        return String(s.prefix(6000))
+    }
+
+    /// La ligne donnée au cerveau avec chaque demande : seulement l'ÉTAT de la bulle (affichée ou non, depuis
+    /// quand, nombre de cartes et de caractères). Le texte d'une carte n'est donné que si `aLui` le reconnaît comme
+    /// une réponse de CE cerveau : jamais ta phrase, un message d'Orso, un souvenir ni la réponse d'une autre IA.
+    public func resume(maintenant: Date, aLui: (String) -> Bool = { _ in false }) -> String {
         guard visible else { return "[Ta bulle] Rien n'est affiché dans ta bulle en ce moment (elle s'est effacée ou a été cachée)." }
         let s = depuis.map { max(0, Int(maintenant.timeIntervalSince($0))) }
         let duree = s.map { $0 < 60 ? "depuis \($0) s" : "depuis \($0 / 60) min" } ?? "en ce moment"
-        let cartes = textes.suffix(3).map { "« " + String($0.prefix(300)) + ($0.count > 300 ? "…" : "") + " »" }.joined(separator: " ; ")
-        return "[Ta bulle] Affichée \(duree)\(gardee ? ", gardée à l'écran par un clic" : ", elle s'effacera seule") : \(cartes)"
+        let cartes = textes.suffix(3)
+        let tailles = cartes.map { "\($0.count) caractères" }.joined(separator: ", ")
+        var r = "[Ta bulle] Affichée \(duree)\(gardee ? ", gardée à l'écran par un clic" : ", elle s'effacera seule") : "
+            + "\(cartes.count) carte\(cartes.count > 1 ? "s" : "") (\(tailles))."
+        let tiennes = cartes.filter(aLui).map { "« " + String($0.prefix(300)) + ($0.count > 300 ? "…" : "") + " »" }
+        if !tiennes.isEmpty { r += " Ta réponse affichée : " + tiennes.joined(separator: " ; ") }
+        return r
     }
 }
 

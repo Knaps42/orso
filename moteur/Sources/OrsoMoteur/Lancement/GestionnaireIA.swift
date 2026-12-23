@@ -1,7 +1,9 @@
 import Foundation
 
 // Installation et connexion d'une IA du catalogue quand l'utilisateur la choisit (menu « Cerveau » ou
-// « utilise ChatGPT ») : la choisir vaut accord pour l'installer. Sans sudo (npm --prefix
+// « utilise ChatGPT ») : depuis le menu, la choisir vaut accord pour l'installer ; à la voix, une confirmation
+// courte d'abord (« J'installe ChatGPT ? » : la télé ou un nom mal compris ne doit rien installer). Choisir une
+// autre IA pendant ce temps annule l'installation ou la connexion en cours. Sans sudo (npm --prefix
 // ~/.pilote-mac/outils, ou installeur officiel qui s'installe dans le dossier de l'utilisateur), puis
 // connexion par la page officielle : l'utilisateur se connecte lui-même, Orso n'écrit jamais d'identifiant
 // et ne lit jamais de jeton ; il détecte seulement la fin de la connexion (commande d'état officielle ou
@@ -33,6 +35,11 @@ public final class GestionnaireIA: @unchecked Sendable {
     private let v = NSLock()
     private var enCours: String?
     private var tache: Task<Void, Never>?
+    private var generation = 0
+    /// Installation demandée à la voix, en attente de « oui » (jusqu'à l'échéance).
+    private var aConfirmer: (ia: IAProposee, jusqua: Date)?
+    /// Temps laissé pour répondre à « J'installe … ? ».
+    public static let DELAI_CONFIRMATION: TimeInterval = 30
 
     public init(contexte: ContexteCerveaux, routeur: RouteurCerveaux, sondes: SondesIA, lanceur: Lanceur? = nil,
                 environnement: [String: String] = ProcessInfo.processInfo.environment, puceApple: Bool, memoireGo: Int,
@@ -58,16 +65,64 @@ public final class GestionnaireIA: @unchecked Sendable {
     /// Attend la fin de l'installation en cours (tests).
     public func attendre() async { await v.withLock { tache }?.value }
 
-    /// « utilise Gemini » sans Gemini utilisable : la même chose que le menu. nil si la famille n'est pas au catalogue.
+    /// « utilise Gemini » (À LA VOIX) sans Gemini utilisable : comme le menu, mais une installation demande d'abord
+    /// une confirmation courte (« J'installe Gemini ? »). nil si la famille n'est pas au catalogue.
     public func pourFamille(_ f: FamilleCerveau) async -> String? {
         guard let ia = CatalogueIA.par(famille: f) else { return nil }
+        if etat(ia, lignes: await routeur.liste()) == .aInstaller {
+            v.withLock { aConfirmer = (ia, Date().addingTimeInterval(GestionnaireIA.DELAI_CONFIRMATION)) }
+            return "J'installe \(Self.nomCourt(ia)) ?"
+        }
         return await choisir(ia)
     }
 
+    /// « ChatGPT (Codex) » → « ChatGPT ».
+    static func nomCourt(_ ia: IAProposee) -> String {
+        ia.nom.components(separatedBy: " (").first ?? ia.nom
+    }
+
+    /// Une installation demandée à la voix attend-elle sa confirmation ?
+    public var confirmationEnAttente: String? { v.withLock { aConfirmer.map { Self.nomCourt($0.ia) } } }
+
+    /// Réponse à « J'installe … ? » : « oui » lance l'installation, « non » l'abandonne ; toute autre phrase (ou
+    /// l'échéance passée) l'abandonne sans rien dire. nil : la phrase n'est pas une réponse (elle suit son chemin).
+    public func repondreConfirmation(_ phrase: String) async -> String? {
+        guard let (ia, fin) = v.withLock({ () -> (IAProposee, Date)? in
+            defer { aConfirmer = nil }
+            return aConfirmer.map { ($0.ia, $0.jusqua) }
+        }) else { return nil }
+        guard Date() <= fin else { return nil }
+        let s = simplifier(phrase)
+        if NON_VOIX.trouve(s) { return "D'accord, je n'installe pas \(Self.nomCourt(ia))." }
+        if OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5 { return await choisir(ia) }
+        return nil
+    }
+
+    /// Annule l'installation ou la connexion en cours (une autre IA a été choisie). Rend le nom de l'IA abandonnée.
+    @discardableResult
+    public func annulerEnCours() -> String? {
+        v.withLock {
+            let n = enCours
+            aConfirmer = nil
+            tache?.cancel()
+            tache = nil
+            enCours = nil
+            generation += 1
+            return n
+        }
+    }
+
     /// L'IA a été choisie : prête → choisie ; sinon installation et connexion en arrière-plan. Rend la phrase à dire tout de suite.
+    /// Une autre IA choisie pendant une installation : celle-ci est annulée.
     public func choisir(_ ia: IAProposee) async -> String {
         let lignes = await routeur.liste()
         let e = etat(ia, lignes: lignes)
+        v.withLock { aConfirmer = nil }
+        switch e {
+        case .prete, .aInstaller, .aConnecter:
+            if let n = installationEnCours, n != ia.nom { annulerEnCours() }
+        case .viaSite, .incompatible: break
+        }
         switch e {
         case .prete:
             let l = lignes.first { ia.correspond($0.id) && $0.disponible } ?? lignes.first { ia.correspond($0.id) }
@@ -80,18 +135,20 @@ public final class GestionnaireIA: @unchecked Sendable {
                 + "Je reste sur \(await nomActuel(lignes))."
         case .aInstaller, .aConnecter:
             let plan = PlanIA.etapes(ia, etat: e, maison: maison, memoireGo: memoireGo)
-            let pris = v.withLock { () -> String? in
-                if let n = enCours { return n }
+            let pris = v.withLock { () -> Int? in
+                if enCours != nil { return nil }
                 enCours = ia.nom
-                return nil
+                generation += 1
+                return generation
             }
-            if let n = pris { return "J'installe déjà \(n) : un instant, je te dis quand c'est prêt." }
+            guard let g = pris else { return "J'installe déjà \(ia.nom) : un instant, je te dis quand c'est prêt." }
             let precedent = await nomActuel(lignes)
+            let choisiAvant = await routeur.numeroChoix
             let t = Task { [self] in
-                await executer(ia, plan, precedent: precedent)
-                v.withLock { enCours = nil }
+                await executer(ia, plan, precedent: precedent, choisiAvant: choisiAvant)
+                v.withLock { if generation == g { enCours = nil; tache = nil } }
             }
-            v.withLock { tache = t }
+            v.withLock { if generation == g { tache = t } else { t.cancel() } }
             if e == .aInstaller, case .page = ia.installation { return "J'ouvre la page officielle de \(ia.nom) : installe-le, puis rechoisis-le." }
             return e == .aInstaller
                 ? "D'accord, j'installe \(ia.nom) (\(ia.note)), puis je t'ouvre sa connexion officielle. Je reste sur \(precedent) en attendant."
@@ -106,20 +163,31 @@ public final class GestionnaireIA: @unchecked Sendable {
 
     // MARK: exécution du plan
 
-    func executer(_ ia: IAProposee, _ plan: [EtapeIA], precedent: String) async {
+    /// `choisiAvant` : le choix de l'utilisateur au départ ; s'il a changé entre-temps (autre IA choisie, depuis le
+    /// menu ou à la voix), l'installation s'arrête et ne lui reprend pas la main.
+    func executer(_ ia: IAProposee, _ plan: [EtapeIA], precedent: String, choisiAvant: Int? = nil) async {
         var modele: String?
         do {
             for etape in plan {
-                if let m = try await faire(etape, ia, modele: modele) { modele = m }
+                try await continuer(choisiAvant)
+                if let m = try await faire(etape, ia, modele: modele, choisiAvant: choisiAvant) { modele = m }
             }
+        } catch is CancellationError {
+            // une autre IA a été choisie : rien à dire de plus (sa propre phrase a été dite)
         } catch {
             let raison = (error as? ErreurCerveau)?.message ?? String(describing: error)
             progression("\(raison) Je reste sur \(precedent).")
         }
     }
 
+    /// Lève CancellationError si l'installation a été annulée ou si l'utilisateur a choisi une autre IA entre-temps.
+    func continuer(_ choisiAvant: Int?) async throws {
+        try Task.checkCancellation()
+        if let n = choisiAvant, await routeur.numeroChoix != n { throw CancellationError() }
+    }
+
     /// Une étape ; rend le modèle téléchargé pour `.modeleLocal`.
-    func faire(_ etape: EtapeIA, _ ia: IAProposee, modele: String?) async throws -> String? {
+    func faire(_ etape: EtapeIA, _ ia: IAProposee, modele: String?, choisiAvant: Int? = nil) async throws -> String? {
         switch etape {
         case .verifierNode(let min):
             guard let node = trouve("node") else {
@@ -167,7 +235,7 @@ public final class GestionnaireIA: @unchecked Sendable {
             progression("J'ouvre la page de connexion officielle de \(ia.nom) dans ton navigateur : connecte-toi, je m'occupe du reste.")
             let l = lanceur, env = environnementPropre(environnement, retirer: [])
             Task.detached { _ = await l.executer(CommandeLancee(executable: chemin, arguments: arguments, environnement: env, dossier: nil), delai: 900) }
-            try await attendreConnexion(ia)
+            try await attendreConnexion(ia, choisiAvant: choisiAvant)
         case .connexionTerminal(let exe, let arguments, let conseil):
             guard let chemin = trouve(exe), let agent = ia.agent else { throw ErreurCerveau(.absent, "Je ne trouve pas \(ia.nom) pour la connexion.") }
             if await connecte(ia) { return nil }
@@ -182,7 +250,7 @@ public final class GestionnaireIA: @unchecked Sendable {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fichier.path)
             progression("J'ouvre la connexion officielle de \(ia.nom) dans Terminal : \(conseil)")
             sondes.ouvrirTerminal(fichier)
-            try await attendreConnexion(ia)
+            try await attendreConnexion(ia, choisiAvant: choisiAvant)
         case .modeleLocal(let m):
             progression("Démarrage de \(ia.nom)…")
             let env = environnementPropre(environnement, retirer: [])
@@ -192,8 +260,10 @@ public final class GestionnaireIA: @unchecked Sendable {
                 let r = await lanceur.executer(CommandeLancee(executable: "/usr/bin/curl", arguments: ["-sf", "http://127.0.0.1:11434/api/version"],
                                                               environnement: env, dossier: nil), delai: 5)
                 if r.code == 0 { pret = true; break }
+                try await continuer(choisiAvant)
                 try? await Task.sleep(nanoseconds: UInt64(pas * 1e9))
             }
+            try await continuer(choisiAvant)
             guard pret else { throw ErreurCerveau(.indisponible, "\(ia.nom) ne démarre pas.") }
             progression("Téléchargement du modèle \(m) (quelques Go : ça peut prendre un moment)…")
             let r = await lanceur.executer(CommandeLancee(executable: "/usr/bin/curl",
@@ -208,6 +278,7 @@ public final class GestionnaireIA: @unchecked Sendable {
                 throw ErreurCerveau(.configuration, "\(ia.nom) est prêt, mais je ne sais pas encore m'en servir.")
             }
             await routeur.ajouter(entree)
+            try await continuer(choisiAvant)        // une autre IA choisie au dernier moment : on ne la remplace pas
             let phrase = await routeur.choisirCerveau(entree.cerveau.identifiant)
             progression("\(ia.nom) est prêt. " + phrase)
         }
@@ -221,10 +292,11 @@ public final class GestionnaireIA: @unchecked Sendable {
     }
 
     /// Attend la fin de la connexion faite par l'utilisateur : un cerveau neuf (sans cache) est sondé toutes les `pas` secondes.
-    func attendreConnexion(_ ia: IAProposee) async throws {
+    func attendreConnexion(_ ia: IAProposee, choisiAvant: Int? = nil) async throws {
         let fin = Date().addingTimeInterval(delaiConnexion)
         while Date() < fin {
             try? await Task.sleep(nanoseconds: UInt64(pas * 1e9))
+            try await continuer(choisiAvant)
             if await connecte(ia) { return }
         }
         throw ErreurCerveau(.nonConnecte, "La connexion à \(ia.nom) n'est pas terminée (\(Int(delaiConnexion / 60)) min) : rechoisis-la quand tu veux.")

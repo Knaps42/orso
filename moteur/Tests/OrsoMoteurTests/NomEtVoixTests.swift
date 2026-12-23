@@ -146,9 +146,9 @@ final class EcouteSansNomTests: XCTestCase {
     func testPasMoi() {
         for t in ["c'est pas moi", "Non, c'est pas moi.", "je parlais pas à toi", "Non je te parlais pas", "c'était la télé",
                   "Orso, c'est pas à toi", "pas à toi", "ce n'était pas moi"] {
-            XCTAssertTrue(PAS_MOI.debut(simple(t)), t)
+            XCTAssertTrue(pasMoi(t), t)
         }
-        for t in ["c'est moi qui l'ai dit", "pas mal", "ouvre la télé"] { XCTAssertFalse(PAS_MOI.debut(simple(t)), t) }
+        for t in ["c'est moi qui l'ai dit", "pas mal", "ouvre la télé"] { XCTAssertFalse(pasMoi(t), t) }
     }
 }
 
@@ -221,8 +221,9 @@ final class ApprentissageVoixTests: XCTestCase {
 
     func ouvrirParLeNom(_ o: Oreille) { _ = o.attention.analyser("Orso, ouvre Safari") }
 
-    func candidate(_ o: Oreille, _ texte: String, _ v: [Float], duree: Double = 2, nomme: Bool = false) {
-        o.noterCandidate([], v, texte: texte, duree: duree, nomme: nomme, s: simple(texte), question: texte.hasSuffix("?"), maintenant: t)
+    func candidate(_ o: Oreille, _ texte: String, _ v: [Float], duree: Double = 2, nomme: Bool = false, raccourci: Bool = false) {
+        o.noterCandidate([], v, texte: texte, duree: duree, nomme: nomme, s: simple(texte), question: texte.hasSuffix("?"), maintenant: t,
+                         raccourci: raccourci)
     }
 
     func testSeulesLesPhrasesUtilesEtNonDementiesSontApprises() {
@@ -269,10 +270,12 @@ final class ApprentissageVoixTests: XCTestCase {
         XCTAssertTrue(o.candidates.isEmpty)
         candidate(o, "ouvre Safari", voix(1, 1), duree: 1.2, nomme: true)
         XCTAssertEqual(o.candidates.count, 1)
-        // ⌘⌘ : conversation de confiance aussi
+        // ⌘⌘ : conversation de confiance aussi ; avant l'inscription, seule sa première phrase compte (sans le nom)
         o.attention.fermerSession()
-        o.attention.ouvrirSession(confiance: true)
-        candidate(o, "quelle heure est-il ?", voix(1, 2))
+        o.attention.raccourci()
+        candidate(o, "quelle heure est-il ?", voix(1, 2), raccourci: true)
+        XCTAssertEqual(o.candidates.count, 2)
+        candidate(o, "et demain ?", voix(1, 3))                                  // la suivante, sans le nom : non
         XCTAssertEqual(o.candidates.count, 2)
         // voix déjà inscrite : une autre voix ne la fait jamais évoluer
         for i in 1...4 { _ = o.apprendre(voix(1, i)) }
@@ -425,6 +428,8 @@ final class NomEtVoixSonTests: XCTestCase {
         var e = try entendre(o, "moi_nom")
         XCTAssertTrue(ordres(e).first?.contains("safari") ?? false, "\(e)")
         for n in ["moi_2", "moi_3", "moi_4"] {
+            // avant l'inscription, une phrase sans le nom ne compte que juste après ⌘⌘ (jamais une vidéo en conversation)
+            o.attention.raccourci()
             e = try entendre(o, n)
             XCTAssertEqual(ordres(e).count, 1, "\(n) : \(e)")
         }
@@ -454,7 +459,7 @@ final class NomEtVoixSonTests: XCTestCase {
 
     func testCestPasMoiEmpecheLApprentissage() throws {
         let o = try oreille()
-        for n in ["moi_nom", "moi_2", "moi_3", "moi_4"] { _ = try entendre(o, n) }
+        for n in ["moi_nom", "moi_2", "moi_3", "moi_4"] { o.attention.raccourci(); _ = try entendre(o, n) }
         _ = try entendre(o, "moi_pasmoi", utile: false)
         let e = try attendre(o)
         XCTAssertFalse(e.contains(.voixApprise), "\(e)")
@@ -471,6 +476,7 @@ final class NomEtVoixSonTests: XCTestCase {
         XCTAssertTrue(o.appris.isEmpty)
         // la télé s'est tue (plus de 30 s) : tes phrases comptent de nouveau
         t += 40
+        o.attention.raccourci()
         _ = try entendre(o, "moi_2")
         _ = try attendre(o)
         XCTAssertEqual(o.appris.count, 1)

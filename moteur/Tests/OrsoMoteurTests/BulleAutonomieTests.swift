@@ -32,9 +32,13 @@ final class BulleAutonomieTests: XCTestCase {
         let b = BulleAffichee(textes: ["Le film commence à 21 h."], depuis: t0, gardee: false)
         let r = b.resume(maintenant: t0.addingTimeInterval(12))
         XCTAssertTrue(r.contains("depuis 12 s"), r)
-        XCTAssertTrue(r.contains("« Le film commence à 21 h. »"), r)
+        XCTAssertTrue(r.contains("1 carte (24 caractères)"), r)
+        XCTAssertFalse(r.contains("Le film"), r)                                // le texte seulement si c'est SA réponse
         XCTAssertTrue(r.contains("s'effacera seule"), r)
-        let g = BulleAffichee(textes: [String(repeating: "a", count: 900)], depuis: t0, gardee: true).resume(maintenant: t0.addingTimeInterval(130))
+        let sienne = b.resume(maintenant: t0, aLui: { $0 == "Le film commence à 21 h." })
+        XCTAssertTrue(sienne.contains("« Le film commence à 21 h. »"), sienne)
+        let g = BulleAffichee(textes: [String(repeating: "a", count: 900)], depuis: t0, gardee: true).resume(maintenant: t0.addingTimeInterval(130),
+                                                                                                         aLui: { _ in true })
         XCTAssertTrue(g.contains("depuis 2 min") && g.contains("gardée à l'écran"), g)
         XCTAssertLessThan(g.count, 420)                                        // texte borné
     }
@@ -48,7 +52,7 @@ final class BulleAutonomieTests: XCTestCase {
         XCTAssertEqual(c.tours, 1)
         let m = texteDesBlocs(c.messages[0])
         XCTAssertTrue(m.contains("[Ta bulle] Affichée depuis 20 s"), m)
-        XCTAssertTrue(m.contains("Le film commence à 21 h."), m)
+        XCTAssertFalse(m.contains("Le film commence à 21 h."), m)               // pas affiché par ce cerveau : l'état seulement
     }
 
     func testSansBulleRienNestAjoute() async {
@@ -91,12 +95,12 @@ final class BulleAutonomieTests: XCTestCase {
 
     func testClassementSensible() {
         for t in ["Ne me propose pas d'options, agis directement", "Réponds plus court", "Ouvre toujours Netflix dans Safari",
-                  "Pour Netflix, cliquer sur Lecture puis plein écran", "Il préfère le mode sombre transparent"] {
-            XCTAssertTrue(Memoire.appliqueeDirectement(t), t)
+                  "Pour Netflix, cliquer sur Lecture puis plein écran", "Il préfère le mode sombre transparent", "Fais attention aux fautes"] {
+            XCTAssertFalse(Memoire.sensible(t), t)
         }
         for t in ["Il a une copine qui s'appelle Léa", "Il est malade en ce moment", "Son salaire est de 2000 euros",
                   "Il habite rue des Lilas", "Sa mère vient le voir", "Il vote à gauche", "Il prend un médicament le soir"] {
-            XCTAssertFalse(Memoire.appliqueeDirectement(t), t)
+            XCTAssertTrue(Memoire.sensible(t), t)
         }
     }
 
@@ -108,12 +112,12 @@ final class BulleAutonomieTests: XCTestCase {
             return "C'est noté."
         }
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
-        await b.dire("arrête de me proposer des trucs, sois autonome")
+        await b.dire("ne me propose pas d'options, agis directement, sois autonome")
         let n = b.pilote.memoire.notes
         XCTAssertEqual(n.count, 1)
         XCTAssertEqual(n.first?.valide, true)                       // appliquée tout de suite
         XCTAssertEqual(n.first?.auto, true)                         // mais pas « dite » par l'utilisateur (anti-fuite)
-        XCTAssertTrue(b.voyant.textes.contains("C'est noté."))
+        XCTAssertTrue(b.voyant.textes.contains("Noté : Ne me propose pas d'options : agis directement"), "\(b.voyant.textes)")
         XCTAssertFalse(b.voyant.textes.contains { $0.contains("à valider") || $0.contains("je valide") || $0.contains("Souvenir proposé") })
         XCTAssertTrue(retour.valeur?.contains("appliqué") ?? false)
         XCTAssertTrue(b.pilote.memoire.contexte("netflix").contains("agis directement"))
