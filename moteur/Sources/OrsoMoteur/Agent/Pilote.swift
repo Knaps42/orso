@@ -68,6 +68,8 @@ public protocol OreilleDuPilote: AnyObject {
     func rejeterVoix()
     /// « Apprends ma voix » : les 3 phrases suivantes servent à t'inscrire. Faux si impossible (pas de micro).
     func demarrerInscription() -> Bool
+    /// En veille, l'oreille n'écoute plus rien jusqu'au raccourci ⌘⌘.
+    var enVeille: Bool { get set }
 }
 
 public extension OreilleDuPilote {
@@ -398,6 +400,7 @@ public actor Pilote: Outils {
     }
 
     static let PARLE = Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#)
+    static let VEILLE = Motif(#"(?:coupe[- ]toi|coupe (?:ton |le )?micro|coupe l'ecoute|n'?ecoute plus|ne m'?ecoute plus|arrete d'ecouter|arrete de m'?ecouter|arrete d'?m'ecouter|mets[- ]toi en (?:veille|pause)|(?:va )?dormir|dors|mode veille|en veille|pause l'ecoute|desactive (?:le micro|l'ecoute))(?: (?:s'il te plait|stp|maintenant|pour l'instant|un moment))?"#)
     static let TAIS_TOI = Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#)
     /// « Cache la bulle » : effacée tout de suite, sans IA et sans nouvelle carte.
     static let CACHE_BULLE = Motif(#"(?:(?:cache|masque|enleve|retire|ferme|vire|efface|degage|cacher|masquer|enlever|retirer|fermer|virer|effacer)(?:-moi| moi)?|n'affiche plus|arrete d'afficher) (?:la|ta|cette|ma) bulle(?: d'orso)?"#)
@@ -579,6 +582,11 @@ public actor Pilote: Outils {
         if Pilote.PARLE.entier(s) {
             voixToujours = true; voixCoupee = false
             return dire(.systeme, "D'accord, je te réponds à voix haute.")
+        }
+        if Pilote.VEILLE.trouve(s), s.split(separator: " ").count <= 7, !s.contains("video"), !s.contains("son ") {
+            ecoute?.fermerSession()
+            ecoute?.enVeille = true
+            return dire(.systeme, "Je n'écoute plus. ⌘ droite deux fois pour me réveiller.")
         }
         if Pilote.TAIS_TOI.entier(s) {
             voixToujours = false; voixCoupee = true

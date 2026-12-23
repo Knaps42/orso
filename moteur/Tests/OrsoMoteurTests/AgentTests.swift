@@ -115,6 +115,7 @@ final class FausseSource: SourceCerveaux, @unchecked Sendable {
 }
 
 final class FausseEcoute: OreilleDuPilote {
+    var enVeille = false
     var occupe = false
     var attendAccord = false
     var voixConnue = false

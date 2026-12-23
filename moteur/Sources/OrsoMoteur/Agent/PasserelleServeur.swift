@@ -502,6 +502,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         }
         return (try? await fo.faire { o -> Bool in
             let a = o.attention
+            o.enVeille = false                       // ⌘⌘ réveille Orso s'il était en veille
             // le raccourci ⌘⌘ : c'est forcément toi, devant le Mac → conversation « de confiance » (apprend ta voix)
             if quoi == "fermer" || (quoi == "basculer" && a.enSession) { a.fermerSession() } else { a.raccourci() }
             return a.enSession

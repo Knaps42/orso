@@ -94,6 +94,8 @@ public final class Oreille {
     public static let PARTIEL_MAX = 15.0           // au-delà, le début est connu : plus de transcription provisoire
     public static let ATTENTE_SUITE = 4.0          // phrase en suspens : temps laissé pour la compléter
     public var partielsActifs = true
+    /// « Coupe-toi », « n'écoute plus » : plus rien n'est écouté ni transcrit jusqu'au raccourci ⌘⌘ (ou le menu).
+    public var enVeille = false
     var debutParole: Int?                          // index absolu du début de la phrase en cours
     var dernierPartiel = 0
     var pasPartiel = Oreille.PAS_PARTIEL
@@ -143,6 +145,7 @@ public final class Oreille {
 
     /// Reçoit du son 16 kHz mono (valeurs -1…1). Renvoie les événements de ce morceau.
     public func entendre(_ son: [Float]) throws -> [Evenement] {
+        if enVeille { reste = []; return [] }
         try charger()
         if orsoParle?() == true { orsoParleT = attention.horloge() }
         reste += son

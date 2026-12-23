@@ -119,3 +119,12 @@ final class BruitDeFondTests: XCTestCase {
         XCTAssertFalse(Pilote.PLAINTE.trouve("ouvre safari"))
     }
 }
+
+final class VeilleTests: XCTestCase {
+    func testCommandesDeVeille() {
+        for p in ["coupe-toi", "coupe toi n'ecoute plus", "n'ecoute plus", "arrete d'ecouter", "mets-toi en veille", "coupe ton micro"] {
+            XCTAssertTrue(Pilote.VEILLE.trouve(p), p)
+        }
+        XCTAssertFalse(Pilote.VEILLE.entier("coupe le son de la video"))
+    }
+}
