@@ -92,8 +92,10 @@ public final class Attention {
 
     /// Le reste de la phrase est une demande faite à un assistant (ce qui rend un nom faible acceptable).
     static func demande(_ reste: String, question: Bool) -> Bool {
-        let s = simple(reste)
+        var s = simple(reste)
         if s.isEmpty { return false }
+        // la reconnaissance entend souvent « mets » comme « mais » : « mais de la musique » = « mets de la musique »
+        s = Motif(#"^(?:mais|mai|met|mes) (?=(?:de|du|des|la|le|les|un|une|ca|moi|en|plus|moins) )"#).remplacer(s, par: "mets ")
         if Attention.ADRESSEE.debut(s) || ORDI.debut(s) || ORDRE.debut(s) || estArret(s) { return true }
         return question && (!TIERS.debut(s) || s.hasPrefix("tu ") || s.hasPrefix("t'") || s.hasPrefix("est-ce"))
     }

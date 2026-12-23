@@ -344,7 +344,7 @@ public final class MainsMac: Mains, @unchecked Sendable {
         let debut = maintenant()
         while Evenements.calmeSouris() < CALME_SOURIS_GLOBALE {
             try patienter(0.1)
-            if maintenant() - debut > 120 { throw ErreurMac.refus("l'utilisateur utilise la souris : geste non fait, réessaie plus tard") }
+            if maintenant() - debut > 8 { throw ErreurMac.refus("l'utilisateur bouge la souris : dis-lui en 6 mots de la lâcher 2 secondes, puis réessaie") }
         }
         // l'appli a pu changer pendant l'attente
         if let r = refusSourisGlobale(permise: true, appliDevant: appliActive()?.pid == pid, pointVisible: receveur(p)?.pid == pid) {

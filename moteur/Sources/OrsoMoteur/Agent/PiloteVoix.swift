@@ -6,6 +6,9 @@ import Foundation
 let NON_VOIX = Motif(#"^(?:non|nan|no|nope|refuse|je refuse|annule|surtout pas|pas ca|attends|attendez|stop)\b"#)
 // la reconnaissance transcrit souvent un « oui » court en « We », un « non » en « No » : on les accepte
 let OUI_VOIX = Motif(#"^(?:oui|ouais|ouai|wi|we|yes|yeah|ok|okay|vas-y|vas y|d'accord|c'est bon|autorise|j'autorise|je confirme|valide)\b"#)
+/// « bah oui fais-le », « je t'ai dit oui », « feu vert », « mais fais-le » : un oui n'importe où dans la phrase (23/12 :
+/// il répétait « oui, fais-le » et Orso répondait « oui ou non ? » en boucle)
+let OUI_LARGE = Motif(#"(?:\boui\b|\bouais\b|feux? verts?|fais[- ]le|vas[- ]y|go\b|je t'ai dit oui|bien sur|evidemment|carrement|d'accord|autorise|je valide|valide)"#)
 
 public enum Micro: Sendable { case mac, iphone }
 
@@ -29,8 +32,9 @@ extension Pilote {
             coupureAnnoncee = false
             journal.ecrire(diagnosticActif(dossier, maintenant: horloge()) ? "ordre entendu : \(texte.prefix(200))" : "ordre entendu (\(texte.count) caractères)")
             let s = simplifier(texte)
-            let oui = OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5
-            if let a = accord, NON_VOIX.trouve(s) {
+            let oui = (OUI_VOIX.trouve(s) && s.split(separator: " ").count <= 5)
+                || (OUI_LARGE.trouve(s) && !NON_VOIX.trouve(s) && !s.contains("pas fais") && !s.contains("ne fais pas"))
+            if let a = accord, NON_VOIX.trouve(s), !OUI_LARGE.trouve(s) {
                 repondre(a.id, false)
             } else if let a = accord, oui {
                 // un accord à la voix exige une voix sûre ; micro du Mac sans voix encore apprise : la personne devant le Mac
@@ -91,7 +95,7 @@ extension Pilote {
         case .ignore(let t):
             precoce = nil                        // ce qui a été lancé sur un provisoire n'appartient à aucune phrase finale
             let raisons = ["(autre voix) ": "autre voix", "(écho) ": "écho d'Orso", "(nom mal compris) ": "nom mal compris",
-                           "(voix pas apprise) ": "sans le nom, voix pas encore apprise"]
+                           "(voix pas apprise) ": "sans le nom, voix pas encore apprise", "(fragment) ": "bout de phrase sans suite"]
             let prefixe = raisons.keys.first { t.hasPrefix($0) }
             let raison = prefixe.map { raisons[$0]! } ?? "pas adressée à Orso"
             let net = prefixe.map { String(t.dropFirst($0.count)) } ?? t

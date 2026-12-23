@@ -424,7 +424,7 @@ public func choisirVoix(_ mot: String, parmi voix: [VoixDispo], actuelle: Int?) 
 // MARK: - Gestes sans la souris de l'utilisateur
 
 /// Calme exigé avant de prendre la vraie souris (dernier recours) : l'utilisateur n'y a pas touché depuis tant de secondes.
-public let CALME_SOURIS_GLOBALE = 3.0
+public let CALME_SOURIS_GLOBALE = 1.0   // 3 s + 120 s d'attente : 11 min perdues sur Tinder (23/12)
 
 /// Peut-on prendre la vraie souris pour ce geste ? nil = oui, sinon la raison du refus (dite à l'IA).
 /// Jamais si ce n'est pas permis, jamais sur une appli qui n'est pas déjà devant (un clic réel l'activerait

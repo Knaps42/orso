@@ -381,9 +381,9 @@ final class NomEtVoixSonTests: XCTestCase {
         return o
     }
 
-    /// Fait entendre une phrase puis 1,5 s de silence (morceaux de 0,1 s, comme le micro).
+    /// Fait entendre une phrase puis 2,5 s de silence (morceaux de 0,1 s, comme le micro).
     func entendre(_ o: Oreille, _ nom: String, utile: Bool = true) throws -> [Oreille.Evenement] {
-        let x = try lire(nom) + [Float](repeating: 0, count: 24000)
+        let x = try lire(nom) + [Float](repeating: 0, count: 40000)   // 2,5 s : la fin de parole est à 0,85 s + retard du détecteur
         var evts: [Oreille.Evenement] = []
         var i = 0
         while i < x.count {

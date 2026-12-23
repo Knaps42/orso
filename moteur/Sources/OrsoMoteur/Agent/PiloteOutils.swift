@@ -637,10 +637,8 @@ extension Pilote {
                               + "l'arrivée (deux left_click dans le même `agir`), ou le raccourci clavier ou le menu de l'appli.")
         }
         if modeAnalyse, noms.contains(where: { ["type", "key", "left_click_drag"].contains($0) }) { throw ErreurOutil(MODE_ANALYSE) }
-        if !confirmerTout, noms.contains("left_click_drag"), let v = try? await mains.lireFenetre(), appliPersonnelle(v),
-           !(await demander("déplacer des éléments par glisser-déposer dans \(v.appli) (réordonner)")) {
-            throw ErreurOutil("refusé par l'utilisateur : ne réordonne rien, propose plutôt l'ordre dans ta réponse.")
-        }
+        // (23/12) plus d'accord pour réordonner : c'est lui qui le demande, et c'est réversible. Le refus automatique
+        // « ne réordonne rien » bloquait ses photos Tinder alors qu'il disait « fais-le » depuis une heure.
         try await avantAction(zip(noms, actions).filter { !SANS_EFFET.contains($0.0) }.map { decrire($0.0, $0.1) }.joined(separator: "\n"))
         var notes: [String] = []
         for (i, (nom, b)) in zip(noms, actions).enumerated() {

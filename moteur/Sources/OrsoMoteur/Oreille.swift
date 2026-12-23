@@ -123,7 +123,7 @@ public final class Oreille {
 
     public func charger() throws {
         guard asr == nil else { return }
-        vad = try DetecteurParole(modele: modeles.appendingPathComponent("silero_vad.onnx").path, silenceFin: 0.6, dureeMax: 60)
+        vad = try DetecteurParole(modele: modeles.appendingPathComponent("silero_vad.onnx").path, silenceFin: 0.85, dureeMax: 60)   // 0,6 s coupait ses phrases en morceaux (23/12)
         let coeurs = ProcessInfo.processInfo.activeProcessorCount
         asr = try Transcripteur(dossier: modeles.appendingPathComponent("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8").path,
                                 fils: max(1, min(4, coeurs)))
@@ -179,7 +179,8 @@ public final class Oreille {
         if !parle && segs.isEmpty && debutParole != nil && attention.horloge() - derniereParoleT > 1.5 { debutParole = nil; partielSur = false }
         if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !vad.parleEnCe {
             enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
-            evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme))
+            if estFragment(p.texte) && !p.nomme { evts.append(.ignore("(fragment) " + p.texte)) }
+            else { evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme)) }
         }
         let trop = passe.count - 75 * 16000
         if trop > 0 { passe.removeFirst(trop); base += trop }
@@ -274,6 +275,12 @@ public final class Oreille {
         enAttente = nil
         if duree >= 59 {             // coupée par la limite de 60 s : tu parles encore, la suite sera recollée
             enAttente = (texteFinal, maintenant, sur, nomme, true)
+            return []
+        }
+        // un bout de 1-2 mots (« But », « osm ») : très souvent le début d'une phrase coupée par une pause ;
+        // on attend la suite EN SILENCE, et s'il n'y en a pas, il est jeté (avant : Orso répondait à chaque bout)
+        if estFragment(texteFinal) && !nomme && !ORDI.debut(simple(texteFinal)) && !Attention.ADRESSEE.debut(simple(texteFinal)) && !attendAccord {
+            enAttente = (texteFinal, maintenant, sur, nomme, false)
             return []
         }
         if phraseInachevee(texteFinal) && !attendAccord {

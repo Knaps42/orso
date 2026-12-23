@@ -128,3 +128,24 @@ final class VeilleTests: XCTestCase {
         XCTAssertFalse(Pilote.VEILLE.entier("coupe le son de la video"))
     }
 }
+
+final class FragmentTests: XCTestCase {
+    func testFragments() {
+        XCTAssertTrue(estFragment("But"))
+        XCTAssertTrue(estFragment("osm"))
+        XCTAssertTrue(estFragment("Et le"))
+        XCTAssertFalse(estFragment("Oui"))
+        XCTAssertFalse(estFragment("Je valide"))
+        XCTAssertFalse(estFragment("Pourquoi ?"))
+        XCTAssertFalse(estFragment("Ouvre Safari maintenant"))
+    }
+}
+
+final class OuiLargeTests: XCTestCase {
+    func testOuiDansLaPhrase() {
+        for p in ["bah oui, fais-le, pourquoi tu me demandes", "je t'ai dit oui, fais-le, tu me saoules", "oui, feu vert", "huit feux vert", "mais fais-le"] {
+            XCTAssertTrue(OUI_LARGE.trouve(simple(p)), p)
+        }
+        XCTAssertFalse(OUI_LARGE.trouve(simple("ne touche a rien")))
+    }
+}

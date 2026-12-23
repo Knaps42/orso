@@ -9,7 +9,7 @@ final class MacGestesTests: XCTestCase {
         // l'appli n'est pas devant : un vrai clic l'activerait et changerait ta fenêtre → refus
         XCTAssertTrue(refusSourisGlobale(permise: true, appliDevant: false, pointVisible: true)!.contains("je ne prends pas ton écran"))
         XCTAssertTrue(refusSourisGlobale(permise: true, appliDevant: true, pointVisible: false)!.contains("couvre"))
-        XCTAssertEqual(CALME_SOURIS_GLOBALE, 3)
+        XCTAssertEqual(CALME_SOURIS_GLOBALE, 1)
     }
 
     /// Glisser envoyé à l'appli : relu jusqu'à 1,5 s, jamais rejoué avec la vraie souris.

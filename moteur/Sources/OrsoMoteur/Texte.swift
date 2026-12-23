@@ -163,6 +163,19 @@ public func estArret(_ t: String) -> Bool {
 public let FIN_EN_SUSPENS = Motif(#"(?:\b(?:de|du|des|que|qu|qui|sur|et|a|au|aux|le|la|les|l|un|une|pour|avec|dans|en|mon|ma|mes|"#
     + #"ton|ta|tes|son|sa|ses|ce|cette|par|chez|vers|puis|ou|mais|comme)|je t'ai demande|j'aimerais|je voudrais|tu peux|peux-tu|il faut)$"#)
 
+/// Réponses courtes qui se suffisent à elles-mêmes (jamais traitées comme un bout de phrase).
+let REPONSES_COURTES: Set<String> = ["oui", "non", "ok", "okay", "ouais", "si", "d'accord", "vas-y", "vas y", "go", "stop",
+    "merci", "encore", "suivant", "pause", "lecture", "continue", "annule", "valide", "je valide", "c'est bon", "parfait",
+    "exactement", "voila", "laisse", "laisse tomber", "tais-toi", "plus fort", "moins fort", "orso", "non merci", "oui merci"]
+
+/// Un bout de 1 ou 2 mots qui n'est pas une réponse courte connue : probablement une phrase coupée par une pause.
+public func estFragment(_ texte: String) -> Bool {
+    let s = simple(texte).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!?"))
+    guard !s.isEmpty, !REPONSES_COURTES.contains(s) else { return false }
+    if texte.trimmingCharacters(in: .whitespaces).hasSuffix("?") { return false }
+    return s.split(separator: " ").count <= 2
+}
+
 public func phraseInachevee(_ texte: String) -> Bool {
     let s = simple(texte).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:"))
     let t = texte.trimmingCharacters(in: .whitespaces)
