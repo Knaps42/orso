@@ -18,10 +18,13 @@ public protocol SourceCerveaux: AnyObject, Sendable {
     func cerveauPour(tache: String) async -> Cerveau?
     /// « Utilise ChatGPT », « passe au modèle local », « quelle IA utilises-tu ? » : la phrase à dire, ou nil.
     func commandeCerveau(_ phrase: String) async -> String?
+    /// Le jumeau rapide (jeux, réflexes) du cerveau de la conversation : même destinataire, ou nil (TempsReel.swift).
+    func cerveauRapide(pour principal: Cerveau) async -> Cerveau?
 }
 
 extension SourceCerveaux {
     public func commandeCerveau(_ phrase: String) async -> String? { nil }
+    public func cerveauRapide(pour principal: Cerveau) async -> Cerveau? { nil }
 }
 
 public struct AppliDevant: Sendable, Equatable {
@@ -233,6 +236,30 @@ public actor Pilote: Outils {
     var reflexionFin: Double = 0
     var consignesNouvelles: [String] = []    // consignes enregistrées avec ses mots, à donner au prochain message du cerveau
     var consignesTache: [String] = []        // celles de la tâche en cours (le cerveau ne les ré-enregistre pas)
+    // temps réel, mode rapide, anticipation (TempsReel.swift)
+    var tempsReel = false                    // tâche temps réel (jeu, réflexes) : pauses courtes entre les clics
+    var rapideActif = false                  // le tour en cours est mené par le cerveau rapide
+    var rapideUtilise = false                // le cerveau rapide a mené une partie de la tâche
+    var sessionRapide: Cerveau?              // le jumeau rapide, gardé chaud pour la conversation
+    var premierTourRapideFait = false
+    var rapideIndisponible = false           // il a échoué dans cette conversation : le principal fait tout
+    var rapidePrechauffe = false
+    var rapideLe = Date.distantPast          // dernière utilisation (refermé après 10 min sans servir)
+    var bascule: Bascule?                    // `mode_rapide` : passage de main à la fin du tour
+    var derniereTacheRapide = false
+    var prechauffe: Cerveau?                 // préchauffé dès un début de phrase, pas encore la conversation
+    var empreinteVue: (zone: Rectangle?, empreinte: [UInt8])?   // dernière image vue par le cerveau (référence des attentes)
+    var changementVuLe: Date?                // `attendre_changement` a vu un changement : temps de réaction mesuré
+    var latencesCoups: [Double] = []
+    var coupsLentsNotes = 0
+    var reactionAction: Double?, reactionMot: Double?
+    var reactions: [(action: Double?, mot: Double?)] = []
+    var anticipationPermise = false          // activée par l'app (MoteurOrso) ; les essais unitaires la laissent coupée
+    var anticipant = false                   // préparation silencieuse voulue (pas annulée)
+    var tourAnticipation = false             // son tour de cerveau est en vol : ses outils sont en lecture seule
+    var anticipation: Task<Void, Never>?
+    var outilsPreparation = 0
+    var preparation: (texte: String, quand: Date)?
     // réglages et affichage
     public var confirmerTout = false             // « valider chaque action » (bouton de l'iPhone)
     var voixDemandee = false, voixToujours = false, parVoix = false
@@ -334,11 +361,7 @@ public actor Pilote: Outils {
 
     func dire(_ qui: Qui, _ texte: String, bulle: Bool = true) {
         dits += 1
-        if qui != .toi, let t = attenteReaction {          // première réaction à la demande : mesurée
-            attenteReaction = nil
-            let d = horloge().timeIntervalSince(t)
-            if d > 3 { irritants.noter("latence", String(format: "%.1f s avant la première réaction", d) + (testEnCours ? " (essai)" : "")) }
-        }
+        mesurerReaction(qui)               // fin de sa phrase → 1re action, 1er mot (objectif < 2 s)
         observateur?(qui.rawValue, texte)
         histoire.append((qui.rawValue, texte))
         if histoire.count > 150 { histoire.removeFirst(histoire.count - 150) }
@@ -501,6 +524,12 @@ public actor Pilote: Outils {
         if session != nil, !actif, horloge().timeIntervalSince(derniereActivite) > Pilote.SESSION_CERVEAU {
             await fermerConversation(resumer: true)
         }
+        // le cerveau rapide (ou un cerveau préchauffé qui n'a pas servi) ne reste pas allumé 10 min pour rien
+        if !actif, sessionRapide != nil, horloge().timeIntervalSince(rapideLe) > Pilote.SESSION_CERVEAU { await fermerRapide() }
+        if session == nil, !actif, let p = prechauffe, horloge().timeIntervalSince(prechauffeLe) > Pilote.SESSION_CERVEAU {
+            prechauffe = nil
+            await p.fermer()
+        }
         if !actif, !souvenirs.fil.echanges.isEmpty, !souvenirs.filRecent(horloge()) {
             if !souvenirs.fil.resumeFait { souvenirs.archiver(resume: souvenirs.resumeLocal()) }
             souvenirs.nouveauFil()
@@ -510,7 +539,13 @@ public actor Pilote: Outils {
     /// `resumer` : la conversation se termine, on garde son résumé (fait par le cerveau si la politique le
     /// permet sans demander, sinon résumé local).
     public func fermerConversation(resumer: Bool = false) async {
+        await annulerAnticipation()
+        await attendreFinAnticipation()
         if resumer { await resumerConversation() }
+        await fermerRapide()
+        rapideIndisponible = false
+        derniereTacheRapide = false
+        preparation = nil
         guard let s = session else { return }
         session = nil
         premierTourFait = false
@@ -589,8 +624,10 @@ public actor Pilote: Outils {
         if let a = accord { repondre(a.id, false) }
         if actif {
             tache?.cancel()
-            await session?.interrompre()
+            await cerveauDuTour?.interrompre()
             dire(.systeme, raison)
+        } else {
+            await annulerAnticipation()
         }
         signaler()
     }
@@ -622,6 +659,7 @@ public actor Pilote: Outils {
         numeroPhrase += 1
         let arretAvant = numeroArret
         guard !texte.isEmpty else { return }
+        await annulerAnticipation()          // il reparle : la préparation silencieuse s'arrête
         parVoix = voix
         if !testEnCours { derniereParoleUtilisateur = horloge() }
         let s = simplifier(texte)
@@ -647,8 +685,10 @@ public actor Pilote: Outils {
         if !testEnCours, Pilote.plainteAffichage(s) || SIGNALEMENT.trouve(s) { await capturerPourAudit() }
         bulleAvant = voyant.bulleAffichee     // avant que ta phrase ne remplace la réponse affichée
         voixDemandee = QUESTION_ORALE.trouve(s)
+        resumerReaction()                    // la demande précédente (un ordre local n'a pas de fin de tâche)
         dire(.toi, texte)
         attenteReaction = horloge()
+        reactionAction = nil; reactionMot = nil
         noterCorrection(texte, s)
         if !testEnCours, Pilote.PLAINTE.trouve(s) { irritants.noter("signalement", "remarque sur Orso : " + texte) }
         if !testEnCours { souvenirs.noter("toi", texte) }
@@ -677,7 +717,7 @@ public actor Pilote: Outils {
                     consignesTache.append(c.texte)
                     dire(.systeme, "C'est noté.")
                     souvenirs.noter("orso", "C'est noté.")
-                    if accord != nil, enTour, let s = session {
+                    if accord != nil, enTour, let s = cerveauDuTour {
                         // une question est posée : la consigne n'y répond pas « non » (elle reste posée, « oui » y répond)
                         precisions.append(texte); paroles.append(texte); dites.append(texte)
                         await s.preciser(texte)
@@ -741,7 +781,7 @@ public actor Pilote: Outils {
     /// Une phrase dite pendant une tâche : précision envoyée tout de suite au cerveau (jamais jetée).
     func preciser(_ texte: String) async {
         if let a = accord { repondre(a.id, false) }     // répondre par une phrase = refuser et corriger
-        if enTour, let s = session {
+        if enTour, let s = cerveauDuTour {
             precisions.append(texte)
             paroles.append(texte)
             dites.append(texte)
@@ -974,6 +1014,8 @@ public actor Pilote: Outils {
         ignoree = false; actionsFaites = 0; glissersSouris = 0; glissersIncertains = 0
         mesuresTour = []; debutTour = nil; finOutil = nil; reflexionFin = 0
         consignesTache = consignesNouvelles; consignesNouvelles = []
+        tempsReel = false; rapideActif = false; rapideUtilise = false; bascule = nil
+        changementVuLe = nil; latencesCoups = []; coupsLentsNotes = 0; empreinteVue = nil
         if zoneSuivie != nil, let c = captureEntiere { derniereCapture = c }      // une nouvelle tâche repart de l'écran entier
         zoneSuivie = nil
         let simple0 = simplifier(consigne)
@@ -997,7 +1039,17 @@ public actor Pilote: Outils {
                 }
                 demande = consigne + "\n\n[Note du système] " + (note ?? "procédure rejouée en entier.")
             }
-            let cerveau = await prendreSession(candidat)
+            await attendreFinAnticipation()          // un cerveau ne mène qu'un tour à la fois
+            let principal = await prendreSession(candidat)
+            prechauffe = nil                         // préchauffé : c'est maintenant la conversation qui le garde
+            // temps réel (jeu, réflexes, « vite ») : le cerveau rapide mène la tâche, gardé chaud pour la conversation
+            tempsReel = Pilote.intentionRapide(consigne) || (derniereTacheRapide && Pilote.suiteRapide(consigne))
+            var cerveau = principal
+            if tempsReel, !modeAnalyse, let r = await prendreRapide(principal) {
+                cerveau = r
+                rapideActif = true
+                rapideUtilise = true
+            }
             if let f = cerveau.fournisseurDistant {
                 guard await obtenir([.d1, .d2], cerveau, "envoyer ta demande et le texte de la fenêtre active à \(nomFournisseur(f))") else {
                     dire(.systeme, "Rien n'a été envoyé à \(nomFournisseur(f)) : " + decision(cerveau, [.d1, .d2]).raison + ".")
@@ -1019,7 +1071,14 @@ public actor Pilote: Outils {
                 demande += "\n\n[Suite] Phrase courte : c'est la suite de la conversation en cours. Réponds dans ce contexte ; "
                     + "n'entreprends aucune nouvelle action qu'on ne t'a pas demandée."
             }
-            let message = try await premierMessage(contexteConversation(consigne), demande, cerveau)
+            // préparé en silence à la fin de la tâche précédente : servi tout de suite si la demande y correspond
+            if let p = preparation, horloge().timeIntervalSince(p.quand) < Pilote.SESSION_CERVEAU {
+                demande += "\n\n[Préparé en avance, en silence] « \(p.texte) » : si la demande y correspond, réponds tout de suite avec, sans le refaire."
+            }
+            preparation = nil
+            let demandePrincipal = demande
+            if rapideActif { demande += "\n\n" + Pilote.NOTE_RAPIDE }
+            var message = try await premierMessage(contexteConversation(consigne, premier: premierTour(cerveau)), demande, cerveau)
             // dernière barrière : une image ne part que si la politique la permet pour CE cerveau
             if message.contains(where: { if case .image = $0 { return true }; return false }), !decision(cerveau, [.d1, .d2, .d3]).ok {
                 throw ErreurOutil("Confidentialité : capture non autorisée. Rien n'a été envoyé.")
@@ -1027,14 +1086,47 @@ public actor Pilote: Outils {
             enTour = true
             derniereActivite = horloge()
             debutTour = horloge()
-            var texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
-                Task { await self?.recu(t) }
-            })
+            var texte: String
+            do {
+                texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
+                    Task { await self?.recu(t) }
+                })
+            } catch let e as ErreurCerveau where rapideActif && actionsFaites == 0 && !arrete && Pilote.repliRapidePermis(e) {
+                // le cerveau rapide n'a pas démarré (modèle refusé, vieux Claude Code…) : le principal fait la même demande
+                irritants.noter("mode_rapide", "cerveau rapide indisponible (\(e.sorte.rawValue)) : le cerveau principal reprend")
+                await fermerRapide(indisponible: true)
+                cerveau = principal
+                rapideActif = false
+                message = try await premierMessage(contexteConversation(consigne, premier: premierTour(principal)), demandePrincipal, principal)
+                texte = try await principal.tour(message, outils: self, surTexte: { [weak self] t in
+                    Task { await self?.recu(t) }
+                })
+            }
+            // `mode_rapide` : le cerveau qui finit son tour passe la main (deux passages au plus par tâche)
+            var passages = 0
+            while let b = bascule, !arrete, passages < 2 {
+                bascule = nil
+                passages += 1
+                marquerTourFait(cerveau)
+                let note: String
+                switch b {
+                case .versRapide(let r):
+                    cerveau = r; rapideActif = true; rapideUtilise = true
+                    note = "[Mode rapide] Le cerveau principal te passe la main pour cette tâche temps réel : mène-la jusqu'au bout. " + Pilote.NOTE_RAPIDE
+                case .versPrincipal:
+                    cerveau = principal; rapideActif = false
+                    note = "[Retour du cerveau rapide] Il a fini sa part (« \(texte.prefix(200)) ») : reprends la demande à partir de l'écran actuel."
+                }
+                message = try await messageRelais(consigne, note, cerveau)
+                texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
+                    Task { await self?.recu(t) }
+                })
+            }
             reflexionFin = max(0, horloge().timeIntervalSince(finOutil ?? debutTour ?? horloge()))
             // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : ni réponse, ni bulle, ni voix
             if !arrete, ignoree || ReponseOrso.ignoree(texte, actions: actionsFaites) {
                 enTour = false
-                premierTourFait = true
+                marquerTourFait(cerveau)
                 derniereActivite = horloge()
                 derniereReponse = ""
                 phraseIgnoree(consigne)
@@ -1063,7 +1155,7 @@ public actor Pilote: Outils {
                     + "ce qui bloque et ce que l'utilisateur peut faire.")], outils: self, surTexte: { _ in })
             }
             enTour = false
-            premierTourFait = true
+            marquerTourFait(cerveau)
             derniereActivite = horloge()
             try verifier()
             if !detail && texte.count > ReponseOrso.PAVE {
@@ -1086,10 +1178,14 @@ public actor Pilote: Outils {
             enTour = false
             issue = "échec : \(error)"
             if !arrete {
-                irritants.noter("erreur_cerveau", "\(session?.identifiant ?? candidat.identifiant) : \(error)")
+                irritants.noter("erreur_cerveau", "\((rapideActif ? sessionRapide : session)?.identifiant ?? candidat.identifiant) : \(error)")
                 dire(.systeme, "Arrêt : \(String(describing: error).prefix(400))")
                 if !testEnCours { souvenirs.noter("orso", "Arrêt : " + String(String(describing: error).prefix(200))) }
-                await fermerConversation()       // la conversation repartira avec le contexte de la mémoire locale
+                if rapideActif {
+                    await fermerRapide(indisponible: true)   // le principal (et son contexte) reste : il reprendra la suite
+                } else {
+                    await fermerConversation()       // la conversation repartira avec le contexte de la mémoire locale
+                }
             }
         }
         await finir(id, consigne, issue, reussi: reussi)
@@ -1148,6 +1244,12 @@ public actor Pilote: Outils {
         politique.oublierTache(id)               // un accord ponctuel ne survit pas à sa tâche
         tacheId = nil
         noterLatenceTours()
+        resumerCoups()
+        resumerReaction()
+        if rapideUtilise { rapideLe = horloge() }
+        derniereTacheRapide = tempsReel || rapideUtilise
+        let anticiper = peutAnticiper(reussi: reussi, ignoree: ignoree, reponse: issue)
+        rapideActif = false; tempsReel = false; bascule = nil
         if !testEnCours {          // le canal d'essai n'écrit rien dans la mémoire ni dans le fil
             souvenirs.noterTache(nil)
             if !ignoree {          // une phrase de film n'est pas une tâche
@@ -1166,15 +1268,16 @@ public actor Pilote: Outils {
         tache = nil
         derniereActivite = horloge()
         if !suite.isEmpty && !arrete { envoyer(.ia(suite.removeFirst())) }
+        else if anticiper { lancerAnticipation() }   // en silence : ce qu'il demandera probablement ensuite
         signaler()
     }
 
     /// Ce que le cerveau reçoit en plus de la demande : au début d'une session, la mémoire validée et le fil
     /// de la conversation (s'il a moins de 30 min, même après un redémarrage) ; à chaque tâche, les 3 passages
     /// de l'historique les plus pertinents (« reviens à ce qu'on faisait » : la dernière conversation).
-    func contexteConversation(_ consigne: String) -> String {
+    func contexteConversation(_ consigne: String, premier: Bool? = nil) -> String {
         var b: [String] = []
-        if !premierTourFait {
+        if premier ?? !premierTourFait {
             let m = memoire.contexte(consigne)
             if !m.isEmpty { b.append(m) }
             if souvenirs.filRecent(horloge()) {
@@ -1207,7 +1310,7 @@ public actor Pilote: Outils {
     func premierMessage(_ contexte: String, _ demande: String, _ c: Cerveau) async throws -> [Bloc] {
         var texte = (contexte.isEmpty ? "" : "[Contexte]\n\(contexte)\n\n") + "[Demande]\n\(demande)"
         if let b = bulleAvant ?? voyant.bulleAffichee {
-            let id = c.identifiant
+            let id = idConversation(c)
             texte += "\n\n" + b.resume(maintenant: horloge(), aLui: { self.reponseDe($0, id) })
         }
         bulleAvant = nil

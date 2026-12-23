@@ -224,8 +224,10 @@ public final class MainsMac: Mains, @unchecked Sendable {
         guard let img = CaptureEcran.preparer(brute, zone: rect, sortie: sortie, privees: avant + apres) else {
             throw ErreurMac.refus("capture illisible")
         }
+        // empreinte de l'image brute, calculée comme `empreinte(zone:)` : la référence de `attendre_changement`
         let c = Capture(jpeg: CaptureEcran.jpeg(img), largeur: sortie.0, hauteur: sortie.1,
-                        echelle: Double(rect.width) / Double(sortie.0), origine: Point(x: rect.minX, y: rect.minY))
+                        echelle: Double(rect.width) / Double(sortie.0), origine: Point(x: rect.minX, y: rect.minY),
+                        empreinte: CaptureEcran.vignette(brute))
         verrou.lock(); _derniereCapture = c; verrou.unlock()
         return (c, img)
     }
@@ -255,6 +257,29 @@ public final class MainsMac: Mains, @unchecked Sendable {
             avant = mini
             try await Task.sleep(nanoseconds: 100_000_000)
         }
+    }
+
+    /// Capture immédiate (l'appelant vient de voir la zone stable, `attendre_changement`) : pas de seconde attente.
+    public func capturerStable(zone: Rectangle?) async throws -> Capture {
+        if let m = autorisationManquante("voir") { throw ErreurMac.autorisation(m) }
+        return try await prendre(zone: zone, agrandir: zone == nil ? nil : false).0
+    }
+
+    /// Empreinte de la zone (nil : l'écran visé), sans JPEG ni IA : vignette 160×100 en niveaux de gris de la capture
+    /// brute, exactement comme `Capture.empreinte` (même rectangle, même calcul) pour que les deux se comparent.
+    /// Elle ne quitte jamais le Mac (seule l'image finale, fenêtres privées noircies, part vers l'IA).
+    public func empreinte(zone: Rectangle?) async throws -> [UInt8] {
+        if let m = autorisationManquante("voir") { throw ErreurMac.autorisation(m) }
+        try verifier()
+        let centre = zone.map { CGPoint(x: $0.x + $0.l / 2, y: $0.y + $0.h / 2) }
+        let (id, bornes) = ecranVise(pour: centre)
+        var rect = bornes
+        if let z = zone {
+            rect = CGRect(x: z.x, y: z.y, width: z.l, height: z.h).intersection(bornes)
+            guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { throw ErreurMac.refus("zone vide ou hors de l'écran") }
+        }
+        let brute = try await CaptureEcran.brute(rect, ecran: id)
+        return CaptureEcran.vignette(brute)
     }
 
     /// Capture avec les numéros des éléments cliquables (retour Siri) et un bandeau de compte rendu.

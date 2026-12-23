@@ -6,18 +6,33 @@ import Foundation
 /// `preciser` écrit un message utilisateur dans le flux stream-json pendant la tâche.
 ///
 /// Destinataire réel : Anthropic (le CLI tourne sur le Mac, l'inférence non).
-public actor CerveauClaudeCode: Cerveau {
-    public nonisolated let identifiant = "claude-code"
-    public nonisolated let nomAffiche = "Claude Code (Anthropic)"
+///
+/// Cerveau « rapide » (`rapide: true`, jeux et tâches temps réel, Agent/TempsReel.swift) : un second processus, même
+/// compte, même destinataire (Anthropic), `--model haiku --effort low --fallback-model sonnet`. Valeurs vérifiées dans la
+/// documentation officielle (code.claude.com/docs/en/cli-reference et model-config, 23/12/2026) : `--model` accepte les
+/// alias `sonnet`, `opus`, `haiku`, `fable` (ou un nom complet) ; `--effort` : `low`, `medium`, `high`, `xhigh`, `max`
+/// (selon le modèle ; un niveau non pris en charge retombe au plus haut niveau permis en dessous) ; `haiku` = Haiku 5.5
+/// sur l'API Anthropic (effort pris en charge), « toujours disponible » ; `--fallback-model` (liste séparée par des
+/// virgules) bascule si le modèle est surchargé, indisponible ou non accessible au compte : Sonnet, à l'effort bas.
+public actor CerveauClaudeCode: Cerveau, CerveauPrechauffable {
+    public nonisolated let identifiant: String
+    public nonisolated let nomAffiche: String
     public nonisolated let fournisseurDistant: String? = "anthropic"
     public nonisolated let prend_images = true
+    /// Le jumeau rapide (Haiku) du cerveau Claude Code.
+    public nonisolated let rapide: Bool
 
     public static let MAX_TOURS = 150
+    public static let MODELE_RAPIDE = "haiku"
+    public static let EFFORT_RAPIDE = "low"
+    public static let SECOURS_RAPIDE = "sonnet"
     let config: ConfigAgent
     /// Clé API facultative (sinon le compte de l'utilisateur, géré par Claude Code).
     let cleAPI: String?
     let budgetUSD: Double?
     let effort: String
+    /// `--fallback-model` : seulement pour le cerveau rapide (Haiku introuvable → Sonnet).
+    let modeleSecours: String?
 
     private var proc: ProcessusVivant?
     private var lecteur: Task<Void, Never>?
@@ -30,9 +45,17 @@ public actor CerveauClaudeCode: Cerveau {
     public private(set) var cout: Double = 0
     private var etatCache: (Date, EtatAgent)?
 
-    public init(config: ConfigAgent, cleAPI: String? = nil, budgetUSD: Double? = nil, effort: String = "medium") {
-        self.config = config; self.cleAPI = cleAPI; self.budgetUSD = budgetUSD; self.effort = effort
+    public init(config: ConfigAgent, cleAPI: String? = nil, budgetUSD: Double? = nil, effort: String = "medium", rapide: Bool = false) {
+        self.config = config; self.cleAPI = cleAPI; self.budgetUSD = budgetUSD
+        self.rapide = rapide
+        self.effort = rapide ? Self.EFFORT_RAPIDE : effort
+        modeleSecours = rapide ? Self.SECOURS_RAPIDE : nil
+        identifiant = rapide ? "claude-code" + SUFFIXE_RAPIDE : "claude-code"
+        nomAffiche = rapide ? "Claude Code rapide (Anthropic)" : "Claude Code (Anthropic)"
     }
+
+    /// Le modèle demandé : celui des réglages, sinon Sonnet (Haiku pour le cerveau rapide).
+    nonisolated var modele: String { config.modele ?? (rapide ? Self.MODELE_RAPIDE : "sonnet") }
 
     // MARK: détection
 
@@ -68,10 +91,11 @@ public actor CerveauClaudeCode: Cerveau {
     public func arguments() -> [String] {
         var c = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                  "--replay-user-messages",
-                 "--model", config.modele ?? "sonnet", "--effort", effort, "--max-turns", String(Self.MAX_TOURS),
+                 "--model", modele, "--effort", effort, "--max-turns", String(Self.MAX_TOURS),
                  "--mcp-config", fichierMCP().path, "--strict-mcp-config", "--setting-sources", "",
                  "--tools", "", "--permission-mode", "dontAsk", "--no-session-persistence",
                  "--allowedTools", "mcp__\(config.nomServeurMCP)"]
+        if let s = modeleSecours, s != modele { c += ["--fallback-model", s] }
         if !config.consignes.isEmpty { c += ["--append-system-prompt", config.consignes] }
         if cleAPI != nil, let b = budgetUSD { c += ["--max-budget-usd", String(b)] }
         return c
@@ -189,6 +213,21 @@ public actor CerveauClaudeCode: Cerveau {
         }
         return JSON.objet(["type": "user", "message": ["role": "user", "content": .tableau(contenu)]]).texteJSON
     }
+
+    /// Préchauffage : démarre le processus stream-json (consignes d'Orso, serveur MCP, outils) avant la demande, pour que
+    /// le premier mot de la réponse arrive vite. Aucun message de l'utilisateur n'est écrit : rien de sa demande ne part.
+    /// Sans effet si une tâche tourne ou si le processus est déjà vivant.
+    public func prechauffer() async {
+        guard fin == nil else { return }
+        if let p = proc, p.enVie { return }
+        do {
+            try demarrer()
+            dernierEchange = Date()          // la prochaine tâche le garde (inactivité comptée d'ici)
+        } catch {}
+    }
+
+    /// Le processus tourne (préchauffé ou en conversation).
+    public var vivant: Bool { proc?.enVie ?? false }
 
     // MARK: Cerveau
 

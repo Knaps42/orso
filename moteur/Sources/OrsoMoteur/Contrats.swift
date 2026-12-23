@@ -66,8 +66,12 @@ public struct Capture: Sendable {
     public var largeur: Int, hauteur: Int
     public var echelle: Double          // points écran par pixel d'image
     public var origine: Point           // coin haut-gauche de la zone capturée, en points écran
-    public init(jpeg: Data, largeur: Int, hauteur: Int, echelle: Double, origine: Point) {
+    /// Empreinte de ce que montre l'image (vignette en niveaux de gris, voir `Mains.empreinte`), calculée sur l'image
+    /// brute au moment de la capture : la référence de `attendre_changement`. Reste sur le Mac, jamais envoyée.
+    public var empreinte: [UInt8]?
+    public init(jpeg: Data, largeur: Int, hauteur: Int, echelle: Double, origine: Point, empreinte: [UInt8]? = nil) {
         self.jpeg = jpeg; self.largeur = largeur; self.hauteur = hauteur; self.echelle = echelle; self.origine = origine
+        self.empreinte = empreinte
     }
 }
 
@@ -101,6 +105,13 @@ public protocol Mains: AnyObject, Sendable {
     /// Une zone de l'écran à sa taille réelle (jamais agrandie, contrairement à un zoom) : petite image pour suivre
     /// un jeu ou une partie précise de l'écran. Coordonnées de l'image = celles de cette zone.
     func capturerZone(_ zone: Rectangle) async throws -> Capture
+    /// Empreinte légère d'une zone (nil : l'écran entier) pour savoir si elle a changé, SANS IA : vignette
+    /// 160×100 en niveaux de gris de la capture brute (même calcul que `Capture.empreinte`). Calculée et gardée
+    /// sur le Mac, jamais envoyée : elle ne sert qu'à comparer. Bien plus légère qu'une capture pour l'IA.
+    func empreinte(zone: Rectangle?) async throws -> [UInt8]
+    /// Capture immédiate (l'appelant vient de voir la zone stable) : pas de nouvelle attente de stabilité.
+    /// Zone à sa taille réelle comme `capturerZone` ; nil : l'écran entier comme `capturer(zone: nil)`.
+    func capturerStable(zone: Rectangle?) async throws -> Capture
     func agir(_ action: ActionMac) async throws -> String
     func agirSur(_ etape: EtapeElement, vue: VueFenetre) async throws -> String
     /// Ouvre une appli, un site, un fichier ou un dossier par le chemin le plus direct (Spotlight, URL…).
@@ -119,6 +130,16 @@ public protocol Mains: AnyObject, Sendable {
 extension Mains {
     public func danger(_ action: ActionMac) async -> String? { nil }
     public func capturerZone(_ zone: Rectangle) async throws -> Capture { try await capturer(zone: zone) }
+    /// Par défaut : l'empreinte de la capture si les mains la donnent, sinon les octets de l'image (assez pour comparer).
+    public func empreinte(zone: Rectangle?) async throws -> [UInt8] {
+        let c: Capture
+        if let z = zone { c = try await capturerZone(z) } else { c = try await capturer(zone: nil) }
+        return c.empreinte ?? [UInt8](c.jpeg)
+    }
+    public func capturerStable(zone: Rectangle?) async throws -> Capture {
+        if let z = zone { return try await capturerZone(z) }
+        return try await capturer(zone: nil)
+    }
 }
 
 /// Ce que le moteur dit ou montre (bulle de l'app, iPhone, voix).

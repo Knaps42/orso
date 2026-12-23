@@ -233,6 +233,11 @@ public final class CerveauAvecRepli: Cerveau, @unchecked Sendable {
     public func fermer() async { await courant.fermer() }
 }
 
+extension CerveauAvecRepli: CerveauPrechauffable {
+    /// Démarre le cerveau courant (le premier choisi) s'il sait le faire.
+    public func prechauffer() async { await (courant as? CerveauPrechauffable)?.prechauffer() }
+}
+
 extension CerveauAvecRepli: DiagnosticCerveau {
     public func raisonIndisponible() async -> String? { await raisonDe(courant) }
 }

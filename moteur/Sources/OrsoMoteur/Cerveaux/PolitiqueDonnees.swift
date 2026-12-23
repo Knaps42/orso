@@ -120,3 +120,8 @@ public actor CerveauGarde: Cerveau {
     public func interrompre() async { await interne.interrompre() }
     public func fermer() async { await interne.fermer() }
 }
+
+extension CerveauGarde: CerveauPrechauffable {
+    /// Démarre le cerveau gardé s'il sait le faire (rien n'est envoyé : aucune donnée, la politique n'a rien à décider).
+    public func prechauffer() async { await (interne as? CerveauPrechauffable)?.prechauffer() }
+}
