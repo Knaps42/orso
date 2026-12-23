@@ -98,6 +98,9 @@ public struct EtapeElement: Codable, Equatable, Sendable {
 public protocol Mains: AnyObject, Sendable {
     func lireFenetre() async throws -> VueFenetre
     func capturer(zone: Rectangle?) async throws -> Capture
+    /// Une zone de l'écran à sa taille réelle (jamais agrandie, contrairement à un zoom) : petite image pour suivre
+    /// un jeu ou une partie précise de l'écran. Coordonnées de l'image = celles de cette zone.
+    func capturerZone(_ zone: Rectangle) async throws -> Capture
     func agir(_ action: ActionMac) async throws -> String
     func agirSur(_ etape: EtapeElement, vue: VueFenetre) async throws -> String
     /// Ouvre une appli, un site, un fichier ou un dossier par le chemin le plus direct (Spotlight, URL…).
@@ -115,6 +118,7 @@ public protocol Mains: AnyObject, Sendable {
 
 extension Mains {
     public func danger(_ action: ActionMac) async -> String? { nil }
+    public func capturerZone(_ zone: Rectangle) async throws -> Capture { try await capturer(zone: zone) }
 }
 
 /// Ce que le moteur dit ou montre (bulle de l'app, iPhone, voix).

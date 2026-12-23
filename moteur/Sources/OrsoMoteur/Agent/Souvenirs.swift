@@ -99,6 +99,14 @@ public final class Souvenirs: @unchecked Sendable {
         sauverFil()
     }
 
+    /// Retire le dernier échange s'il est bien cette phrase (une réplique de film jugée « pas pour Orso »).
+    public func retirerDerniere(qui: String, _ texte: String) {
+        let t = String(caviarder(texte.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(1500))
+        guard let i = fil.echanges.lastIndex(where: { $0.qui == qui }), fil.echanges[i].texte == t else { return }
+        fil.echanges.remove(at: i)
+        sauverFil()
+    }
+
     public func noterTache(_ t: String?) {
         fil.tache = t.map { String(caviarder($0).prefix(300)) }
         sauverFil()

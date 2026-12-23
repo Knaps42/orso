@@ -204,7 +204,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
     /// Passe à l'écran suivant (plusieurs écrans).
     public func ecranSuivant() { ecran = ecran % max(CaptureEcran.ecrans().count, 1) + 1 }
 
-    private func prendre(zone: Rectangle?) async throws -> (Capture, CGImage) {
+    /// `agrandir` : nil = agrandie seulement pour une zone (zoom) ; false = taille réelle, grand côté ≤ 800 (zone suivie).
+    private func prendre(zone: Rectangle?, agrandir: Bool? = nil) async throws -> (Capture, CGImage) {
         try verifier()
         let centre = zone.map { CGPoint(x: $0.x + $0.l / 2, y: $0.y + $0.h / 2) }
         let (id, bornes) = ecranVise(pour: centre)
@@ -218,7 +219,8 @@ public final class MainsMac: Mains, @unchecked Sendable {
         let avant = zonesPrivees(fenetresMac(), nomActif: nomActifMac(), mots: mots, ecran: r).0
         let brute = try await CaptureEcran.brute(rect, ecran: id)
         let apres = zonesPrivees(fenetresMac(), nomActif: nomActifMac(), mots: mots, ecran: r).0   // une fenêtre a pu bouger
-        let sortie = tailleReduite(brute.width, brute.height, agrandir: zone != nil)
+        let sortie = agrandir == false ? tailleReduite(brute.width, brute.height, maxi: 800)
+                                       : tailleReduite(brute.width, brute.height, agrandir: zone != nil)
         guard let img = CaptureEcran.preparer(brute, zone: rect, sortie: sortie, privees: avant + apres) else {
             throw ErreurMac.refus("capture illisible")
         }
@@ -231,13 +233,22 @@ public final class MainsMac: Mains, @unchecked Sendable {
     /// Capture pour l'IA (fenêtres privées noircies). Après une action récente, attend que l'écran cesse
     /// de bouger (au plus 3 s) plutôt qu'un délai fixe.
     public func capturer(zone: Rectangle?) async throws -> Capture {
+        try await capturer(zone: zone, agrandir: nil)
+    }
+
+    /// Zone suivie (plateau de jeu…) : à sa taille réelle, jamais agrandie ; image plus légère à envoyer.
+    public func capturerZone(_ zone: Rectangle) async throws -> Capture {
+        try await capturer(zone: zone, agrandir: false)
+    }
+
+    func capturer(zone: Rectangle?, agrandir: Bool?) async throws -> Capture {
         if let m = autorisationManquante("voir") { throw ErreurMac.autorisation(m) }
-        guard maintenant() - derniereAction < 3 else { return try await prendre(zone: zone).0 }
+        guard maintenant() - derniereAction < 3 else { return try await prendre(zone: zone, agrandir: agrandir).0 }
         try await Task.sleep(nanoseconds: 120_000_000)
         let fin = maintenant() + 3
         var avant: [UInt8]?
         while true {
-            let (c, img) = try await prendre(zone: zone)
+            let (c, img) = try await prendre(zone: zone, agrandir: agrandir)
             let mini = CaptureEcran.vignette(img)
             // moins de 0,5 % de points changés : un curseur qui clignote ne compte pas
             if let a = avant, pointsChanges(a, mini) < 80 || maintenant() > fin { return c }

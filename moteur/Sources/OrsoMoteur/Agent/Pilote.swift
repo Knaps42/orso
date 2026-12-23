@@ -214,6 +214,18 @@ public actor Pilote: Outils {
     var vus: [Int: Point] = [:]
     var derniereCapture: Capture?
     var applis: (liste: [String], le: Date) = ([], .distantPast)
+    var captureEntiere: Capture?             // dernière capture de l'écran entier : base des zones de `voir`
+    var zoneSuivie: Rectangle?               // zone suivie (`voir` avec `zone`, un plateau de jeu) : `agir` renvoie cette zone
+    var glissersSouris = 0                   // glisser avec la vraie souris dans la tâche (2 au plus)
+    var glissersIncertains = 0               // glisser sans effet vérifié dans la tâche (2 : changer de méthode)
+    // phrase pas pour Orso, latence par tour, consignes de l'utilisateur (Comportement.swift)
+    var ignoree = false                      // le cerveau a appelé `ignorer`
+    var actionsFaites = 0                    // outils appelés pendant la tâche : une réponse vide sans aucun outil ne dit rien
+    var debutTour: Date?, finOutil: Date?
+    var mesuresTour: [(outil: String, duree: Double, reflexion: Double)] = []
+    var reflexionFin: Double = 0
+    var consignesNouvelles: [String] = []    // consignes enregistrées avec ses mots, à donner au prochain message du cerveau
+    var consignesTache: [String] = []        // celles de la tâche en cours (le cerveau ne les ré-enregistre pas)
     // réglages et affichage
     public var confirmerTout = false             // « valider chaque action » (bouton de l'iPhone)
     var voixDemandee = false, voixToujours = false, parVoix = false
@@ -396,6 +408,16 @@ public actor Pilote: Outils {
         set {
             let f = dossier.appendingPathComponent("voix_coupee")
             if newValue { FileManager.default.createFile(atPath: f.path, contents: Data()) } else { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
+    /// Une consigne qui règle la voix (« réponds-moi toujours à voix haute », « réponds par écrit ») : appliquée ici,
+    /// le cerveau n'y a pas accès.
+    func reglerVoixSelon(_ consigne: String) {
+        let s = simplifier(consigne)
+        if Motif(#"\b(?:reponds|repond|parle|parles)\S*\b.*\ba voix haute\b"#).trouve(s) { voixToujours = true; voixCoupee = false }
+        else if Motif(#"\b(?:reponds|repond|reponde|repondes)\S*\b.*\bpar ecrit\b|\bne (?:me )?parle (?:plus|jamais)\b|\b(?:arrete|cesse) de (?:me )?parler\b"#).trouve(s) {
+            voixToujours = false; voixCoupee = true
         }
     }
 
@@ -617,6 +639,34 @@ public actor Pilote: Outils {
         if actif, ensuite.count > 1, let t = ensuite[1] {
             suite.append(t)
             return dire(.systeme, "Noté, à faire ensuite (\(suite.count) en attente).")
+        }
+        // « arrête de me demander… », « ne fais plus de pavés » : enregistrée d'office avec ses mots, « C'est noté. »
+        if let c = ConsigneUtilisateur.detecter(texte), !Memoire.sensible(c.texte), !Memoire.SECRET.trouve(c.texte) {
+            if testEnCours {
+                if c.pure { return dire(.systeme, "(essai) Consigne reconnue ; rien n'est retenu par le canal d'essai.") }
+            } else if (try? memoire.ajouter(c.texte, sorte: "preference", valide: true, auto: false)) != nil {
+                reglerVoixSelon(c.texte)
+                if actif {
+                    consignesTache.append(c.texte)
+                    dire(.systeme, "C'est noté.")
+                    souvenirs.noter("orso", "C'est noté.")
+                    if accord != nil, enTour, let s = session {
+                        // une question est posée : la consigne n'y répond pas « non » (elle reste posée, « oui » y répond)
+                        precisions.append(texte); paroles.append(texte); dites.append(texte)
+                        await s.preciser(texte)
+                    } else {
+                        await preciser(texte)            // le cerveau en cours l'applique tout de suite
+                    }
+                    return
+                }
+                consignesNouvelles.append(c.texte)
+                if c.pure {
+                    dire(.claude, "C'est noté.")
+                    souvenirs.noter("orso", "C'est noté.")
+                    return signaler()
+                }
+                dire(.systeme, "C'est noté.")            // le reste de la phrase (une action) part au cerveau
+            }
         }
         if actif {
             await preciser(texte)
@@ -893,6 +943,11 @@ public actor Pilote: Outils {
         dites = [consigne] + memoire.notes.filter { $0.valide && $0.auto != true }.map(\.texte)
         paroles = [consigne]
         trace = []; rejouable = true; precisions = []; corrige = false; dernierOutilEchoue = false
+        ignoree = false; actionsFaites = 0; glissersSouris = 0; glissersIncertains = 0
+        mesuresTour = []; debutTour = nil; finOutil = nil; reflexionFin = 0
+        consignesTache = consignesNouvelles; consignesNouvelles = []
+        if zoneSuivie != nil, let c = captureEntiere { derniereCapture = c }      // une nouvelle tâche repart de l'écran entier
+        zoneSuivie = nil
         let simple0 = simplifier(consigne)
         let continuation = SUITE_COURTE.entier(simple0)
         modeAnalyse = DemandeAvis.estAvis(simple0) || (continuation && !SUITE_ACTION.entier(simple0))
@@ -921,10 +976,16 @@ public actor Pilote: Outils {
                     return await finir(id, consigne, "refusée (confidentialité)", reussi: false)
                 }
             }
+            let detail = ReponseOrso.detailDemande(consigne)
             if modeAnalyse {
                 demande += "\n\n[Mode analyse] L'utilisateur demande ton avis ou une explication : regarde ce qu'il faut (ouvrir, faire défiler), "
-                    + "puis réponds de façon complète, concrète et structurée (ce qui va, ce qui ne va pas, quoi changer exactement, avec le texte proposé). "
+                    + (detail ? "puis réponds de façon complète, concrète et structurée (ce qui va, ce qui ne va pas, quoi changer exactement, avec le texte proposé). "
+                              : "puis donne l'essentiel en 2 ou 3 phrases (ce qui ne va pas, quoi changer exactement) ; le détail seulement s'il le demande. ")
                     + "Ne modifie RIEN (aucune écriture, aucun enregistrement, aucun déplacement)."
+            }
+            if !consignesTache.isEmpty {
+                demande += "\n\n[Consigne de l'utilisateur, déjà enregistrée avec ses mots] " + consignesTache.map { "« \($0) »" }.joined(separator: " ; ")
+                    + " : applique-la dès maintenant, sans la ré-enregistrer ni en reparler (Orso a déjà dit « C'est noté. »)."
             }
             if continuation {
                 demande += "\n\n[Suite] Phrase courte : c'est la suite de la conversation en cours. Réponds dans ce contexte ; "
@@ -937,13 +998,35 @@ public actor Pilote: Outils {
             }
             enTour = true
             derniereActivite = horloge()
+            debutTour = horloge()
             var texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
                 Task { await self?.recu(t) }
             })
-            // une analyse demandée mérite une vraie réponse ; un abandon après un seul essai, d'autres voies
-            if modeAnalyse && !arrete && texte.count < 200 && !texte.contains("\n") {
-                texte = try await cerveau.tour([.texte("[Système] Ta réponse est trop courte : l'utilisateur veut ton analyse. Donne-la maintenant, "
-                    + "complète et structurée : ce qui va, ce qui ne va pas, quoi changer exactement (texte proposé). Ne modifie rien.")],
+            reflexionFin = max(0, horloge().timeIntervalSince(finOutil ?? debutTour ?? horloge()))
+            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : ni réponse, ni bulle, ni voix
+            if !arrete, ignoree || ReponseOrso.ignoree(texte, actions: actionsFaites) {
+                enTour = false
+                premierTourFait = true
+                derniereActivite = horloge()
+                derniereReponse = ""
+                phraseIgnoree(consigne)
+                return await finir(id, consigne, "ignorée (pas pour Orso)", reussi: false, ignoree: true)
+            }
+            // jamais « je ne vois pas ma bulle » ni « dessinée par l'appli, hors de mes captures » (avant la relance
+            // d'abandon : « je ne peux pas la régler » sur la bulle n'est pas un abandon, c'est noté pour la mise à jour)
+            let net = ReponseOrso.sansExcuseBulle(texte, phrase: consigne)
+            if net != texte {
+                irritants.noter("bulle_excuse", "réponse sur la bulle remplacée par « \(ReponseOrso.MISE_A_JOUR) »")
+                texte = net
+            }
+            // une analyse demandée en détail mérite une vraie réponse ; « j'ai regardé » n'en est jamais une ;
+            // un abandon après un seul essai : d'autres voies
+            let nonReponse = Motif(#"^(?:j'ai (?:regarde|lu|vu|verifie)|c'est (?:fait|regarde)|ok|d'accord)\b"#).debut(simplifier(texte)) && texte.count < 120
+            if modeAnalyse && !arrete && ((detail && texte.count < 200 && !texte.contains("\n")) || nonReponse) {
+                texte = try await cerveau.tour([.texte("[Système] Ta réponse est trop courte : l'utilisateur veut ton avis. "
+                    + (detail ? "Donne-le maintenant, complet et structuré : ce qui va, ce qui ne va pas, quoi changer exactement (texte proposé). "
+                              : "Donne-le maintenant en 2 ou 3 phrases : ce qui ne va pas et quoi changer exactement (texte proposé). ")
+                    + "Ne modifie rien.")],
                     outils: self, surTexte: { _ in })
             } else if !modeAnalyse && !arrete && ABANDON.trouve(simplifier(texte)) {
                 irritants.noter("abandon", "après un essai (relancé vers d'autres voies) : « \(consigne) » (réponse de \(texte.count) caractères, contenu non gardé)")
@@ -955,6 +1038,9 @@ public actor Pilote: Outils {
             premierTourFait = true
             derniereActivite = horloge()
             try verifier()
+            if !detail && texte.count > ReponseOrso.PAVE {
+                irritants.noter("reponse_longue", "\(texte.count) caractères sans détail demandé (« \(consigne.prefix(80)) »)")
+            }
             if !texte.isEmpty && texte != derniereReponse { dire(.claude, texte) }
             if texte.trimmingCharacters(in: .whitespaces).hasSuffix("?") {
                 // Orso pose une question : la réponse arrive sans redire son nom, dans la même conversation
@@ -987,7 +1073,34 @@ public actor Pilote: Outils {
     }
 
     func recu(_ t: String) {
-        if enTour && !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dire(.claude, t) }
+        // « Ça vient du film, je ne fais rien » n'est jamais montré, même en cours de route
+        if enTour && !ignoree && !ReponseOrso.ignoree(t, actions: 1) && !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dire(.claude, t) }
+    }
+
+    /// Le cerveau a jugé que la phrase ne lui était pas adressée : rien à l'écran ni à voix haute, seulement l'irritant.
+    func phraseIgnoree(_ phrase: String) {
+        let diag = diagnosticActif(dossier, maintenant: horloge())
+        // vie privée : souvent la phrase d'un tiers (film, télé) ; son texte seulement en diagnostic
+        irritants.noter("pas_pour_moi", "l'IA a jugé la phrase non adressée à Orso (\(phrase.count) caractères)" + (diag ? " — \(phrase.prefix(120))" : ""))
+        ecoute?.rejeterVoix()                 // une réplique de film ne sert jamais à apprendre ta voix
+        voyant.cacherBulle()                  // la phrase entendue s'efface, rien d'autre ne s'affiche
+        if !testEnCours { souvenirs.retirerDerniere(qui: "toi", phrase) }
+        dernierEtat = ""
+    }
+
+    /// Latence par tour (réflexion de l'IA entre deux outils, durée de chaque outil) : notée pour l'audit quand elle
+    /// est lente (un coup d'échecs prenait 8 à 10 s le 23/12).
+    func noterLatenceTours() {
+        guard mesuresTour.count >= 2 else { return }
+        let reflexions = mesuresTour.map(\.reflexion) + [reflexionFin]
+        let moyenne = reflexions.reduce(0, +) / Double(reflexions.count), maxi = reflexions.max() ?? 0
+        guard moyenne > 3 || maxi > 6 else { return }
+        var parOutil: [String: (n: Int, t: Double)] = [:]
+        for m in mesuresTour { let x = parOutil[m.outil] ?? (0, 0); parOutil[m.outil] = (x.n + 1, x.t + m.duree) }
+        let outils = parOutil.sorted { $0.value.n != $1.value.n ? $0.value.n > $1.value.n : $0.key < $1.key }.prefix(5)
+            .map { "\($0.key) ×\($0.value.n) " + String(format: "%.1f s", $0.value.t / Double($0.value.n)) }.joined(separator: ", ")
+        irritants.noter("latence_tours", String(format: "%d appels d'outils ; réflexion de l'IA %.1f s par tour en moyenne (max %.1f s) ; ",
+                                                mesuresTour.count, moyenne, maxi) + "outils : " + outils + (testEnCours ? " (essai)" : ""))
     }
 
     /// Garde la conversation en cours (contexte conservé) ; en ouvre une avec le candidat sinon.
@@ -1001,15 +1114,18 @@ public actor Pilote: Outils {
         return candidat
     }
 
-    func finir(_ id: String, _ consigne: String, _ issue: String, reussi: Bool) async {
+    func finir(_ id: String, _ consigne: String, _ issue: String, reussi: Bool, ignoree: Bool = false) async {
         enTour = false
         if issue == "arrêtée" { precisions.removeAll() }
         politique.oublierTache(id)               // un accord ponctuel ne survit pas à sa tâche
         tacheId = nil
+        noterLatenceTours()
         if !testEnCours {          // le canal d'essai n'écrit rien dans la mémoire ni dans le fil
-            memoire.noterTache(consigne, issue: issue)
             souvenirs.noterTache(nil)
-            souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
+            if !ignoree {          // une phrase de film n'est pas une tâche
+                memoire.noterTache(consigne, issue: issue)
+                souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
+            }
         }
         modeAnalyse = false
         // une procédure qui a marché et se rejoue sans risque est gardée en silence (plus de « dis retiens ») :
@@ -1082,7 +1198,7 @@ public actor Pilote: Outils {
                            + "\n\n[Écran] capture non transmise (confidentialité). Travaille avec `regarder`.")]
         }
         guard let img = try? await mains.capturer(zone: nil) else { return [.texte(texte)] }
-        derniereCapture = img
+        retenirCaptureEntiere(img)
         return [.texte(texte + "\n\n[Écran actuel]"), .image(jpeg: img.jpeg)]
     }
 

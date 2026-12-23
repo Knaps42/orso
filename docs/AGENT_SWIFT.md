@@ -9,7 +9,13 @@ Branche `migr/agent`. Port de `app/pilote_mac.py` (classe Pilote, intentions, ou
 - `Memoire.swift` : Memoire (filtre de secrets), Routines, Recettes (mêmes formats JSON que Python).
 - `Vue.swift` : Photo (texte de la fenêtre, masquage, champs mot de passe / code), difference, libelle, verifierEtapes, SENSIBLE.
 - `Terminal.swift` : motifs d'accord (suppression, écrasement, installation, sudo, réglages, publication), secrets refusés, ExecuteurProcessus.
-- `Consignes.swift` : consignes réécrites autour de l'objectif, définitions des 12 outils (dont `terminal`).
+- `Consignes.swift` : consignes réécrites autour de l'objectif, définitions des 14 outils (dont `terminal`, `ecrire_fichier`,
+  `ignorer`, et `voir` avec `zone`). 23/12 : réponses courtes (2 phrases), jamais sa phrase reformulée, un ordre sans
+  redemander (accord seulement pour envoyer, publier, payer, supprimer, installer, sudo, conditions, sécurité), jeux en
+  clic-clic sur une zone et Fair Play (contre l'ordinateur du site), coder dans ~/Orso-projets.
+- `Comportement.swift` (23/12) : `ConsigneUtilisateur.detecter` (phrase qui est une consigne sur Orso → enregistrée d'office
+  avec ses mots, « C'est noté. », sans IA si rien d'autre à faire) ; `ReponseOrso` (réponse « pas pour moi » avalée, excuse
+  sur la bulle remplacée par « C'est noté, corrigé dans la prochaine mise à jour. », détail demandé ou non).
 - `Pilote.swift`, `PiloteOutils.swift`, `PiloteVoix.swift` : acteur `Pilote: Outils`.
 
 ## Contrats à relier à l'intégration

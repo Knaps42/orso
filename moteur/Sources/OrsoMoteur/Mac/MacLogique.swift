@@ -471,7 +471,8 @@ public func messageGlisser(_ e: EffetGlisser) -> String {
     case .invisible: return "envoyé à l'appli (ta souris n'a pas bougé) ; effet invisible pour l'accessibilité : relis l'écran avant de recommencer"
     case .incertain:
         return "envoyé à l'appli (ta souris n'a pas bougé) ; effet incertain : relis l'écran avant de recommencer. "
-            + "Si rien n'a bougé, en dernier recours seulement, refais ce glisser avec souris: true (vraie souris)"
+            + "Si rien n'a bougé : sur un plateau de jeu ou une liste, clique le départ puis l'arrivée (deux left_click) ; "
+            + "en dernier recours seulement, une fois, refais ce glisser avec souris: true (vraie souris)"
     }
 }
 

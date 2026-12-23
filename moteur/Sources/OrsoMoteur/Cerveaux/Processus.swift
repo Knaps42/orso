@@ -68,7 +68,8 @@ final class ProcessusSysteme: ProcessusVivant, @unchecked Sendable {
     init(_ c: CommandeLancee) throws {
         p.executableURL = URL(fileURLWithPath: c.executable)
         p.arguments = c.arguments
-        p.environment = c.environnement
+        // PATH complet quel que soit l'appelant : npm, codex, gemini… sont des scripts « #!/usr/bin/env node »
+        p.environment = avecCheminComplet(c.environnement)
         if let d = c.dossier { p.currentDirectoryURL = URL(fileURLWithPath: d) }
         p.standardInput = entree
         p.standardOutput = sortie
@@ -175,11 +176,5 @@ func environnementPropre(_ base: [String: String] = ProcessInfo.processInfo.envi
                     "GITHUB_TOKEN", "GH_TOKEN", "HF_TOKEN", "ORSO_"]
     var env: [String: String] = [:]
     for (k, v) in base where !(toujours + prefixes).contains(where: { k.hasPrefix($0) }) { env[k] = v }
-    let maison = env["HOME"] ?? NSHomeDirectory()
-    let utiles = dossiersOutils(maison: maison) + ["/bin", "/usr/sbin", "/sbin"]
-    var chemin = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        .filter { d in !DOSSIERS_ETRANGERS.contains { (d + "/").hasPrefix($0) } }
-    for u in utiles where !chemin.contains(u) { chemin.append(u) }
-    env["PATH"] = chemin.joined(separator: ":")
-    return env
+    return avecCheminComplet(env)
 }

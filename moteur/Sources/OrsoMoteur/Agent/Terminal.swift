@@ -60,10 +60,50 @@ public enum Terminal {
         + #"\.ssh/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|(?:^|[\s/'"=])\.env(?:\.\w+)?\b|\.aws/credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|"#
         + #"Keychains/|\.gnupg/|\.config/gh/hosts|\bgh\s+auth\s+token\b|(?:^|[;&|]\s*)(?:env|printenv|export\s+-p|set)\s*(?:$|[;&|])|\bprintenv\b"#)
 
-    /// Raison de demander l'accord, ou nil si la commande se contente de lire.
-    public static func risque(_ commande: String) -> String? {
+    /// Quitter une appli proprement (comme cmd+Q : elle demande elle-même s'il faut enregistrer) : un ordre
+    /// courant qui ne demande pas d'accord (« arrête de me demander quand je te donne un ordre », 23/12).
+    /// Seulement la forme simple, une seule appli, jamais Orso ni les applis du système (System Events…).
+    static let QUITTER_APPLI = Motif(#"^\s*osascript\s+-e\s+(['"])\s*(?:tell\s+(?:application|app)\s+\\?"([^"\\;&|`$]{1,60})\\?"\s+to\s+quit|quit\s+(?:application|app)\s+\\?"([^"\\;&|`$]{1,60})\\?")\s*\1\s*;?\s*$"#)
+    static let JAMAIS_QUITTER = Motif(#"(?i)^\s*(?:orso|system events|systemuiserver|loginwindow|dock|finder|windowserver)\s*$"#)
+
+    public static func quitteUneAppli(_ commande: String) -> Bool {
+        let g = QUITTER_APPLI.groupes(commande)
+        guard g.count > 3, let nom = g[2] ?? g[3] else { return false }
+        return !JAMAIS_QUITTER.trouve(nom)
+    }
+
+    /// Risques « légers » (écrire, copier, modifier sur place) : levés quand la commande ne touche que le dossier
+    /// des projets de code (~/Orso-projets), où Orso écrit et lance du code à la demande.
+    static let LEGERS: Set<String> = ["écrit dans un fichier (peut l'écraser)", "déplace, copie ou écrase des fichiers", "modifie des fichiers sur place"]
+
+    /// Toutes les raisons de demander l'accord.
+    public static func risques(_ commande: String) -> [String] {
+        if quitteUneAppli(commande) { return [] }
         let c = commande.replacingOccurrences(of: "\n", with: " ; ")
-        return RISQUES.first { $0.0.trouve(c) }?.1
+        var r: [String] = []
+        for (m, raison) in RISQUES where m.trouve(c) && !r.contains(raison) { r.append(raison) }
+        return r
+    }
+
+    /// Raison de demander l'accord, ou nil si la commande se contente de lire. `projets` : dossier des projets de
+    /// code quand la commande y est lancée (les écritures qui restent dedans ne demandent rien).
+    public static func risque(_ commande: String, projets: String? = nil) -> String? {
+        let r = risques(commande)
+        if let p = projets, !r.isEmpty, r.allSatisfy({ LEGERS.contains($0) }), resteDans(commande, p) { return nil }
+        return r.first
+    }
+
+    /// La commande ne vise aucun chemin hors de `dossier` : ni « .. », ni « ~ », ni variable, ni sous-commande,
+    /// et tout chemin absolu est dans `dossier` (ou /dev/null).
+    static func resteDans(_ commande: String, _ dossier: String) -> Bool {
+        if commande.contains("..") || commande.contains("~") || commande.contains("$") || commande.contains("`") { return false }
+        if Motif(#"(?:^|[;&|(\s])(?:cd|pushd|popd|chdir)(?:\s|;|&|\||$)"#).trouve(commande) { return false }     // « cd » seul : le dossier personnel
+        for jeton in commande.split(whereSeparator: { " \t\n;&|<>()=,'\"".contains($0) }) where jeton.hasPrefix("/") {
+            let j = String(jeton)
+            if j == "/dev/null" || j == dossier || j.hasPrefix(dossier + "/") { continue }
+            return false
+        }
+        return true
     }
 
     public static func litUnSecret(_ commande: String) -> Bool { SECRETS.trouve(commande) }
@@ -84,18 +124,20 @@ public enum Terminal {
 /// de Swift Concurrency, l'enfant hériterait de SIGINT/SIGTERM bloqués et ne s'arrêterait plus.
 /// Fin attendue par `waitpid` sur Linux (Process n'y signale pas toujours la fin).
 public final class ExecuteurProcessus: ExecuteurCommandes, @unchecked Sendable {
-    public init() {}
+    let base: [String: String]
+    /// `environnement` : celui de l'app (remplaçable en test, par exemple un PATH minimal comme depuis le Finder).
+    public init(environnement: [String: String] = ProcessInfo.processInfo.environment) { base = environnement }
+
+    /// Environnement d'une commande : sans les clés d'Orso (ce ne sont pas celles des commandes), avec le PATH
+    /// complet (node, npm, python de Homebrew… trouvés même quand l'app a été lancée depuis le Finder).
+    var environnement: [String: String] { environnementPropre(base, retirer: []) }
 
     public func executer(_ commande: String, dossier: URL, delai: TimeInterval) async throws -> ResultatCommande {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: "/bin/zsh") ? "/bin/zsh" : "/bin/sh")
         p.arguments = ["-c", commande]
         p.currentDirectoryURL = dossier
-        var env = ProcessInfo.processInfo.environment
-        for k in env.keys where k.hasPrefix("ANTHROPIC_") || k.hasPrefix("CLAUDE_CODE") || k.hasPrefix("OPENAI_") || k.hasPrefix("GEMINI_") {
-            env.removeValue(forKey: k)          // les clés d'Orso ne sont pas celles des commandes
-        }
-        p.environment = env
+        p.environment = environnement
         let tube = Pipe()
         p.standardOutput = tube
         p.standardError = tube

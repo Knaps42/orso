@@ -105,25 +105,37 @@ final class BulleAutonomieTests: XCTestCase {
     }
 
     func testPreferenceDeComportementAppliqueeSansValidation() async {
+        // la phrase est elle-même une consigne sur Orso : enregistrée d'office avec SES mots, sans IA (23/12)
         let c = FauxCerveau()
-        let retour = Boite2()
-        c.script = { _, o in
-            retour.poser(try await appel(o, "se_souvenir", ["texte": "Ne me propose pas d'options : agis directement", "sorte": "preference"]))
-            return "C'est noté."
-        }
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
         await b.dire("ne me propose pas d'options, agis directement, sois autonome")
-        let n = b.pilote.memoire.notes
-        XCTAssertEqual(n.count, 1)
+        var n = b.pilote.memoire.notes
+        XCTAssertEqual(n.map(\.texte), ["ne me propose pas d'options, agis directement, sois autonome"])
         XCTAssertEqual(n.first?.valide, true)                       // appliquée tout de suite
-        XCTAssertEqual(n.first?.auto, true)                         // mais pas « dite » par l'utilisateur (anti-fuite)
-        XCTAssertTrue(b.voyant.textes.contains("Noté : Ne me propose pas d'options : agis directement"), "\(b.voyant.textes)")
+        XCTAssertNil(n.first?.auto)                                 // dite par l'utilisateur lui-même
+        XCTAssertEqual(c.tours, 0)
+        XCTAssertTrue(b.voyant.annonces.contains(.reponse("C'est noté.")), "\(b.voyant.textes)")
         XCTAssertFalse(b.voyant.textes.contains { $0.contains("à valider") || $0.contains("je valide") || $0.contains("Souvenir proposé") })
-        XCTAssertTrue(retour.valeur?.contains("appliqué") ?? false)
         XCTAssertTrue(b.pilote.memoire.contexte("netflix").contains("agis directement"))
+
+        // une consigne que seul le cerveau reconnaît : `se_souvenir` avec ses mots, appliquée tout de suite
+        let c2 = FauxCerveau()
+        let retour = Boite2()
+        c2.script = { _, o in
+            retour.poser(try await appel(o, "se_souvenir", ["texte": "Quand tu ouvres Netflix, prends Safari", "sorte": "preference"]))
+            return "C'est noté."
+        }
+        let b2 = await Banc(cerveau: c2, mode: .cloudAutorise)
+        await b2.dire("quand tu ouvres Netflix, prends Safari")
+        n = b2.pilote.memoire.notes
+        XCTAssertEqual(n.count, 1)
+        XCTAssertEqual(n.first?.valide, true)
+        XCTAssertEqual(n.first?.auto, true)                         // proposée par le cerveau (anti-fuite)
+        XCTAssertTrue(b2.voyant.textes.contains("C'est noté."), "\(b2.voyant.textes)")
+        XCTAssertTrue(retour.valeur?.contains("appliqué") ?? false)
         // validée ensuite par l'utilisateur depuis la page Mémoire : elle devient une vraie note de l'utilisateur
-        b.pilote.memoire.valider(n[0].id)
-        XCTAssertNil(b.pilote.memoire.notes.first?.auto)
+        b2.pilote.memoire.valider(n[0].id)
+        XCTAssertNil(b2.pilote.memoire.notes.first?.auto)
     }
 
     func testSouvenirSensibleResteAValider() async {

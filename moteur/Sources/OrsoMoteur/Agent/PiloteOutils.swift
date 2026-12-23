@@ -5,7 +5,7 @@ import Foundation
 // envoyer/publier/supprimer/acheter/installer, anti-fuite, mots de passe jamais tapés, codes seulement dictés.
 
 let SANS_EFFET: Set<String> = ["wait", "mouse_move"]
-let OUTILS_ACTION: Set<String> = ["agir_sur", "agir", "ouvrir", "terminal"]
+let OUTILS_ACTION: Set<String> = ["agir_sur", "agir", "ouvrir", "terminal", "ecrire_fichier"]
 
 func texteDe(_ v: Any?) -> String? {
     switch v {
@@ -35,10 +35,18 @@ extension Pilote {
     public func appeler(_ nom: String, argumentsJSON: String) async throws -> [Bloc] {
         let a = ((try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8))) as? [String: Any]) ?? [:]
         enOutil += 1
-        defer { enOutil -= 1 }
+        // latence par tour : réflexion de l'IA depuis le dernier résultat (ou le début du tour), puis durée de l'outil
+        let debut = horloge()
+        let reflexion = (finOutil ?? debutTour).map { debut.timeIntervalSince($0) } ?? 0
+        defer {
+            enOutil -= 1
+            finOutil = horloge()
+            mesuresTour.append((nom, horloge().timeIntervalSince(debut), max(0, reflexion)))
+        }
         do {
             dernierOutilEchoue = false
             var r = try await outil(nom, a)
+            if nom != "ignorer" { actionsFaites += 1 }          // une réponse vide après un outil n'est pas « pas pour moi »
             if case .texte(let t)? = r.first, t.hasPrefix("BLOQUÉ") { irritants.noter("bloque", "\(nom) : \(t)") }
             if !precisions.isEmpty {         // ce que l'utilisateur vient de préciser, au cas où le cerveau ne l'a pas encore vu
                 r.append(.texte(precisions.map { "[Précision de l'utilisateur] \($0)" }.joined(separator: "\n")))
@@ -65,7 +73,7 @@ extension Pilote {
             precisions.removeAll()
             throw ErreurOutil("Non exécuté : l'utilisateur vient de préciser « \(p) ». Tiens-en compte avant d'agir.")
         }
-        if !["demander_accord", "se_souvenir", "chercher", "terminal"].contains(nom),
+        if !["demander_accord", "se_souvenir", "chercher", "terminal", "ecrire_fichier", "ignorer"].contains(nom),
            let m = await systeme.autorisationManquante(outil: nom) {
             dire(.systeme, m)
             return [.texte("BLOQUÉ PAR MACOS : \(m) Ne dis pas qu'il n'y a pas de fenêtre : tu ne peux simplement pas la voir. "
@@ -74,20 +82,33 @@ extension Pilote {
         switch nom {
         case "voir", "zoomer":
             if let refus = await refusImage() { return [.texte(refus)] }
-            var zone: Rectangle?
             if nom == "zoomer" {
                 let r = (a["region"] as? [Any])?.compactMap(nombreDe) ?? []
                 guard r.count == 4 else { throw ErreurOutil("region : x0, y0, x1, y1") }
-                zone = try zoneEcran(r)
+                return [.image(jpeg: try await mains.capturer(zone: try zoneEcran(r)).jpeg)]
             }
-            let img = try await mains.capturer(zone: zone)
-            if zone == nil { derniereCapture = img }
+            // `zone` : seulement cette partie de l'écran (plateau de jeu…), à sa taille réelle : image plus petite,
+            // envoyée plus vite ; les coordonnées de `agir` deviennent celles de cette image
+            if let brut = a["zone"] {
+                let r = (brut as? [Any])?.compactMap(nombreDe) ?? []
+                guard r.count == 4 else { throw ErreurOutil("zone : x0, y0, x1, y1 (pixels de la dernière capture entière)") }
+                guard let base = captureEntiere else { throw ErreurOutil("appelle d'abord `voir` sans zone : la zone se lit sur l'écran entier") }
+                let rect = try zoneSur(base, r)
+                let img = try await mains.capturerZone(rect)
+                derniereCapture = img
+                zoneSuivie = rect
+                return [.texte("Zone \(img.largeur)x\(img.hauteur) : les coordonnées de `agir` sont maintenant celles de cette image. "
+                               + "Pour suivre la même zone, redonne la même `zone` ; `voir` sans zone revient à l'écran entier."),
+                        .image(jpeg: img.jpeg)]
+            }
+            let img = try await mains.capturer(zone: nil)
+            retenirCaptureEntiere(img)
             return [.image(jpeg: img.jpeg)]
         case "regarder":
             let photo = try await lireVue()
             var r: [Bloc] = [.texte(photo.texte(filtre: texteDe(a["filtre"])))]
             if photo.pauvre, session?.prend_images ?? false, await refusImage() == nil, let img = try? await mains.capturer(zone: nil) {
-                derniereCapture = img
+                retenirCaptureEntiere(img)
                 r.append(.image(jpeg: img.jpeg))
             }
             return r
@@ -101,9 +122,19 @@ extension Pilote {
         case "demander_accord":
             let ok = await demander(String((texteDe(a["action"]) ?? "").prefix(1000)))
             return [.texte(ok ? "Accord donné." : "Refusé. Ne le fais pas, ni par un autre moyen.")]
+        case "ignorer":
+            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : rien ne s'affiche ni ne se dit
+            ignoree = true
+            return [.texte("Compris : rien ne sera affiché ni dit. Termine maintenant, sans aucun texte.")]
+        case "ecrire_fichier":
+            return try await ecrireFichier(a)
         case "se_souvenir":
             let t = texteDe(a["texte"]) ?? ""
             if testEnCours { return [.texte("(essai) rien n'est retenu par le canal d'essai.")] }
+            // la consigne de l'utilisateur a déjà été enregistrée avec SES mots (Comportement.swift) : pas de doublon reformulé
+            if !consignesTache.isEmpty, Memoire.COMPORTEMENT.trouve(simple(t)) {
+                return [.texte("Déjà enregistré avec ses mots (Orso a affiché « C'est noté. ») : applique-la, n'en reparle pas.")]
+            }
             // appliqué tout de suite seulement si la note reprend les mots que l'utilisateur vient de dire ET porte
             // sur le comportement d'Orso (rien de sensible) ; sinon (fait personnel, méthode du cerveau, texte lu à
             // l'écran) elle attend sa validation dans Mémoire. La bulle montre toujours le texte retenu.
@@ -114,8 +145,8 @@ extension Pilote {
             } catch { return [.texte("Pas retenu : \(error).")] }
             let montre = String(note.texte.prefix(200)) + (note.texte.count > 200 ? "…" : "")
             if direct {
-                dire(.systeme, "Noté : \(montre)")
-                return [.texte("Retenu et appliqué dès maintenant (Orso a déjà affiché « Noté : … » : n'en reparle pas).")]
+                dire(.systeme, "C'est noté.")
+                return [.texte("Retenu et appliqué dès maintenant (Orso a déjà affiché « C'est noté. » : n'en reparle pas).")]
             }
             dire(.systeme, "Noté, à valider dans Mémoire : \(montre)")
             return [.texte("Gardé de côté jusqu'à ce que l'utilisateur le valide dans Mémoire (ce n'est pas une consigne qu'il vient de te "
@@ -445,10 +476,28 @@ extension Pilote {
     /// Pixels de la dernière image de `voir` -> points de l'écran.
     func versEcran(_ xy: [Double]) throws -> Point {
         guard let c = derniereCapture else { throw ErreurOutil("appelle d'abord `voir` : les coordonnées sont celles de sa dernière image") }
+        return try versEcran(xy, sur: c)
+    }
+
+    func versEcran(_ xy: [Double], sur c: Capture) throws -> Point {
         guard xy.count == 2, (0...Double(c.largeur)).contains(xy[0]), (0...Double(c.hauteur)).contains(xy[1]) else {
             throw ErreurOutil("coordonnées hors de l'image (\(c.largeur)x\(c.hauteur)) : \(xy)")
         }
         return Point(x: c.origine.x + xy[0] * c.echelle, y: c.origine.y + xy[1] * c.echelle)
+    }
+
+    /// x0, y0, x1, y1 en pixels de `base` -> rectangle de l'écran (points).
+    func zoneSur(_ base: Capture, _ r: [Double]) throws -> Rectangle {
+        let a = try versEcran([min(r[0], r[2]), min(r[1], r[3])], sur: base), b = try versEcran([max(r[0], r[2]), max(r[1], r[3])], sur: base)
+        guard b.x - a.x >= 8, b.y - a.y >= 8 else { throw ErreurOutil("zone trop petite") }
+        return Rectangle(x: a.x, y: a.y, l: b.x - a.x, h: b.y - a.y)
+    }
+
+    /// Capture de l'écran entier : base des zones, et repère des coordonnées de `agir`.
+    func retenirCaptureEntiere(_ img: Capture) {
+        derniereCapture = img
+        captureEntiere = img
+        zoneSuivie = nil
     }
 
     func versImage(_ p: Point) -> Point? {
@@ -519,16 +568,31 @@ extension Pilote {
         return nil
     }
 
+    /// Glisser avec la vraie souris : 2 par tâche au plus (il le refaisait en boucle sur chess.com, 23/12).
+    static let MAX_GLISSERS_SOURIS = 2
+
     func agir(_ actions: [[String: Any]]) async throws -> [Bloc] {
         guard (1...25).contains(actions.count) else { throw ErreurOutil("donne de 1 à 25 actions") }
         let noms = actions.map { texteDe($0["nom"]) ?? "" }
         let traduites = try zip(noms, actions).map { try actionMac($0, $1) }       // tout est vérifié avant la première action
+        let souris = zip(noms, actions).filter { $0.0 == "left_click_drag" && boolDe($0.1["souris"]) }.count
+        if souris > 0, glissersSouris + souris > Pilote.MAX_GLISSERS_SOURIS {
+            irritants.noter("repetition", "glisser avec la vraie souris refusé : déjà \(glissersSouris) dans la tâche")
+            throw ErreurOutil("Non exécuté : déjà \(glissersSouris) glisser avec la vraie souris dans cette tâche. Change de méthode : "
+                              + "clique la case (ou l'élément) de départ puis la case d'arrivée, deux left_click dans le même `agir`, "
+                              + "ou le raccourci clavier ou le menu de l'appli.")
+        }
+        if glissersIncertains >= 2, noms.contains("left_click_drag") {
+            throw ErreurOutil("Non exécuté : 2 glisser sans effet vérifié dans cette tâche. Change de méthode : clique le départ puis "
+                              + "l'arrivée (deux left_click dans le même `agir`), ou le raccourci clavier ou le menu de l'appli.")
+        }
         if modeAnalyse, noms.contains(where: { ["type", "key", "left_click_drag"].contains($0) }) { throw ErreurOutil(MODE_ANALYSE) }
         if !confirmerTout, noms.contains("left_click_drag"), let v = try? await mains.lireFenetre(), appliPersonnelle(v),
            !(await demander("déplacer des éléments par glisser-déposer dans \(v.appli) (réordonner)")) {
             throw ErreurOutil("refusé par l'utilisateur : ne réordonne rien, propose plutôt l'ordre dans ta réponse.")
         }
         try await avantAction(zip(noms, actions).filter { !SANS_EFFET.contains($0.0) }.map { decrire($0.0, $0.1) }.joined(separator: "\n"))
+        var notes: [String] = []
         for (i, (nom, b)) in zip(noms, actions).enumerated() {
             do {
                 if i > 0 {
@@ -545,22 +609,40 @@ extension Pilote {
                     throw ErreurOutil("refusé par l'utilisateur, ne le refais pas")
                 }
                 if !SANS_EFFET.contains(nom) { dire(.action, decrire(nom, b)) }
-                for a in traduites[i] { _ = try await mains.agir(a) }
+                if nom == "left_click_drag", boolDe(b["souris"]) { glissersSouris += 1 }
+                for a in traduites[i] {
+                    let r = try await mains.agir(a)
+                    // ce que le glisser a donné (effet vu, invisible, incertain) : le cerveau doit le savoir
+                    if case .glisser = a {
+                        notes.append("Action \(i + 1) : \(r)")
+                        if r.contains("incertain") { glissersIncertains += 1 }      // « invisible » : l'appli n'expose rien (dessin…), pas un échec
+                    }
+                }
             } catch is Interrompu {
                 throw Interrompu()
             } catch {
+                if nom == "left_click_drag" { glissersIncertains += 1 }
                 throw ErreurOutil("action \(i + 1) sur \(actions.count) (\(nom)) : \(error). Les suivantes n'ont pas été faites.")
             }
         }
-        return try await apresAction()
+        var r = try await apresAction()
+        if !notes.isEmpty { r.insert(.texte(notes.joined(separator: "\n")), at: 0) }
+        return r
     }
 
-    /// Image de l'écran si la politique la permet sans demander, sinon le texte de la fenêtre.
+    /// Image de l'écran si la politique la permet sans demander, sinon le texte de la fenêtre. Si le cerveau suit une
+    /// zone (`voir` avec `zone`), seulement cette zone : les coordonnées restent celles de son image.
     func apresAction() async throws -> [Bloc] {
         try await pause(0.3)
-        if session?.prend_images ?? false, decision(session, [.d1, .d2, .d3]).ok, let img = try? await mains.capturer(zone: nil) {
-            derniereCapture = img
-            return [.texte("Fait. Écran obtenu :"), .image(jpeg: img.jpeg)]
+        if session?.prend_images ?? false, decision(session, [.d1, .d2, .d3]).ok {
+            if let z = zoneSuivie, let img = try? await mains.capturerZone(z) {
+                derniereCapture = img
+                return [.texte("Fait. Zone obtenue (mêmes coordonnées) :"), .image(jpeg: img.jpeg)]
+            }
+            if let img = try? await mains.capturer(zone: nil) {
+                retenirCaptureEntiere(img)
+                return [.texte("Fait. Écran obtenu :"), .image(jpeg: img.jpeg)]
+            }
         }
         let (p, _) = try await stabiliser()
         montrer(p)
@@ -635,15 +717,19 @@ extension Pilote {
             return [.texte("BLOQUÉ : cette commande lirait un secret (mot de passe, clé, jeton, .env, trousseau). Un secret n'entre jamais "
                            + "dans le contexte d'une IA : trouve une autre voie, ou dis à l'utilisateur de le faire lui-même.")]
         }
-        var dossierTravail = maison
+        // par défaut, le dossier des projets de code (~/Orso-projets, créé au besoin) : « écris un script et lance-le »
+        let dossierTravail: URL
         if let d = texteDe(a["dossier"]), !d.isEmpty {
             let u = (d.hasPrefix("~/") ? maison.appendingPathComponent(String(d.dropFirst(2))) : (d == "~" ? maison : URL(fileURLWithPath: d)))
-            var estDossier: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &estDossier), estDossier.boolValue else {
-                throw ErreurOutil("dossier introuvable : \(d)")
-            }
+            guard dossierExiste(u.path) else { throw ErreurOutil("dossier introuvable : \(d)") }
             dossierTravail = u
+        } else {
+            dossierTravail = dossierProjets()
         }
+        // écrire, copier ou modifier des fichiers DANS le dossier des projets ne demande rien ; le reste, comme avant
+        let racine = projets.standardizedFileURL.path
+        let dansProjets = dossierTravail.standardizedFileURL.path == racine || dossierTravail.standardizedFileURL.path.hasPrefix(racine + "/")
+        let risque = Terminal.risque(commande, projets: dansProjets ? racine : nil)
         let delai = min(max(nombreDe(a["delai"]) ?? Terminal.DELAI_DEFAUT, 1), Terminal.DELAI_MAX)
         // la sortie partira vers le cerveau de la conversation : décidé AVANT de lancer quoi que ce soit (D2)
         if let f = session?.fournisseurDistant,
@@ -652,7 +738,7 @@ extension Pilote {
                            + "Dis-le en une phrase et arrête-toi.")]
         }
         if modeAnalyse, Terminal.risque(commande) != nil { throw ErreurOutil(MODE_ANALYSE) }
-        if let raison = Terminal.risque(commande),
+        if let raison = risque,
            !(await demander("lancer dans le terminal « \(commande.prefix(200)) » (\(raison))")) {
             throw ErreurOutil("Refusé par l'utilisateur : ne lance pas cette commande, ni une autre qui ferait la même chose.")
         }
@@ -667,6 +753,64 @@ extension Pilote {
     }
 }
 
+
+// MARK: - fichiers de code
+
+extension Pilote {
+    /// Dossier des projets de code : là où Orso écrit et lance le code qu'on lui demande.
+    var projets: URL { maison.appendingPathComponent("Orso-projets", isDirectory: true) }
+
+    /// Le dossier des projets, créé au besoin (le dossier personnel si c'est impossible).
+    func dossierProjets() -> URL {
+        let d = projets
+        if dossierExiste(d.path) { return d }
+        do { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d } catch { return maison }
+    }
+
+    /// `ecrire_fichier` : un fichier texte (code, script, page web). Chemin relatif : dans ~/Orso-projets, sans accord.
+    /// Ailleurs : seulement dans le dossier personnel, jamais un dossier caché ni ~/Library, et accord s'il écrase un
+    /// fichier existant (perdre un fichier = supprimer).
+    func ecrireFichier(_ a: [String: Any]) async throws -> [Bloc] {
+        if modeAnalyse { throw ErreurOutil(MODE_ANALYSE) }
+        let chemin = (texteDe(a["chemin"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let contenu = texteDe(a["contenu"]) ?? ""
+        guard !chemin.isEmpty, chemin.count <= 500 else { throw ErreurOutil("il manque : chemin") }
+        guard contenu.utf8.count <= 1_000_000 else { throw ErreurOutil("fichier trop gros (1 Mo au plus)") }
+        let racineProjets = dossierProjets()
+        let brut: URL
+        if chemin.hasPrefix("/") { brut = URL(fileURLWithPath: chemin) }
+        else if chemin.hasPrefix("~/") { brut = maison.appendingPathComponent(String(chemin.dropFirst(2))) }
+        else { brut = racineProjets.appendingPathComponent(chemin) }
+        let url = brut.standardizedFileURL
+        let m = maison.standardizedFileURL.path
+        guard url.path.hasPrefix(m + "/") else { throw ErreurOutil("chemin refusé : seulement dans ton dossier personnel (par défaut ~/Orso-projets)") }
+        let relatif = String(url.path.dropFirst(m.count + 1))
+        let dansProjets = relatif.hasPrefix("Orso-projets/")
+        let parties = relatif.split(separator: "/")
+        if !dansProjets, parties.contains(where: { $0.hasPrefix(".") }) || parties.first == "Library" {
+            throw ErreurOutil("chemin refusé : pas de dossier caché ni de ~/Library (écris dans ~/Orso-projets)")
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // un lien symbolique ne doit pas faire sortir l'écriture de son dossier
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().path
+        let borne = (dansProjets ? racineProjets : maison).resolvingSymlinksInPath().path
+        guard parent == borne || parent.hasPrefix(borne + "/") else { throw ErreurOutil("chemin refusé : il sort de son dossier") }
+        var estDossier: ObjCBool = false
+        let existe = fm.fileExists(atPath: url.path, isDirectory: &estDossier)
+        if existe && estDossier.boolValue { throw ErreurOutil("c'est un dossier : donne un nom de fichier") }
+        if existe, !dansProjets, !(await demander("écraser le fichier ~/\(relatif)")) {
+            throw ErreurOutil("Refusé par l'utilisateur : n'écrase pas ce fichier ; écris plutôt dans ~/Orso-projets.")
+        }
+        try verifier()
+        rejouable = false
+        dire(.action, "fichier : ~/\(relatif)")
+        try Data(contenu.utf8).write(to: url, options: .atomic)
+        let lignes = contenu.split(separator: "\n", omittingEmptySubsequences: false).count
+        return [.texte("Fichier écrit : ~/\(relatif) (\(lignes) lignes" + (existe ? ", remplacé" : "") + "). "
+                       + "Lance-le avec `terminal` (dossier par défaut : ~/Orso-projets), lis la sortie et corrige jusqu'à ce que ça marche.")]
+    }
+}
 
 // MARK: - contenu personnel et mode analyse
 

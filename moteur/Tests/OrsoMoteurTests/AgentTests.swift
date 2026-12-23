@@ -20,6 +20,13 @@ final class FauxMains: Mains, @unchecked Sendable {
         v.withLock { captures += 1 }
         return Capture(jpeg: Data([0xFF, 0xD8, 0xFF]), largeur: 1280, hauteur: 800, echelle: 1, origine: Point(x: 0, y: 0))
     }
+    /// Zones capturées à taille réelle (`voir` avec `zone`) : image de la taille de la zone, une demi-échelle (écran Retina).
+    private(set) var zones: [Rectangle] = []
+    func capturerZone(_ zone: Rectangle) async throws -> Capture {
+        v.withLock { zones.append(zone) }
+        return Capture(jpeg: Data([0xFF, 0xD8, 0xFF]), largeur: Int(zone.l * 2), hauteur: Int(zone.h * 2), echelle: 0.5,
+                       origine: Point(x: zone.x, y: zone.y))
+    }
     func agir(_ action: ActionMac) async throws -> String { v.withLock { actions.append(action) }; return "OK" }
     func agirSur(_ etape: EtapeElement, vue: VueFenetre) async throws -> String { v.withLock { etapes.append(etape) }; return "OK" }
     func ouvrir(_ cible: String) async throws -> String { v.withLock { ouverts.append(cible) }; return "OK" }
@@ -134,9 +141,11 @@ final class FausseEcoute: OreilleDuPilote {
 
 final class FauxExecuteur: ExecuteurCommandes, @unchecked Sendable {
     private(set) var commandes: [String] = []
+    private(set) var dossiers: [URL] = []
     var sortie = "fichier1\nfichier2"
     func executer(_ commande: String, dossier: URL, delai: TimeInterval) async throws -> ResultatCommande {
         commandes.append(commande)
+        dossiers.append(dossier)
         return ResultatCommande(code: 0, sortie: sortie)
     }
 }

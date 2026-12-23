@@ -40,6 +40,8 @@ public final class GestionnaireIA: @unchecked Sendable {
     private var aConfirmer: (ia: IAProposee, jusqua: Date)?
     /// Temps laissé pour répondre à « J'installe … ? ».
     public static let DELAI_CONFIRMATION: TimeInterval = 30
+    /// Dossier du Node.js assez récent retenu par `verifierNode` : mis en tête du PATH des étapes suivantes.
+    private var dossierNode: String?
 
     public init(contexte: ContexteCerveaux, routeur: RouteurCerveaux, sondes: SondesIA, lanceur: Lanceur? = nil,
                 environnement: [String: String] = ProcessInfo.processInfo.environment, puceApple: Bool, memoireGo: Int,
@@ -54,6 +56,13 @@ public final class GestionnaireIA: @unchecked Sendable {
 
     var maison: String { poste.maison }
     func trouve(_ nom: String) -> String? { trouverExecutable(nom, environnement: environnement) }
+
+    /// Environnement propre, PATH complet, et le Node.js retenu en tête (npm, codex… sont des scripts Node).
+    func environnementNode() -> [String: String] {
+        var env = environnementPropre(environnement, retirer: [])
+        if let d = v.withLock({ dossierNode }) { env["PATH"] = ([d] + (env["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0 != d }).joined(separator: ":") }
+        return env
+    }
 
     public func etat(_ ia: IAProposee, lignes: [LigneCerveau]) -> EtatIA {
         CatalogueIA.etat(ia, lignes: lignes, poste: poste, trouve: trouve, existe: existe)
@@ -190,20 +199,31 @@ public final class GestionnaireIA: @unchecked Sendable {
     func faire(_ etape: EtapeIA, _ ia: IAProposee, modele: String?, choisiAvant: Int? = nil) async throws -> String? {
         switch etape {
         case .verifierNode(let min):
-            guard let node = trouve("node") else {
+            // tous les Node.js du Mac (Homebrew, nodejs.org, nvm, fnm…), dans l'ordre du PATH : le premier assez récent
+            let candidats = trouverTous("node", environnement: environnement)
+            guard !candidats.isEmpty else {
                 throw ErreurCerveau(.absent, "Il faut Node.js pour \(ia.nom), et je ne le trouve pas (nodejs.org).")
             }
-            let r = await lanceur.executer(CommandeLancee(executable: node, arguments: ["--version"], environnement: environnementPropre(environnement, retirer: []), dossier: nil))
-            let majeure = Int(r.sortie.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst().split(separator: ".").first ?? "") ?? 0
-            if majeure < min {
-                throw ErreurCerveau(.absent, "\(ia.nom) demande Node.js \(min) ou plus, et ce Mac a la version \(majeure) (nodejs.org).")
+            var meilleure = 0
+            for node in candidats {
+                let r = await lanceur.executer(CommandeLancee(executable: node, arguments: ["--version"],
+                                                              environnement: environnementPropre(environnement, retirer: []), dossier: nil))
+                let majeure = versionNode(r.sortie.split(separator: "\n").first.map(String.init) ?? "").first ?? 0
+                if r.code == 0, majeure >= min {
+                    v.withLock { dossierNode = (node as NSString).deletingLastPathComponent }
+                    return nil
+                }
+                meilleure = max(meilleure, majeure)
             }
+            throw ErreurCerveau(.absent, "\(ia.nom) demande Node.js \(min) ou plus, et ce Mac a la version \(meilleure) (nodejs.org).")
         case .lancer(let executable, let arguments, let variables, let message):
-            guard let exe = executable.hasPrefix("/") ? executable : trouve(executable) else {
+            // npm d'abord à côté du Node.js retenu (un autre npm lancerait un Node trop ancien)
+            let aCote = v.withLock { dossierNode }.map { $0 + "/" + executable }.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+            guard let exe = executable.hasPrefix("/") ? executable : (aCote ?? trouve(executable)) else {
                 throw ErreurCerveau(.absent, "Je ne trouve pas \(executable) pour installer \(ia.nom).")
             }
             progression(message)
-            var env = environnementPropre(environnement, retirer: [])
+            var env = environnementNode()
             for (k, val) in variables { env[k] = val }
             try? FileManager.default.createDirectory(atPath: PlanIA.outils(maison: maison), withIntermediateDirectories: true)
             let r = await lanceur.executer(CommandeLancee(executable: exe, arguments: arguments, environnement: env, dossier: maison), delai: 900)
@@ -233,7 +253,7 @@ public final class GestionnaireIA: @unchecked Sendable {
             guard let chemin = trouve(exe) else { throw ErreurCerveau(.absent, "Je ne trouve pas \(ia.nom) pour la connexion.") }
             if await connecte(ia) { return nil }
             progression("J'ouvre la page de connexion officielle de \(ia.nom) dans ton navigateur : connecte-toi, je m'occupe du reste.")
-            let l = lanceur, env = environnementPropre(environnement, retirer: [])
+            let l = lanceur, env = environnementNode()
             Task.detached { _ = await l.executer(CommandeLancee(executable: chemin, arguments: arguments, environnement: env, dossier: nil), delai: 900) }
             try await attendreConnexion(ia, choisiAvant: choisiAvant)
         case .connexionTerminal(let exe, let arguments, let conseil):
@@ -244,7 +264,7 @@ public final class GestionnaireIA: @unchecked Sendable {
             try? FileManager.default.removeItem(at: marqueur)
             let variables = RecetteAgent.par(identifiant: ia.cerveau ?? "").map { $0.variablesConnexion(config) } ?? [:]
             let script = PlanIA.scriptConnexion(nom: ia.nom, executable: chemin, arguments: arguments, variables: variables, conseil: conseil,
-                                                marqueur: marqueur.path, chemin: dossiersOutils(maison: maison).joined(separator: ":"))
+                                                marqueur: marqueur.path, chemin: environnementNode()["PATH"] ?? "")
             let fichier = config.dossier.appendingPathComponent("connexion.command")
             try ecrirePrive(script, vers: fichier)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fichier.path)

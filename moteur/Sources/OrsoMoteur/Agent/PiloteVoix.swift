@@ -40,7 +40,8 @@ extension Pilote {
                     dire(.systeme, "Je n'ai pas reconnu ta voix avec certitude : touche « Oui » pour autoriser.")
                 }
             } else if let a = accord, relanceAccord != a.id, !Pilote.TAIS_TOI.entier(s), !Pilote.PARLE.entier(s),
-                      !["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
+                      !["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s),
+                      ConsigneUtilisateur.detecter(texte) == nil {       // « arrête de me demander… » : notée, pas « oui ou non ? »
                 // ni oui ni non : ce n'est pas un refus. On redemande une fois, court ; la phrase suivante décide.
                 relanceAccord = a.id
                 irritants.noter("accord_relance", "réponse ni oui ni non à une demande d'accord (\(texte.count) caractères)")

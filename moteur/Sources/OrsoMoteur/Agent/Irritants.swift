@@ -7,7 +7,10 @@ import Foundation
 // Types : ignoree, phrase_coupee, outil_echec, bloque, refus, abandon, correction, repetition, latence,
 // erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente, echo, accord_relance,
 // nom_mal_compris (la phrase commençait par un mot proche de « Orso » — « Ours », « as »… — mais a été refusée),
-// pas_pour_moi (« c'est pas moi / pas à toi » : déclenchement à tort), voix_inscription, voix_apprise.
+// pas_pour_moi (« c'est pas moi / pas à toi » : déclenchement à tort ; ou l'IA a jugé la phrase non adressée à Orso —
+// film, télé — et rien n'a été montré ni dit), voix_inscription, voix_apprise, latence_tours (réflexion de l'IA entre deux
+// outils et durée de chaque outil, quand c'est lent), bulle_excuse (« je ne vois pas ma bulle » remplacé), reponse_longue
+// (réponse de plus de 450 caractères sans détail demandé).
 // `ignoree` : la raison et la longueur seulement (le texte entendu, souvent d'un tiers, seulement en diagnostic) ;
 // `abandon` : la demande, jamais le contenu de la réponse. « Oublie tout » efface le fichier.
 

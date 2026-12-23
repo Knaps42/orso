@@ -177,6 +177,64 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — comportement d'après le journal 0.91 du vrai Mac (`fix/comportement-23`, base `feat/moteur-swift` 738c4bd)
+- Agent/LLM : Claude (Opus), sous-agent. Tests : `moteur/Tests/OrsoMoteurTests/Comportement23Tests.swift` (32 tests, un
+  bloc par constat) + `BulleAutonomieTests.testPreferenceDeComportementAppliqueeSansValidation` adapté.
+- Faits et décisions :
+  1. PATH de TOUS les processus (`Cerveaux/Commun.swift`) : `cheminOutils` = ~/.pilote-mac/outils/bin, ~/.local/bin,
+     /usr/local/bin, /opt/homebrew/bin, ~/.npm-global/bin, /usr/bin, /bin, /usr/sbin, /sbin, autres installeurs (grok, bun,
+     volta…), gestionnaires de versions qui existent (nvm et fnm : version la plus récente d'abord ; asdf, mise, nodenv,
+     pnpm, MacPorts), puis le PATH reçu. Posé par `ProcessusSysteme` sur chaque lancement (`avecCheminComplet`, même si
+     l'appelant donne un environnement minimal), par `environnementPropre` et par l'outil `terminal` (`ExecuteurProcessus`
+     n'avait que le PATH de l'app : rien de Homebrew/Node depuis le Finder). `trouverExecutable` suit le même ordre.
+     `verifierNode` essaie TOUS les Node.js trouvés (`trouverTous`) et garde le premier assez récent ; npm est pris à côté
+     de lui et son dossier passe en tête du PATH des étapes suivantes (installation, connexion, script Terminal).
+     Cause exacte du « je ne le trouve pas » non reproductible ici (le code de HEAD cherchait déjà /usr/local/bin) :
+     à confirmer sur le Mac avec la 0.92.
+  2. Phrase pas pour Orso : outil `ignorer` (consigne : l'appeler et ne rien écrire). `ReponseOrso.ignoree` avale aussi
+     « Ça vient du film, je ne fais rien », « ce n'était pas pour moi », « [ignorer] » et une réponse vide sans aucun outil
+     appelé (mais pas « Ça vient du film Inception »). Alors : ni réponse, ni « C'est fait. », ni voix ; la bulle s'efface
+     (`cacherBulle`, la phrase entendue disparaît), la phrase est retirée du fil, ne sert pas à apprendre la voix
+     (`rejeterVoix`), n'est pas notée comme tâche ; seul l'irritant `pas_pour_moi` (longueur, texte en diagnostic).
+  3. Bulle : la consigne ne récite plus « dessinée par l'appli et exclue de tes captures » (il le répétait) ; elle
+     interdit d'en parler et impose « C'est noté, corrigé dans la prochaine mise à jour. ». Filet : `ReponseOrso.sansExcuseBulle`
+     retire ces phrases d'une réponse (avant la relance « abandon », qui le relançait pour rien), irritant `bulle_excuse`.
+  4. Consignes de comportement (`Agent/Comportement.swift`, `ConsigneUtilisateur.detecter`) : « arrête de… », « ne … plus »,
+     « je t'invite à ne plus… », « je veux que tu … toujours », « réponds plus court », « parle moins vite », « sois direct »,
+     « ne me demande plus », « plus besoin de me demander »… enregistrées d'office avec SES mots (la consigne seule, sans
+     l'action ajoutée), valides, `auto` nil, « C'est noté. » sans IA ; avec une action en plus, la phrase part aussi au
+     cerveau avec `[Consigne de l'utilisateur, déjà enregistrée avec ses mots]` (pas de doublon par `se_souvenir`). Infos
+     sensibles (Memoire.SENSIBLE) : pas d'office, comme avant. Exclus : « ne bouge plus », « arrête de faire ça », « réponds
+     à Paul… », questions ambiguës. Pendant une demande d'accord : plus de « oui ou non ? », la question reste posée.
+     `se_souvenir` direct affiche « C'est noté. » (plus « Noté : <texte> »). « Réponds-moi toujours à voix haute » /
+     « arrête de me parler » règlent aussi la voix.
+  5. Court par défaut : consigne « 2 phrases au plus, à l'écrit comme à l'oral, détail s'il le demande ; ne reformule
+     jamais sa phrase ». Le mode avis ne force plus une réponse longue (« dis-moi si… » relançait « trop courte ») : relance
+     seulement si le détail est demandé (« analyse », « détaille »…) ou pour « j'ai regardé ». Irritant `reponse_longue` (> 450).
+  6. Un ordre sans redemander : consigne (accord seulement pour envoyer, publier, payer/acheter, supprimer, installer, sudo,
+     conditions, réglage de sécurité). Terminal : `osascript -e 'quit app "X"'` / `tell app "X" to quit` ne demande plus
+     d'accord (jamais Orso, Finder, Dock, System Events ; forme simple seulement ; killall reste soumis à accord). Écrire,
+     copier, `sed -i` DANS ~/Orso-projets ne demandent rien (sans `..`, `~`, `$`, `cd`, ni chemin absolu hors du dossier).
+  7. Vitesse et jeux : `voir` accepte `zone` (pixels de la dernière capture entière) → `Mains.capturerZone` (MainsMac :
+     taille réelle, grand côté ≤ 800, jamais agrandie) ; ensuite `agir` utilise les coordonnées de la zone et renvoie la
+     même zone. Glisser avec la vraie souris : 2 par tâche au plus ; après 2 glisser sans effet vérifié, refus avec « clique
+     le départ puis l'arrivée ». Le résultat des glisser (effet incertain…) remonte enfin au cerveau. Consignes : Fair Play
+     (contre des humains → partie contre l'ordinateur du site, dit en une phrase), un coup = un `agir` clic-clic + `wait`.
+     Latence par tour mesurée dans `appeler` (réflexion de l'IA entre deux outils, durée de chaque outil) : irritant
+     `latence_tours` si la moyenne dépasse 3 s ou un tour 6 s.
+  8. Coder : outil `ecrire_fichier` (relatif → ~/Orso-projets, créé au besoin, sans accord ; ailleurs : dossier personnel
+     seulement, jamais caché ni ~/Library, accord s'il écrase) ; `terminal` s'exécute par défaut dans ~/Orso-projets
+     (« ~ » pour le dossier personnel). Consigne : écrire, lancer, lire la sortie, corriger en boucle jusqu'à ce que ça marche.
+     Test avec faux cerveau (« écris un script python qui affiche bonjour et lance-le ») et test avec le vrai python3.
+- Code macOS (`Mac/MainsMac.swift` : `capturer(zone:agrandir:)`, `capturerZone` ; `Mac/Accessibilite.swift`) relu à la main,
+  non compilé (Linux).
+- Tests : `swift build && swift test` sous Linux (Swift 6.0.3) : 359 tests, 0 échec.
+- Limites : la détection des consignes est par motifs (une consigne tournée autrement passe par le cerveau et
+  `se_souvenir`) ; une phrase de film coûte encore un tour de cerveau (silencieux) ; la vitesse réelle d'un coup d'échecs
+  dépend surtout de la réflexion de l'IA (sonnet, effort medium) : à mesurer avec `latence_tours` sur le Mac.
+- Suite : compiler sur macOS ; vérifier sur le Mac la 0.92 : Codex installé sans « Node.js introuvable », film sans
+  réponse, partie contre l'ordinateur de chess.com en clic-clic, « écris un script… et lance-le ».
+
 ### 2026-12-23 — corrections de la relecture du 23/12 (`fix/relecture-23`, base `feat/moteur-swift` 490798c)
 - Objectif : corriger les 11 défauts relevés par la relecture, chacun avec un test qui échoue sans le correctif
   (`moteur/Tests/OrsoMoteurTests/Relecture23Tests.swift`, plus tests existants adaptés).
