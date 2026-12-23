@@ -259,14 +259,19 @@ final class CorrectifsVoixTests: XCTestCase {
         t = 2400
         _ = a.analyser("et la météo de demain", voixSure: false, voixConnue: false)
         XCTAssertEqual(a.finSession, 2400 + Attention.SESSION)
-        // hors conversation, une demande claire d'une voix inconnue passe sans ouvrir 15 min
+        // hors conversation, sans le nom (23/12) : une voix inconnue (télé) ne lance plus rien, même « ouvre Netflix » ;
+        // avant l'inscription, la phrase est seulement notée ; ta voix reconnue, elle, passe et ouvre la conversation
         let b = Attention()
         var u: TimeInterval = 0
         b.horloge = { u }
-        XCTAssertTrue(b.analyser("ouvre Netflix", voixSure: false, voixConnue: true).pourMoi)
+        XCTAssertFalse(b.analyser("ouvre Netflix", voixSure: false, voixConnue: true).pourMoi)
         XCTAssertFalse(b.enSession)
         u = 1
-        XCTAssertTrue(b.analyser("ouvre Netflix", voixSure: false, voixConnue: false).pourMoi)
+        let avant = b.analyser("ouvre Netflix", voixSure: false, voixConnue: false)
+        XCTAssertFalse(avant.pourMoi)
+        XCTAssertTrue(avant.sansNomAvantVoix)
+        XCTAssertFalse(b.enSession)
+        XCTAssertTrue(b.analyser("ouvre Netflix", voixSure: true, voixConnue: true).pourMoi)
         XCTAssertTrue(b.enSession)
     }
 

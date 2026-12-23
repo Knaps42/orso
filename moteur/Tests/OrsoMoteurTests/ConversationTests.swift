@@ -246,8 +246,10 @@ final class ConversationTests: XCTestCase {
         let n = b.voyant.annonces.count
         await b.pilote.signaler()
         XCTAssertEqual(b.voyant.annonces.count, n)                        // annoncé seulement au changement
+        // « Orso » seul (23/12) : « Oui ? » discret dans la bulle, jamais à voix haute
         await b.pilote.evenementVoix(.presence)
-        XCTAssertFalse(b.voyant.annonces.contains { if case .pense = $0 { return true }; return false })
+        XCTAssertEqual(b.voyant.annonces.filter { if case .pense = $0 { return true }; return false }, [.pense("Oui ?")])
+        XCTAssertTrue(b.voyant.paroles.isEmpty)
         b.ecoute.enSession = false
         await b.pilote.signaler()
         XCTAssertEqual(b.voyant.annonces.last, .etat("repos"))

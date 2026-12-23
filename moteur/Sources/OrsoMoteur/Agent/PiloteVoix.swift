@@ -48,7 +48,10 @@ extension Pilote {
                 dire(.systeme, "Je n'ai pas compris ta réponse : oui ou non ?")
                 if voixPermise { prononcer("Oui ou non ?") }
             } else {
+                let avant = dits, enFileAvant = enFile
                 await instruction(texte, parVoix: true)
+                // la phrase a donné une action (ordre, tâche) ou une réponse : elle peut servir à apprendre ta voix
+                if dits > avant + 1 || enFile > enFileAvant || actif { ecoute?.voixUtile(texte) }
             }
         case .stop:
             precoce = nil
@@ -56,7 +59,10 @@ extension Pilote {
             voyant.taire()
             await arreter()
         case .presence:
-            signaler()                           // l'orbe seule dit qu'il écoute
+            // « Orso » (ou « as », « os ») tout seul : « Oui ? » discret, dans la bulle seulement (jamais à voix haute)
+            voyant.annoncer(.pense("Oui ?"))
+            dernierEtat = ""                     // la bulle a changé d'état : le prochain état est réannoncé
+            signaler()
         case .finSession:
             // « ne m'écoute plus » : la conversation (et la session du cerveau) se ferme
             precoce = nil
@@ -79,16 +85,31 @@ extension Pilote {
             await partiel(t, fiable: fiable)
         case .ignore(let t):
             precoce = nil                        // ce qui a été lancé sur un provisoire n'appartient à aucune phrase finale
-            let raison = t.hasPrefix("(autre voix) ") ? "autre voix" : (t.hasPrefix("(écho) ") ? "écho d'Orso" : "pas adressée à Orso")
-            let net = t.replacingOccurrences(of: #"^\((?:autre voix|écho)\) "#, with: "", options: .regularExpression)
+            let raisons = ["(autre voix) ": "autre voix", "(écho) ": "écho d'Orso", "(nom mal compris) ": "nom mal compris",
+                           "(voix pas apprise) ": "sans le nom, voix pas encore apprise"]
+            let prefixe = raisons.keys.first { t.hasPrefix($0) }
+            let raison = prefixe.map { raisons[$0]! } ?? "pas adressée à Orso"
+            let net = prefixe.map { String(t.dropFirst($0.count)) } ?? t
             let diag = diagnosticActif(dossier, maintenant: horloge())
             // vie privée : souvent la phrase d'un tiers (télé, autre personne) ; son texte seulement en diagnostic
-            irritants.noter("ignoree", "raison : \(raison) — \(net.count) caractères" + (diag ? " — \(net)" : ""))
+            if prefixe == "(nom mal compris) " {
+                // la phrase commençait par un mot proche de « Orso » mais a été refusée : à corriger dans l'audit
+                irritants.noter("nom_mal_compris", "début proche du nom, phrase refusée — \(net.count) caractères" + (diag ? " — \(net)" : ""))
+            } else {
+                irritants.noter("ignoree", "raison : \(raison) — \(net.count) caractères" + (diag ? " — \(net)" : ""))
+            }
             if diag { journal.ecrire("entendu, pas pour Orso : \(t.prefix(120))") }
             entendus.append(String(t.prefix(60)))      // 5 dernières, en mémoire : seul « !etat » les montre
             if entendus.count > 5 { entendus.removeFirst() }
         case .voixApprise:
-            dire(.systeme, "C'est bon, je reconnais ta voix.")
+            irritants.noter("voix_apprise", "empreinte de la voix inscrite")
+            dire(.systeme, "C'est bon, je reconnais ta voix : tu peux me parler sans dire « Orso ».")
+        case .inscription(let reste):
+            voyant.annoncer(.pense(reste > 1 ? "Encore \(reste) phrases…" : "Encore une phrase…"))
+            dernierEtat = ""
+        case .inscriptionRatee:
+            irritants.noter("voix_inscription", "inscription ratée : phrases trop différentes (bruit ou autre voix)")
+            dire(.systeme, "Je n'ai pas reconnu une seule et même voix (bruit ou autre voix ?). Recommence : trois phrases courtes.")
         case .autre:
             break
         }

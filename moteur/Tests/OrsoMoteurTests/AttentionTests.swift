@@ -22,7 +22,12 @@ final class AttentionTests: XCTestCase {
         for t in ["J'aimerais que tu ouvres Safari", "Je voudrais que tu lances la calculette", "Est-ce que tu pourrais ouvrir Safari",
                   "Il faudrait que tu mettes le son un peu plus fort", "J'ai besoin que tu recherches mon dernier document",
                   "Aide-moi à trouver le fichier", "Connecte-toi"] {
-            XCTAssertTrue(pourMoi(t), t)
+            // sans le nom : seulement TA voix reconnue (la télé disait « ouvre … ») ; avant l'inscription, noté sans rien lancer
+            XCTAssertTrue(Attention(nom: "Orso").analyser(t, voixSure: true, voixConnue: true).pourMoi, t)
+            let r = Attention(nom: "Orso").analyser(t)
+            XCTAssertFalse(r.pourMoi, t)
+            XCTAssertTrue(r.sansNomAvantVoix, t)
+            XCTAssertTrue(Attention(nom: "Orso").analyser("Orso, " + t).pourMoi, t)
         }
     }
     /// Le défaut du 21/12 : pendant la partie d'échecs, « Tu dois jouer vite » était jeté.

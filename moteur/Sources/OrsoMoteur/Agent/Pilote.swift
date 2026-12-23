@@ -61,6 +61,19 @@ public protocol OreilleDuPilote: AnyObject {
     var enSession: Bool { get }
     func ouvrirSession(_ secondes: TimeInterval)
     func fermerSession()
+    /// Cette phrase (texte de l'ordre rendu par l'oreille) a donné une action ou une réponse : elle peut servir
+    /// à apprendre ta voix.
+    func voixUtile(_ texte: String)
+    /// « C'est pas moi », « pas à toi » : les phrases récentes ne servent jamais à apprendre ta voix.
+    func rejeterVoix()
+    /// « Apprends ma voix » : les 3 phrases suivantes servent à t'inscrire. Faux si impossible (pas de micro).
+    func demarrerInscription() -> Bool
+}
+
+public extension OreilleDuPilote {
+    func voixUtile(_ texte: String) {}
+    func rejeterVoix() {}
+    func demarrerInscription() -> Bool { false }
 }
 
 extension Oreille: OreilleDuPilote {
@@ -672,12 +685,26 @@ public actor Pilote: Outils {
         if Motif(#"^(?:prends|mets|utilise|change|changer|essaie)(?: de)?(?: la| une| ta)? voix(?: .+)?$"#).entier(s) {
             return "Pour changer de voix : menu Orso → Voix."
         }
-        if Motif(#"^(?:oublie|efface|reinitialise|reapprends)(?: bien)? ma voix$"#).entier(s) {
+        if Motif(#"^(?:oublie|efface|reinitialise)(?: bien)? ma voix$"#).entier(s) {
             await oublierVoix?()
-            return "C'est fait : j'ai oublié ton empreinte vocale. Je la réapprends toute seule quand tu dis « Orso, … »."
+            return "C'est fait : j'ai oublié ton empreinte vocale. Je la réapprends en te parlant, ou dis « Orso, apprends ma voix »."
         }
-        if Motif(#"^(?:apprends|retiens|enregistre|reconnais)(?: bien)? ma voix$"#).entier(s) {
-            return "J'apprends ta voix tout seul : dis simplement « Orso, … » quelques fois, je n'ai besoin de rien d'autre."
+        if Motif(#"^(?:apprends|apprend|retiens|enregistre|reconnais|inscris|reapprends)(?: bien)?(?: a reconnaitre)? ma voix(?: maintenant| s'il te plait)?$"#).entier(s) {
+            guard ecoute?.demarrerInscription() == true else {
+                return "Il me faut le micro du Mac (ou de l'iPhone) pour apprendre ta voix : allume-le, puis redemande-moi."
+            }
+            irritants.noter("voix_inscription", "inscription de la voix demandée")
+            return "D'accord : dis-moi trois phrases courtes, l'une après l'autre (par exemple « quelle heure est-il »)."
+        }
+        // « c'est pas moi », « je parlais pas à toi » : la phrase précédente n'était pas pour Orso
+        if PAS_MOI.debut(s), s.split(separator: " ").count <= 10 {
+            ecoute?.rejeterVoix()
+            irritants.noter("pas_pour_moi", "l'utilisateur dit que la phrase précédente n'était pas pour Orso")
+            if actif {
+                await arreter("D'accord, ce n'était pas pour moi : arrêté.")
+                return "Je ne retiens pas cette phrase pour ta voix."
+            }
+            return "D'accord, ce n'était pas pour moi : je l'oublie."
         }
         if let info = reglageConfidentialite(s) {
             if politique.mode == .localStrict, session?.fournisseurDistant != nil { await fermerConversation() }

@@ -78,7 +78,8 @@ public let FINS_DE_SESSION: Set<String> = ["ne m'ecoute plus", "arrete de m'ecou
 
 /// Squelette sonore d'un mot français : « Orsault », « or saut », « Orceau », « Orseau » → « orso ».
 public func prononciation(_ mot: String) -> String {
-    var m = Motif("[^a-z]").remplacer(simple(mot), par: "")
+    // « Or ça » (transcription vue) : le ç se prononce s
+    var m = Motif("[^a-z]").remplacer(simple(mot.lowercased().replacingOccurrences(of: "ç", with: "s")), par: "")
     m = Motif("^h").remplacer(m, par: "")
     m = Motif(#"(.)\1+"#).remplacer(m, par: "$1")
     m = Motif("c(?=[eiy])").remplacer(m, par: "s")
@@ -88,6 +89,51 @@ public func prononciation(_ mot: String) -> String {
     if Motif("ors[oaeiu]?").entier(m) { return "orso" }
     return m
 }
+
+/// Squelette plus large, pour les transcriptions ratées du nom vues sur le Mac (23/12) : « Ours », « Ourso »,
+/// « Or saute », « Orsotte » → « orso ». Moins sûr que `prononciation` : une telle variante n'est acceptée
+/// que suivie d'une demande (voir Attention).
+public func squeletteLarge(_ mot: String) -> String {
+    var m = prononciation(mot)
+    func nom(_ x: String) -> Bool { Motif("ors[oaeiu]?").entier(x) }
+    if nom(m) { return "orso" }
+    m = Motif("^ou").remplacer(m, par: "o")
+    if nom(m) { return "orso" }
+    m = Motif("e$").remplacer(m, par: "")
+    m = Motif("(?:t|d|s|x)$").remplacer(m, par: "")
+    m = Motif(#"(.)\1+"#).remplacer(m, par: "$1")
+    return nom(m) ? "orso" : m
+}
+
+/// Mots très courts que la reconnaissance rend pour « Orso » dit vite (« as », « os ») : jamais seuls un nom
+/// sûr, acceptés seulement isolés (« oui ? ») ou suivis d'une demande.
+public let NOMS_COURTS: Set<String> = ["as", "os", "oz", "hos"]
+
+/// Mots courants dont le son ressemble au nom (« hors de question ») : jamais un nom sûr.
+public let MOTS_COURANTS: Set<String> = ["hors", "ors"]
+
+/// Distance d'édition (pour repérer un nom presque reconnu : « Orzo », « Arso »).
+func distance(_ a: String, _ b: String) -> Int {
+    let x = Array(a), y = Array(b)
+    if x.isEmpty { return y.count }
+    if y.isEmpty { return x.count }
+    var prec = Array(0...y.count)
+    for i in 1...x.count {
+        var cour = [i] + Array(repeating: 0, count: y.count)
+        for j in 1...y.count {
+            cour[j] = min(prec[j] + 1, cour[j - 1] + 1, prec[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+        }
+        prec = cour
+    }
+    return prec[y.count]
+}
+
+/// « c'est pas moi », « je parlais pas à toi », « c'était la télé » : la phrase précédente n'était pas pour Orso.
+/// Elle ne doit jamais servir à apprendre ta voix.
+public let PAS_MOI = Motif(#"^(?:(?:non|nan|mais|euh|eh|oh|ah|orso)[ ,]+)*(?:c'est pas moi|c'etait pas moi|ce n'est pas moi|ce n'etait pas moi|"#
+    + #"pas moi|c'est pas (?:a|pour) toi|c'etait pas (?:a|pour) toi|ce n'est pas (?:a|pour) toi|ce n'etait pas (?:a|pour) toi|"#
+    + #"pas (?:a|pour) toi|(?:je )?(?:ne )?(?:te )?parlais pas(?: a toi)?|je (?:ne )?te parlais pas|je (?:ne )?parlais pas a toi|"#
+    + #"je parlais a quelqu'un d'autre|c'(?:est|etait) la tele(?:vision)?|c'(?:est|etait) la video)\b"#)
 
 /// Une vraie phrase en lettres latines : « У » ou un bruit transcrit ne compte jamais comme un ordre.
 public func lisible(_ t: String) -> Bool {
