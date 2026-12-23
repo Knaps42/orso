@@ -383,7 +383,7 @@ extension Orso: NSMenuDelegate {
             i.target = self
             i.representedObject = c.identifiant
             i.state = c.actuel ? .on : .off
-            i.isEnabled = c.disponible
+            i.isEnabled = c.cliquable          // une IA absente se choisit aussi : Orso l'installe puis ouvre sa connexion
             i.toolTip = c.destinataire.isEmpty ? nil : c.destinataire
             sousMenuCerveau.addItem(i)
         }
@@ -407,12 +407,12 @@ extension Orso: NSMenuDelegate {
     @objc func choisirCerveau(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String, let choix = moteurSwift?.choixCerveaux else { return }
         Task {
-            let nom = await choix.choisir(id)
+            let phrase = await choix.choisir(id)
             let liste = await choix.cerveaux()
             await MainActor.run {
                 self.cerveauxConnus = liste
                 self.remplirCerveaux()
-                if let n = nom { self.bulle.recevoir(["bulle": "Cerveau : j'utilise maintenant \(n).", "qui": "systeme"]) }
+                if let p = phrase { self.bulle.recevoir(["bulle": p, "qui": "systeme"]) }
             }
         }
     }

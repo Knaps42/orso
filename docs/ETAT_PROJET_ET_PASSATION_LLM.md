@@ -177,6 +177,37 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — toutes les IA dans le menu et à la voix, par le FORFAIT de l'utilisateur (`fix/toutes-ia`)
+- Agent/LLM : Claude (Opus), sous-agent.
+- Objectif : « il manque toutes les autres IA » ; règle de l'utilisateur : utiliser les forfaits des IA, pas des API.
+- Fichiers : `Cerveaux/Catalogue.swift` (nouveau : catalogue, états, plan d'installation pur), `Cerveaux/AgentsTexte.swift`
+  (nouveau : Mistral Vibe, Qwen Code, Copilot CLI, Grok CLI en mode non interactif texte), `Lancement/GestionnaireIA.swift`
+  (nouveau : installation sans sudo, connexion officielle, branchement à chaud), `Cerveaux/Commun.swift` + `Processus.swift`
+  (PATH élargi : ~/.pilote-mac/outils/bin, ~/.local/bin, /usr/local/bin, ~/.npm-global/bin, /opt/homebrew/bin, ~/.grok/bin ;
+  /opt/cowork ignoré), `Google.swift` (Antigravity : `agy login --status`), `Choix.swift` (familles perplexity, qwen, copilot),
+  `RouteurCerveaux.swift` (crochet `installateur` pour « utilise X » sans X utilisable), `Assemblage.swift` (`entreeAgent`),
+  `Mac/ChoixCerveau.swift` (états dans le menu), `MoteurOrso.swift` (`SondesIAMac`), `mac/main.swift` (lignes cliquables).
+- Catalogue (sources officielles vérifiées le 23/12/2026) : Claude Code (claude.ai/install.sh, `claude auth login`) ;
+  ChatGPT = Codex CLI (`npm @openai/codex`, `codex login` ; help.openai.com/articles/11369540 : « Codex is included across
+  ChatGPT plans, including Free and Go ») ; Gemini = Antigravity CLI (antigravity.google/cli/install.sh, forfaits Free/Pro/Ultra ;
+  Gemini CLI ne sert plus les comptes gratuits depuis le 18/06/2026) ; Mistral Vibe (mistral.ai/vibe/install.sh, `vibe --setup`
+  connexion navigateur compte Mistral, `-p`, `--output text`, MCP `[[mcp_servers]]`) ; Grok CLI (x.ai/cli/install.sh,
+  `grok login`, `-p`, forfait SuperGrok/X Premium+) ; Qwen Code (`npm @qwen-code/qwen-code`, Node ≥ 22, « Qwen OAuth » =
+  abonnement Plus/Pro) ; Copilot CLI (gh.io/copilot-install avec PREFIX, `copilot login`, `-s`, `--additional-mcp-config`) ;
+  Ollama (Ollama-darwin.zip → ~/Applications, modèle via /api/pull) ; LM Studio (puce Apple seulement) ; Apple ;
+  Perplexity et DeepSeek « via le site » (pas d'outil officiel avec le forfait : Orso ouvre le site officiel).
+- Décisions : choisir une IA absente = accord pour l'installer ; le choix courant n'est changé qu'une fois la nouvelle prête
+  (échec : une phrase + « je reste sur … ») ; aucune clé d'API proposée (celles que l'utilisateur ajoute lui-même restent
+  utilisables) ; connexions interactives ouvertes dans Terminal (script 0700, marqueur `.orso-connecte`), Orso ne tape ni ne
+  lit aucun identifiant. Pas d'automatisation des sites web (voir limites).
+- Tests : `CatalogueIATests` (12) + suite complète Linux verte.
+- Limites : code macOS (`SondesIAMac`, menu) non compilé ici ; formats de sortie et options vérifiés dans la doc mais pas
+  exécutés contre les vrais CLI ; Grok CLI sans outils d'Orso (MCP non documenté pour un lancement isolé, demande en argument
+  `-p`) ; Copilot garde ses outils de lecture intégrés ; Qwen/Copilot/Vibe : connexion détectée par le marqueur d'Orso ;
+  « via le site » n'automatise pas la page (CGU d'OpenAI, xAI, Perplexity, DeepSeek : extraction automatisée interdite ou à
+  vérifier ; AGENTS.md interdit tout contournement des conditions d'utilisation).
+- Prochaine action : construire sur le Mac, choisir « ChatGPT (Codex) — à installer » dans le menu, se connecter avec le compte Go.
+
 ### 2026-12-22 — voix : écho d'Orso, accords, provisoires, session, « stop » prioritaire, vie privée des irritants (`migr/agent`)
 - Agent/LLM : Claude (Opus), sous-agent. Correctifs d'une relecture indépendante, après fusion de `origin/feat/moteur-swift`.
 - Écho : `Agent/Echo.swift` (nouveau, `EchoOrso`) garde 30 s de ce qu'Orso a dit à voix haute (toute voix : tout passe par

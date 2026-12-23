@@ -139,6 +139,38 @@ final class SondesMac: SondesAssistant, @unchecked Sendable {
     }
 }
 
+/// Navigateur, Terminal et applications pour l'installation des IA (GestionnaireIA).
+final class SondesIAMac: SondesIA, @unchecked Sendable {
+    /// Page choisie par l'utilisateur (connexion, site officiel) : montrée devant.
+    func ouvrir(_ adresse: String) {
+        guard let u = URL(string: adresse) else { return }
+        DispatchQueue.main.async {
+            let c = NSWorkspace.OpenConfiguration()
+            c.activates = true
+            NSWorkspace.shared.open(u, configuration: c, completionHandler: nil)
+        }
+    }
+
+    /// L'assistant de connexion officiel attend la saisie de l'utilisateur : Terminal passe devant.
+    func ouvrirTerminal(_ script: URL) {
+        DispatchQueue.main.async {
+            let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+            let c = NSWorkspace.OpenConfiguration()
+            c.activates = true
+            NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: c, completionHandler: nil)
+        }
+    }
+
+    /// Application de fond (Ollama) : lancée sans prendre la fenêtre regardée.
+    func ouvrirApp(_ chemin: String) {
+        DispatchQueue.main.async {
+            let c = NSWorkspace.OpenConfiguration()
+            c.activates = false
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: chemin), configuration: c, completionHandler: nil)
+        }
+    }
+}
+
 public final class MoteurOrso: @unchecked Sendable {
     public let dossier: URL
     public let modeles: URL
@@ -241,7 +273,13 @@ public final class MoteurOrso: @unchecked Sendable {
         }, surChoix: { id in ReglagesCerveaux.enregistrerChoix(id, dossier: dossierReglages) },
            inactifs: AssemblageCerveaux.clesSansActivation(coffre: coffre, reglages: reglages))
         source.source = routeur
-        let choix = ChoixParRouteur(routeur: routeur, dossier: dossier)
+        // toutes les IA du catalogue, même absentes : la choisir l'installe et ouvre sa connexion officielle (forfait)
+        let gestionnaire = GestionnaireIA(contexte: contexte, routeur: routeur, sondes: SondesIAMac(), puceApple: capacites.puceApple,
+                                          memoireGo: capacites.memoireGo, progression: { [weak pilote] t in
+            Task { await pilote?.dire(.systeme, t) }
+        })
+        await routeur.reglerInstallateur { [weak gestionnaire] f in await gestionnaire?.pourFamille(f) }
+        let choix = ChoixParRouteur(routeur: routeur, dossier: dossier, gestionnaire: gestionnaire)
 
         let ecran = SourceEcranOrso(SourceEcranMac(dossier: dossier))
         mains.surCible = { [weak ecran] p, nouveau in ecran?.pointeur.cible(p, nouveau: nouveau) }

@@ -26,6 +26,8 @@ public struct ProfilAPI: Sendable, Equatable {
     /// Demande l'usage en fin de flux (`stream_options.include_usage`), si le serveur l'accepte.
     public var usageDansFlux: Bool
     public var maxSortie: Int
+    /// Le modèle sait appeler des outils (faux pour Perplexity Sonar : réponses seulement, aucune action).
+    public var outils: Bool = true
 
     public init(identifiant: String, nomAffiche: String, fournisseur: String?, format: FormatFil, base: URL, modele: String,
                 compteCoffre: String?, tarif: Tarif? = nil, images: Bool = false, active: Bool = false,
@@ -55,6 +57,13 @@ public struct ProfilAPI: Sendable, Equatable {
     public static func deepSeek(_ m: String) -> ProfilAPI { compatible("deepseek", "DeepSeek", "deepseek", "https://api.deepseek.com/v1", m, coffre: "deepseek") }
     public static func groq(_ m: String) -> ProfilAPI { compatible("groq", "Groq", "groq", "https://api.groq.com/openai/v1", m, coffre: "groq", usage: false) }
     public static func openRouter(_ m: String) -> ProfilAPI { compatible("openrouter", "OpenRouter", "openrouter", "https://openrouter.ai/api/v1", m, coffre: "openrouter") }
+    /// Perplexity Sonar (chat/completions compatible OpenAI) : recherche web intégrée, pas d'outils personnalisés
+    /// (docs.perplexity.ai) : il répond, il n'agit pas sur le Mac.
+    public static func perplexity(_ m: String) -> ProfilAPI {
+        var p = compatible("perplexity", "Perplexity", "perplexity", "https://api.perplexity.ai", m, coffre: "perplexity", usage: false)
+        p.outils = false
+        return p
+    }
     /// Modèles locaux : gratuits, rien ne quitte le Mac ; utilisables dès que le serveur répond.
     public static func ollama(_ m: String) -> ProfilAPI { compatible("ollama", "Ollama", nil, "http://127.0.0.1:11434/v1", m, coffre: nil, active: true) }
     public static func lmStudio(_ m: String) -> ProfilAPI { compatible("lmstudio", "LM Studio", nil, "http://127.0.0.1:1234/v1", m, coffre: nil, active: true) }
@@ -175,7 +184,7 @@ public actor CerveauAPI: Cerveau {
             if interrompu { interrompu = false; return "" }
             injecterPrecisions()
             if profil.payant { try await budget?.verifier() }
-            let q = try format.requete(profil, systeme: consignes, historique: historique, outils: outils.definitions, cle: cle)
+            let q = try format.requete(profil, systeme: consignes, historique: historique, outils: profil.outils ? outils.definitions : [], cle: cle)
             let tache = Task { [transport, format, profil] () throws -> ReponseModele in
                 let flux = try await transport.envoyer(q)
                 guard flux.statut == 200 else {

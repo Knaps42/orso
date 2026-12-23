@@ -85,6 +85,11 @@ public actor RouteurCerveaux {
     /// Cerveaux détectés mais pas activables tels quels (clé d'API présente sans activation…), pour le menu.
     var inactifs: [LigneCerveau]
     private var dernierRepliAnnonce: String?
+    /// Quand aucune IA d'une famille demandée n'est utilisable : l'installe ou la connecte (accord donné en la
+    /// choisissant). Rend la phrase à dire, ou nil si cette famille n'est pas au catalogue.
+    var installateur: (@Sendable (FamilleCerveau) async -> String?)?
+
+    public func reglerInstallateur(_ f: (@Sendable (FamilleCerveau) async -> String?)?) { installateur = f }
 
     public init(_ entrees: [EntreeRouteur], ordre: [String] = [], politique: PolitiqueDonnees = PolitiqueLocaleStricte(),
                 demanderAccord: (@Sendable (String) async -> Bool)? = nil, annoncer: (@Sendable (String) -> Void)? = nil,
@@ -262,6 +267,9 @@ public actor RouteurCerveaux {
                 : "Je choisis selon la tâche, local d'abord. Disponibles : " + dispo.joined(separator: ", ") + "."
         case .choisir(let f):
             let famille = classement(BesoinTache()).filter { FamilleCerveau.de($0.cerveau.identifiant) == f }
+            var utilisable = false
+            for e in famille where await raisonDe(e.cerveau) == nil { utilisable = true; break }
+            if !utilisable, let installer = installateur, let phrase = await installer(f) { return phrase }
             guard !famille.isEmpty else {
                 if let l = inactifs.first(where: { FamilleCerveau.de($0.id) == f }) { return "\(l.nom) : \(l.raison)" }
                 return "Je n'ai pas \(f.nomParle) sur ce Mac : \(f.conseil)."
@@ -275,7 +283,8 @@ public actor RouteurCerveaux {
 
 func nomDestinataire(_ f: String) -> String {
     ["anthropic": "Anthropic", "openai": "OpenAI", "google": "Google", "grok": "xAI", "mistral": "Mistral", "deepseek": "DeepSeek",
-     "groq": "Groq", "openrouter": "OpenRouter", "apple-pcc": "Apple (Private Cloud Compute)"][f] ?? f
+     "groq": "Groq", "openrouter": "OpenRouter", "perplexity": "Perplexity",
+     "qwen": "Qwen (Alibaba)", "github": "GitHub (Microsoft)", "apple-pcc": "Apple (Private Cloud Compute)"][f] ?? f
 }
 
 /// Aucun outil (textes courts).

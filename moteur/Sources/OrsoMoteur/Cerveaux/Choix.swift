@@ -39,7 +39,7 @@ func raisonDe(_ c: Cerveau) async -> String? {
 // MARK: - familles (ce que l'utilisateur nomme à la voix)
 
 public enum FamilleCerveau: String, Sendable, CaseIterable {
-    case claude, chatgpt, gemini, local, apple, mistral, grok, deepseek, openrouter, groq
+    case claude, chatgpt, gemini, local, apple, mistral, grok, deepseek, openrouter, groq, perplexity, qwen, copilot
 
     public static func de(_ identifiant: String) -> FamilleCerveau? {
         let i = identifiant
@@ -48,7 +48,11 @@ public enum FamilleCerveau: String, Sendable, CaseIterable {
         if i == "gemini-cli" || i == "antigravity" || i.hasPrefix("gemini-api:") { return .gemini }
         if i.hasPrefix("ollama:") || i.hasPrefix("lmstudio:") || i.hasPrefix("llamacpp:") { return .local }
         if i == "apple" || i == "iphone-apple" { return .apple }
-        for f in [FamilleCerveau.mistral, .grok, .deepseek, .openrouter, .groq] where i.hasPrefix(f.rawValue + ":") { return f }
+        if i == "vibe" { return .mistral }
+        if i == "qwen" { return .qwen }
+        if i == "copilot" { return .copilot }
+        if i == "grok-cli" { return .grok }
+        for f in [FamilleCerveau.mistral, .grok, .deepseek, .openrouter, .groq, .perplexity] where i.hasPrefix(f.rawValue + ":") { return f }
         return nil
     }
 
@@ -64,6 +68,9 @@ public enum FamilleCerveau: String, Sendable, CaseIterable {
         case .deepseek: return "DeepSeek"
         case .openrouter: return "OpenRouter"
         case .groq: return "Groq"
+        case .perplexity: return "Perplexity"
+        case .qwen: return "Qwen"
+        case .copilot: return "GitHub Copilot"
         }
     }
 
@@ -71,7 +78,7 @@ public enum FamilleCerveau: String, Sendable, CaseIterable {
     public var conseil: String {
         switch self {
         case .claude: return "installe Claude Code puis tape « claude » dans Terminal pour te connecter"
-        case .chatgpt: return "installe Codex (npm i -g @openai/codex) puis « codex login » avec ton compte ChatGPT"
+        case .chatgpt: return "installe Codex (npm i -g @openai/codex) puis « codex login » avec ton compte ChatGPT (Free et Go compris)"
         case .gemini: return "installe Antigravity CLI (antigravity.google) et lance « agy » une fois pour te connecter"
         case .local: return "installe Ollama (ollama.com) puis un modèle, par exemple « ollama pull qwen2.5:7b »"
         case .apple: return "il faut un Mac à puce Apple sous macOS 26, ou l'iPhone avec le raccourci « OrsoIA » (page Orso de l'iPhone)"
@@ -100,6 +107,10 @@ public enum CommandeCerveau: Equatable, Sendable {
         (.apple, ["ia d'apple", "apple intelligence", "intelligence d'apple", "ia de l'iphone", "modele d'apple", "ia apple", "modele apple"]),
         (.mistral, ["mistral", "le chat de mistral"]), (.grok, ["grok", "xai"]), (.deepseek, ["deepseek", "deep seek"]),
         (.openrouter, ["openrouter", "open router"]), (.groq, ["groq"]),
+        (.perplexity, ["perplexity", "perplexity ai"]), (.qwen, ["qwen", "qwen code", "ia d'alibaba"]),
+        (.copilot, ["copilot", "github copilot", "copilot de github"]),
+        (.mistral, ["mistral vibe", "vibe", "le chat"]), (.grok, ["grok de xai", "ia d'elon musk"]),
+        (.chatgpt, ["chat gpt go", "ia de chatgpt", "l'ia de chatgpt"]),
         (nil, ["choix automatique", "automatique", "le choix automatique", "ce que tu veux", "le meilleur", "la meilleure ia", "par defaut", "l'ia par defaut"]),
     ]
 
