@@ -128,11 +128,14 @@ struct VueCarte: View {
         let bloc = ligne.bloc
         if bloc.defile && !pourImage {
             ScrollView(.vertical, showsIndicators: true) {
+                // largeur SOUPLE : avec des barres de défilement « classiques » (souris branchée), la zone visible est
+                // plus étroite que prévu ; un texte à largeur fixe débordait alors et SwiftUI le centrait, ce qui
+                // rognait le début et la fin de chaque ligne (vu dans le rendu d'audit du 23/12).
                 Text(ligne.texte)
                     .font(police)
                     .foregroundColor(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: largeurTexte, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .padding(.bottom, 16)                       // la dernière ligne remonte au-dessus du fondu
                     .padding(.trailing, CGFloat(g.barre))       // la barre de défilement ne couvre jamais le texte
