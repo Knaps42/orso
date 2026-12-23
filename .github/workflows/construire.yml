@@ -23,11 +23,15 @@ on:
         description: "Avec les modèles vocaux (tests sur vrai son)"
         type: boolean
         default: false
+      rendu_ui:
+        description: "Audit visuel seulement : bulle, orbe et curseur rendus en PNG (artefact rendu-ui, jamais en échec)"
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
   tests:
-    if: ${{ !inputs.verifier_swift }}
+    if: ${{ !inputs.verifier_swift && !inputs.rendu_ui }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +51,7 @@ jobs:
           cd moteur && swift build && swift test
   mac:
     needs: tests
-    if: ${{ !inputs.verifier_swift }}
+    if: ${{ !inputs.verifier_swift && !inputs.rendu_ui }}
     strategy:
       fail-fast: false
       matrix:
@@ -193,3 +197,60 @@ jobs:
         with:
           name: verification-${{ matrix.puce }}
           path: ${{ runner.temp }}/*.txt
+  rendu-ui:
+    # audit visuel (Orso --rendu-ui, mac/rendu_ui.swift) : toutes les étapes en continue-on-error, l'exécution ne
+    # finit jamais en échec (pas d'e-mail). Version légère (sans modèles), signée ad hoc, jamais publiée.
+    if: ${{ inputs.rendu_ui }}
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true
+      - uses: actions/setup-go@v5
+        continue-on-error: true
+        with:
+          go-version-file: reseau/go.mod
+          cache-dependency-path: reseau/go.sum
+      - name: Construire (version légère)
+        id: construire
+        continue-on-error: true
+        env:
+          ORSO_LEGER: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/rendu-ui"
+          bash scripts/construire.sh x86_64 "0.$GITHUB_RUN_NUMBER" 13.0 2>&1 | tee "$RUNNER_TEMP/rendu-ui/construction.txt"
+          test "${PIPESTATUS[0]}" = 0
+      - name: Rendre l'interface (sans moteur ni autorisation)
+        id: rendu
+        continue-on-error: true
+        run: |
+          D="$RUNNER_TEMP/rendu-ui"; mkdir -p "$D"
+          # 5 minutes au plus (l'app s'arrête d'elle-même au bout de 4)
+          perl -e 'alarm shift; exec @ARGV' 300 ./sortie/Orso.app/Contents/MacOS/Orso --rendu-ui "$D" 2>&1 | tee "$D/journal.txt"
+          code=${PIPESTATUS[0]}
+          ls -l "$D"
+          test "$code" = 0
+      - name: Résumé
+        if: always()
+        continue-on-error: true
+        run: |
+          D="$RUNNER_TEMP/rendu-ui"
+          {
+            echo "## Rendu de l'interface"
+            echo "- construction : ${{ steps.construire.outcome }}"
+            echo "- rendu : ${{ steps.rendu.outcome }}"
+            echo "- images : $(ls "$D"/*.png 2>/dev/null | wc -l | tr -d ' ')"
+            if [ -f "$D/etats.json" ]; then
+              echo '```'
+              python3 -c 'import json,sys; e=json.load(open(sys.argv[1])); print("erreurs :", e.get("erreurs")); print("écran :", e.get("ecran"))' "$D/etats.json" || true
+              echo '```'
+            else
+              echo '```'; grep -E "error|erreur" "$D/construction.txt" 2>/dev/null | head -40; echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: rendu-ui
+          path: ${{ runner.temp }}/rendu-ui
+          if-no-files-found: warn

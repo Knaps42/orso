@@ -268,9 +268,11 @@ extension Pilote {
                 irritants.noter("repetition", "canal d'essai : consigne \(f.lastPathComponent) impossible à marquer lue, ignorée")
                 continue
             }
-            let r = await consigneEssai(texte.trimmingCharacters(in: .whitespacesAndNewlines))
             try? fm.createDirectory(at: resultats, withIntermediateDirectories: true)
-            let sortie = resultats.appendingPathComponent(f.deletingPathExtension().lastPathComponent + ".json")
+            let base = f.deletingPathExtension().lastPathComponent
+            let r = await consigneEssai(texte.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        image: resultats.appendingPathComponent(base + ".png"))
+            let sortie = resultats.appendingPathComponent(base + ".json")
             if let data = try? JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: sortie)
             }
@@ -303,9 +305,34 @@ extension Pilote {
         journal.ecrire("canal d'essai fermé")
     }
 
-    func consigneEssai(_ texte: String) async -> [String: Any] {
+    /// Une consigne du canal d'essai. `image` : où écrire l'image de « !capture » / « !capture_orso » (PNG 0600).
+    func consigneEssai(_ texte: String, image: URL? = nil) async -> [String: Any] {
         let debut = Date()
         var r: [String: Any] = ["consigne": texte, "heure": ISO8601DateFormatter().string(from: horloge())]
+        if texte == "!capture" || texte == "!capture_orso" {
+            // audit visuel : tout l'écran (fenêtres d'Orso comprises, fenêtres privées noircies) ou les fenêtres
+            // d'Orso seules, composées sur un damier, avec leurs cadres. Rien ne quitte le Mac.
+            guard let c = await systeme.captureAudit(ecranEntier: texte == "!capture", dossier: dossier) else {
+                r["erreur"] = "capture impossible (pas d'app, ou macOS refuse l'enregistrement de l'écran à Orso)"
+                return r
+            }
+            for (k, v) in c.json { r[k] = v }
+            guard !c.png.isEmpty else {
+                r["remarque"] = "aucune fenêtre d'Orso affichée"
+                return r
+            }
+            guard let f = image else {
+                r["erreur"] = "pas de dossier où écrire l'image"
+                return r
+            }
+            do {
+                try ecrireFichierPrive(c.png, f)
+                r["image"] = f.lastPathComponent
+            } catch {
+                r["erreur"] = "image non écrite : \(error.localizedDescription)"
+            }
+            return r
+        }
         // l'utilisateur parle à Orso (ou vient de le faire) : une consigne d'essai ne doit pas se mêler à sa conversation
         if !texte.hasPrefix("!"), horloge().timeIntervalSince(derniereParoleUtilisateur) < 600 || (actif && !testEnCours) {
             r["refus"] = "l'utilisateur utilise Orso : consigne d'essai non envoyée (réessaie plus tard)"
@@ -327,7 +354,7 @@ extension Pilote {
             return r
         }
         if texte.hasPrefix("!") {
-            r["erreur"] = "commande d'essai inconnue du moteur Swift (« !assistant » et « !mesure » restent côté app)"
+            r["erreur"] = "commande d'essai inconnue du moteur Swift (connues : !etat, !capture, !capture_orso)"
             return r
         }
         var attente = 0

@@ -7,7 +7,9 @@ import Foundation
 // Types : ignoree, phrase_coupee, outil_echec, bloque, refus, abandon, correction, repetition, latence,
 // erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente, echo, accord_relance,
 // nom_mal_compris (la phrase commençait par un mot proche de « Orso » — « Ours », « as »… — mais a été refusée),
-// pas_pour_moi (« c'est pas moi / pas à toi » : déclenchement à tort), voix_inscription, voix_apprise.
+// pas_pour_moi (« c'est pas moi / pas à toi » : déclenchement à tort), voix_inscription, voix_apprise,
+// capture_audit (remarque sur l'affichage : nom de la capture des fenêtres d'Orso dans ~/.pilote-mac/audit/ et
+// leurs cadres ; voir AuditVisuel dans Mac/AffichageLogique.swift).
 // `ignoree` : la raison et la longueur seulement (le texte entendu, souvent d'un tiers, seulement en diagnostic) ;
 // `abandon` : la demande, jamais le contenu de la réponse. « Oublie tout » efface le fichier.
 

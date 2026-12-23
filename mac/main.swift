@@ -8,6 +8,14 @@ import IOKit.pwr_mgt
 import Security
 import ServiceManagement
 
+// Audit visuel (CI ou à la main) : `Orso --rendu-ui <dossier>` dessine hors écran les vraies vues de la bulle,
+// de l'orbe et du curseur dans tous leurs états (PNG + etats.json, mac/rendu_ui.swift), puis quitte : traité
+// avant tout le reste, sans démarrer le moteur, sans micro et sans demander aucune autorisation.
+if let i = CommandLine.arguments.firstIndex(of: "--rendu-ui") {
+    let chemin = CommandLine.arguments.dropFirst(i + 1).first ?? "rendu-ui"
+    MainActor.assumeIsolated { RenduUI.lancer(dossier: URL(fileURLWithPath: chemin)) }
+}
+
 final class Orso: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     var moteurSwift: MoteurOrso?

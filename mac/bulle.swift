@@ -1,57 +1,57 @@
-// Ce qu'Orso montre à l'écran, dessiné par l'app : de petites cartes qui s'empilent comme des notifications,
-// une par information (ce que tu as dit, ce qu'il fait, sa réponse), qui apparaissent puis s'effacent seules.
-// Une seule carte « vivante » en haut montre l'état du moment (il écoute, il réfléchit, il attend ton feu vert),
-// avec une orbe qui bat au rythme de ta voix. La pile se déplace à la souris (position gardée) ; double-clic = retour.
+// Ce qu'Orso montre à l'écran, dessiné par l'app : son orbe (ronde, sans aucun cadre) quand il t'écoute ou
+// travaille, et de petites cartes empilées comme des notifications (ce qu'il fait, sa réponse, une info), qui
+// apparaissent puis s'effacent seules. Ta phrase n'est JAMAIS recopiée dans une carte (remarque de
+// l'utilisateur, 0.91) : l'orbe suffit à montrer qu'il t'a entendu.
+// La pile tient par son coin haut-droit (comme les notifications) ou haut-gauche si tu l'as posée à gauche :
+// d'une réponse à l'autre son bord extérieur ne bouge plus. Elle se déplace à la souris ; double-clic = retour.
 // Le moteur (dans l'app) lui passe directement les messages de l'ancien voyant.py (VoyantBulle, moteur_swift.swift) :
-//   {"etat": "repos|ecoute|reflechit|agit|accord", "texte": "…"}   {"bulle": "…", "qui": "claude|systeme|toi"}
+//   {"etat": "repos|ecoute|reflechit|agit|accord", "texte": "…", "sorte": "toi|pense"}   {"bulle": "…", "qui": "claude|systeme"}
+// Logique (quelles cartes, quelles tailles, quel coin) : moteur/Sources/OrsoMoteur/Mac/AffichageLogique.swift,
+// testée sous Linux. La taille de la fenêtre est CALCULÉE avec les mêmes mesures que le dessin (GabaritBulle) :
+// la fenêtre fait toujours la taille de la pile, marges des ombres comprises, rien n'est rogné.
 // Rien de tout cela n'apparaît dans les captures d'écran d'Orso : le moteur lit donc ce que montre la bulle
 // (`resume`, donné au cerveau à chaque demande) pour qu'Orso ne dise jamais « je ne vois pas de bulle ».
-// Une réponse prend la taille de son texte (70 % de la hauteur de l'écran au plus, partagés entre les cartes
-// affichées ; au-delà elle défile, fin visible), s'efface seule (4 s + 60 ms par caractère, 45 s au plus) SAUF
-// tant qu'elle défile (elle reste jusqu'au clic ou à la demande suivante), disparaît en fondu dès qu'une vidéo
-// ou une appli passe en plein écran ou qu'on dit « cache la bulle ». Un clic la garde ; un second clic la ferme.
+// Une réponse s'efface seule (4 s + 60 ms par caractère, 45 s au plus) SAUF tant qu'elle défile (elle reste
+// jusqu'au clic ou à la demande suivante), disparaît en fondu dès qu'une vidéo ou une appli passe en plein écran
+// ou qu'on dit « cache la bulle ». Un clic la garde ; un second clic la ferme.
+// Audit visuel : `Orso --rendu-ui <dossier>` (mac/rendu_ui.swift) dessine ces mêmes vues dans tous leurs états.
 import AppKit
 import QuartzCore
 import SwiftUI
 
-enum Sorte { case toi, action, reponse, systeme }
-
-struct Carte: Identifiable, Equatable {
-    let id = UUID()
-    let sorte: Sorte
+/// Une ligne de la pile : la carte d'état (le texte du moment) ou une carte, avec sa place calculée.
+struct LigneBulle: Identifiable, Equatable {
+    enum Genre: Equatable {
+        case etat
+        case carte(SorteCarte)
+    }
+    let id: String
+    let genre: Genre
     let texte: String
-    let depuis = Date()
+    let bloc: GabaritBulle.Bloc
+    let epingle: Bool
+
+    var taille: CGFloat { LigneBulle.taille(genre) }
+    var semigras: Bool { genre == .etat }
+    static func taille(_ g: Genre) -> CGFloat { g == .carte(.reponse) ? 14 : 13 }
+}
+
+/// Ce que la vue dessine, calculé d'un bloc avec la taille de la fenêtre : les deux ont toujours les mêmes nombres.
+struct ImageBulle: Equatable {
+    var lignes: [LigneBulle] = []
+    var disposition = GabaritBulle.Disposition.vide
+    var aDroite = true
 }
 
 final class EtatBulle: ObservableObject {
     @Published var etat = "repos"
-    @Published var vivant = ""             // texte de la carte d'état (vide = carte cachée)
-    @Published var cartes: [Carte] = []
     @Published var niveau: CGFloat = 0
-    /// Il écoute (conversation ouverte) : seule l'orbe s'affiche, sans texte.
-    @Published var orbe = false
-    /// Un clic a gardé les réponses à l'écran : elles ne s'effacent plus seules.
-    @Published var gardee = false
-    /// Hauteur au-delà de laquelle le texte d'une carte SEULE défile (70 % de l'écran, moins la marge).
-    @Published var hauteurMax: CGFloat = 520
+    @Published var image = ImageBulle()
     /// La souris est sur la bulle : rien ne s'efface pendant qu'on lit.
     var survol = false
-    var visible: Bool { orbe || !vivant.isEmpty || !cartes.isEmpty }
-    /// Hauteur au-delà de laquelle le texte de CHAQUE carte défile : `hauteurMax` réparti entre toutes les cartes
-    /// affichées (carte d'état comprise ; l'orbe seule prend sa place), pour que la pile tienne dans l'écran.
-    var hauteurCarte: CGFloat {
-        let n = cartes.count + (vivant.isEmpty ? 0 : 1)
-        let reserve: Double = orbe && vivant.isEmpty ? 46 : 0          // orbe de 40 points + espacement
-        return CGFloat(BulleAffichee.hauteurParCarte(total: Double(hauteurMax), cartes: n, reserve: reserve))
-    }
-    /// Le texte de cette carte dépasse sa hauteur : elle défile.
-    func defile(_ c: Carte) -> Bool {
-        VueCarte<EmptyView>.hauteur(c.texte, taille: c.sorte == .reponse ? 14 : 13, semigras: false,
-                                    largeur: VueCarte<EmptyView>.largeur(c.texte)) > hauteurCarte
-    }
 }
 
-private let teintes: [String: Color] = [
+let teintes: [String: Color] = [
     "repos": Color(red: 0.55, green: 0.55, blue: 1), "ecoute": Color(red: 0.25, green: 0.82, blue: 1),
     "reflechit": Color(red: 0.70, green: 0.48, blue: 1), "agit": Color(red: 1, green: 0.58, blue: 0.30),
     "accord": Color(red: 1, green: 0.78, blue: 0.25),
@@ -59,153 +59,177 @@ private let teintes: [String: Color] = [
 
 private let irise: [Color] = [.orange, .pink, .purple, .blue, .cyan, .orange]
 
-/// Orbe irisée (comme le logo) : elle tourne doucement, et grossit avec ta voix.
+/// Orbe irisée (comme le logo), parfaitement ronde : un anneau qui tourne doucement, un disque sombre, et un
+/// halo en dégradé radial qui s'éteint AVANT le bord de son cercle (pas de flou qui déborde : rien n'est rogné
+/// en carré par la fenêtre). Le halo grossit avec ta voix, toujours dans son cadre (GabaritBulle.halo).
 struct Orbe: View {
     let teinte: Color
     let niveau: CGFloat
     @State private var tour = false
+
     var body: some View {
+        let d = CGFloat(GabaritBulle.orbe)
+        let halo = CGFloat(GabaritBulle.halo(niveau: Double(niveau)))
         ZStack {
             Circle()
-                .fill(AngularGradient(colors: irise, center: .center))
-                .blur(radius: 6)
-                .opacity(0.55 + Double(niveau) * 0.45)
-                .scaleEffect(0.9 + niveau * 0.6)
+                .fill(RadialGradient(colors: [teinte.opacity(0.50 + 0.35 * Double(niveau)), teinte.opacity(0)],
+                                     center: .center, startRadius: d * 0.30, endRadius: halo / 2))
+                .frame(width: halo, height: halo)
             Circle()
-                .strokeBorder(AngularGradient(colors: irise, center: .center), lineWidth: 3)
+                .fill(Color(red: 0.07, green: 0.07, blue: 0.10).opacity(0.72))
+                .frame(width: d - 2, height: d - 2)
+            Circle()
+                .strokeBorder(AngularGradient(colors: irise, center: .center), lineWidth: 3.5)
+                .frame(width: d, height: d)
                 .rotationEffect(.degrees(tour ? 360 : 0))
-            Circle().fill(teinte.opacity(0.9)).frame(width: 6, height: 6)
+            Circle()
+                .fill(teinte)
+                .frame(width: d * 0.26, height: d * 0.26)
+                .scaleEffect(1 + niveau * 0.5)
         }
-        .frame(width: 22, height: 22)
+        .frame(width: CGFloat(GabaritBulle.cadreOrbe), height: CGFloat(GabaritBulle.cadreOrbe))
         .animation(.easeOut(duration: 0.12), value: niveau)
         .onAppear { withAnimation(.linear(duration: 4).repeatForever(autoreverses: false)) { tour = true } }
     }
 }
 
-/// Une carte : verre sombre, coins continus, une icône discrète et une ou plusieurs lignes de texte.
-struct VueCarte<Icone: View>: View {
-    let icone: Icone
-    let texte: String
-    var taille: CGFloat = 13
-    var poids: Font.Weight = .regular
-    var couleur: Color = .white
-    var hauteurMax: CGFloat = 520
-    var gardee = false
+/// Une carte : verre sombre aux coins continus, une icône discrète, le texte à sa taille exacte (ou qui défile,
+/// début visible), marges intérieures constantes. Son ombre est celle de sa forme arrondie, jamais un rectangle.
+struct VueCarte: View {
+    let ligne: LigneBulle
+    let etat: String
+    let largeurTexte: CGFloat
+    let largeurCarte: CGFloat
+    /// Rendu hors écran (ImageRenderer, audit) : ni matériau ni défilement (vues d'AppKit qu'il ne dessine pas).
+    var pourImage = false
 
-    /// Largeur adaptée au texte : étroite pour une phrase, plus large pour une longue réponse (moins de lignes).
-    static func largeur(_ texte: String) -> CGFloat {
-        switch texte.count {
-        case ..<160: return 380
-        case ..<600: return 440
-        default: return 520
+    private var icone: (String, Color) {
+        switch ligne.genre {
+        case .etat:
+            switch etat {
+            case "accord": return ("hand.raised.fill", Color(red: 1, green: 0.78, blue: 0.25))
+            case "ecoute": return ("waveform", Color(red: 0.25, green: 0.82, blue: 1))
+            default: return ("ellipsis", Color(red: 0.75, green: 0.6, blue: 1))
+            }
+        case .carte(.action): return ("cursorarrow.click.2", Color(red: 1, green: 0.62, blue: 0.35))
+        case .carte(.reponse): return ("sparkle", Color(red: 0.75, green: 0.6, blue: 1))
+        case .carte(.systeme): return ("info.circle.fill", Color(red: 1, green: 0.82, blue: 0.4))
         }
     }
 
-    /// Hauteur réelle du texte à cette largeur (même police que l'affichage), pour savoir s'il faut défiler.
-    static func hauteur(_ texte: String, taille: CGFloat, semigras: Bool, largeur: CGFloat) -> CGFloat {
-        var police = NSFont.systemFont(ofSize: taille, weight: semigras ? .semibold : .regular)
-        if let d = police.fontDescriptor.withDesign(.rounded), let p = NSFont(descriptor: d, size: taille) { police = p }
-        let r = (texte as NSString).boundingRect(with: NSSize(width: largeur, height: .greatestFiniteMagnitude),
-                                                 options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                                 attributes: [.font: police])
-        return ceil(r.height) + 4
+    private var police: Font {
+        let poids: Font.Weight = ligne.semigras ? .semibold : .regular
+        return Font.system(size: ligne.taille, weight: poids, design: .rounded)
     }
 
-    var body: some View {
-        let largeur = VueCarte.largeur(texte)
-        let defile = VueCarte.hauteur(texte, taille: taille, semigras: poids == .semibold, largeur: largeur) > hauteurMax
-        HStack(alignment: defile ? .top : .center, spacing: 10) {
-            icone.frame(width: 22, height: 22)
-            if defile {
-                // plus haut que 70 % de l'écran : tout le texte, qui défile, la fin visible
-                ScrollViewReader { lecteur in
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(texte)
-                                .font(.system(size: taille, weight: poids, design: .rounded))
-                                .foregroundColor(couleur)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(width: largeur, alignment: .leading)
-                                .textSelection(.enabled)
-                            Color.clear.frame(width: 1, height: 1).id("fin")
-                        }
-                    }
-                    .frame(width: largeur + 8, height: hauteurMax)
-                    .onAppear { DispatchQueue.main.async { lecteur.scrollTo("fin", anchor: .bottom) } }
-                    .onChange(of: texte) { _ in DispatchQueue.main.async { lecteur.scrollTo("fin", anchor: .bottom) } }
-                }
-            } else {
-                // pile la taille du texte : rien n'est coupé
-                Text(texte)
-                    .font(.system(size: taille, weight: poids, design: .rounded))
-                    .foregroundColor(couleur)
+    /// Le texte : à sa taille exacte, ou qui défile (début visible, fondu en bas, barre à part).
+    @ViewBuilder private var texte: some View {
+        let g = GabaritBulle.self
+        let bloc = ligne.bloc
+        if bloc.defile && !pourImage {
+            ScrollView(.vertical, showsIndicators: true) {
+                Text(ligne.texte)
+                    .font(police)
+                    .foregroundColor(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: largeur, alignment: .leading)
+                    .frame(width: largeurTexte, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.bottom, 16)                       // la dernière ligne remonte au-dessus du fondu
+                    .padding(.trailing, CGFloat(g.barre))       // la barre de défilement ne couvre jamais le texte
             }
-            if gardee {
-                Image(systemName: "pin.fill").font(.system(size: 9, weight: .semibold)).foregroundColor(.white.opacity(0.45))
+            .frame(width: largeurTexte + CGFloat(g.barre), height: CGFloat(bloc.hauteurTexte))
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                }
             }
+        } else if bloc.defile {
+            // rendu hors écran d'un texte qui défile : son début (ce que l'on voit à l'ouverture), coupé en bas
+            Text(ligne.texte)
+                .font(police)
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: largeurTexte, alignment: .topLeading)
+                .frame(height: CGFloat(bloc.hauteurTexte), alignment: .top)
+                .clipped()
+                .padding(.trailing, CGFloat(g.barre))
+        } else {
+            // pile la taille du texte (mesurée avec la même police, plus un jeu de 4 points) : rien n'est coupé
+            Text(ligne.texte)
+                .font(police)
+                .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: largeurTexte, alignment: .topLeading)
+                .frame(height: CGFloat(bloc.hauteurTexte), alignment: .center)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.35)))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-        )
-        .environment(\.colorScheme, .dark)
     }
-}
 
-struct IconeCarte: View {
-    let sorte: Sorte
-    var body: some View {
-        let nom: String
-        let teinte: Color
-        switch sorte {
-        case .toi: nom = "person.wave.2.fill"; teinte = .white.opacity(0.7)
-        case .action: nom = "cursorarrow.click.2"; teinte = Color(red: 1, green: 0.62, blue: 0.35)
-        case .reponse: nom = "sparkle"; teinte = Color(red: 0.75, green: 0.6, blue: 1)
-        case .systeme: nom = "info.circle.fill"; teinte = Color(red: 1, green: 0.82, blue: 0.4)
+    /// Le verre : l'ombre est portée par une forme pleine, sous le matériau : elle suit les coins arrondis.
+    @ViewBuilder private var fond: some View {
+        let forme = RoundedRectangle(cornerRadius: CGFloat(GabaritBulle.rayon), style: .continuous)
+        ZStack {
+            forme.fill(Color.black.opacity(0.30))
+                .shadow(color: .black.opacity(0.30), radius: CGFloat(GabaritBulle.ombre), x: 0, y: CGFloat(GabaritBulle.ombreY))
+            if pourImage {
+                forme.fill(Color(red: 0.16, green: 0.16, blue: 0.19).opacity(0.80))
+            } else {
+                forme.fill(.ultraThinMaterial)
+            }
+            forme.fill(Color.black.opacity(0.38))
+            forme.strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
         }
-        return Image(systemName: nom).font(.system(size: 13, weight: .semibold)).foregroundColor(teinte)
+    }
+
+    var body: some View {
+        let g = GabaritBulle.self
+        let hauteurLigne = Bulle.hauteurLigne(ligne.taille, semigras: ligne.semigras)
+        let hauteurIcone = max(CGFloat(g.icone), min(hauteurLigne + CGFloat(g.jeu), CGFloat(ligne.bloc.hauteurTexte)))
+        HStack(alignment: .top, spacing: CGFloat(g.espaceIcone)) {
+            Image(systemName: icone.0)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(icone.1)
+                .frame(width: CGFloat(g.icone), height: hauteurIcone)
+            texte
+            if ligne.epingle {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.45))
+                    .frame(width: CGFloat(g.epingle) - CGFloat(g.espaceIcone), height: hauteurIcone)
+            }
+        }
+        .padding(.horizontal, CGFloat(g.interieurH))
+        .padding(.vertical, CGFloat(g.interieurV))
+        .frame(width: largeurCarte, height: CGFloat(ligne.bloc.hauteur), alignment: .leading)
+        .background { fond }
+        .environment(\.colorScheme, .dark)
     }
 }
 
 struct VueBulle: View {
     @ObservedObject var e: EtatBulle
+    var pourImage = false
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if e.orbe && e.vivant.isEmpty {       // il t'écoute : l'orbe seule, sans un mot
+        let im = e.image
+        let d = im.disposition
+        let cote: HorizontalAlignment = im.aDroite ? .trailing : .leading
+        VStack(alignment: cote, spacing: CGFloat(GabaritBulle.espacement)) {
+            if d.orbe {            // il t'écoute ou travaille : l'orbe, seule, sans un mot
                 Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau)
-                    .scaleEffect(1.6)
-                    .frame(width: 40, height: 40)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-            if !e.vivant.isEmpty {
-                VueCarte(icone: Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau), texte: e.vivant,
-                         poids: .semibold, hauteurMax: e.hauteurCarte)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity))
-            }
-            ForEach(e.cartes) { c in
-                VueCarte(icone: IconeCarte(sorte: c.sorte), texte: c.texte,
-                         taille: c.sorte == .reponse ? 14 : 13,
-                         couleur: c.sorte == .toi ? .white.opacity(0.75) : .white,
-                         hauteurMax: e.hauteurCarte,
-                         gardee: e.gardee && (c.sorte == .reponse || c.sorte == .systeme))
-                    .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
-                                            removal: .opacity.combined(with: .scale(scale: 0.95))))
+            ForEach(im.lignes) { l in
+                VueCarte(ligne: l, etat: e.etat, largeurTexte: CGFloat(d.largeurTexte), largeurCarte: CGFloat(d.largeurCarte),
+                         pourImage: pourImage)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                                            removal: .opacity))
             }
         }
-        .padding(14)          // marge pour les ombres
-        .fixedSize(horizontal: true, vertical: true)
+        .padding(CGFloat(GabaritBulle.marge))          // marge pour les ombres : jamais rognées par la fenêtre
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: cote, vertical: .top))
         .onHover { dedans in e.survol = dedans }
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: e.cartes)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.vivant)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.orbe)
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: im)
     }
 }
 
@@ -220,13 +244,7 @@ final class HoteBulle: NSHostingView<VueBulle> {
     var auDoubleClic: (() -> Void)?
     var apresDeplacement: (() -> Void)?
     var auClic: (() -> Void)?
-    /// La vue SwiftUI a changé de taille (texte plus long, carte ajoutée ou retirée) : la fenêtre suit.
-    var auChangementDeTaille: (() -> Void)?
     private var depart = NSPoint.zero
-    override func invalidateIntrinsicContentSize() {
-        super.invalidateIntrinsicContentSize()
-        auChangementDeTaille?()
-    }
     private var bouge = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -247,17 +265,21 @@ final class HoteBulle: NSHostingView<VueBulle> {
 
 final class Bulle: NSObject {
     let e = EtatBulle()
+    /// Les cartes et l'état (logique testée sous Linux : PileBulle).
+    private(set) var pile = PileBulle()
     private var panneau: PanneauBulle!
     private var hote: HoteBulle!
     private var liseré: NSPanel?
     private var fondu: DispatchWorkItem?
+    private var reduction: DispatchWorkItem?
     private var minuterie: Timer?
-    private var derniere = ""
-    private var ajustementPrevu = false
     private var pleinEcranAvant = false
     private var tic = 0
     private var observateurs: [NSObjectProtocol] = []
+    private var ancrage: AncrageBulle?
     var niveauMicro: () -> CGFloat = { 0 }
+    /// Faux pour `Orso --rendu-ui` : place par défaut, jamais celle mémorisée (rendus reproductibles).
+    var memoriserPlace = true
 
     /// Ce que montre la bulle, lu par le moteur (fil quelconque) : protégé par un verrou.
     private let verrou = NSLock()
@@ -265,44 +287,55 @@ final class Bulle: NSObject {
     var resume: BulleAffichee { verrou.withLock { _resume } }
 
     private func publier() {
-        let r = BulleAffichee(textes: e.cartes.map { ($0.sorte == .toi ? "ta phrase : " : "") + $0.texte },
-                              depuis: e.cartes.map(\.depuis).min(), gardee: e.gardee)
+        let r = pile.resume
         verrou.withLock { _resume = r }
     }
 
+    /// Le panneau de la bulle (audit visuel).
+    var fenetre: NSWindow? { panneau }
+
     func demarrer() {
         hote = HoteBulle(rootView: VueBulle(e: e))
+        hote.sizingOptions = []          // la taille de la fenêtre est la nôtre (calculée), jamais imposée par SwiftUI
         panneau = PanneauBulle(contentRect: NSRect(x: 0, y: 0, width: 200, height: 60),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panneau.isOpaque = false
         panneau.backgroundColor = .clear
-        panneau.hasShadow = false
+        panneau.hasShadow = false        // aucune ombre de fenêtre (rectangulaire) : seules les formes ont la leur
         panneau.level = .statusBar
         panneau.sharingType = .none
         panneau.hidesOnDeactivate = false
+        panneau.animationBehavior = .none
+        panneau.identifier = NSUserInterfaceItemIdentifier("orso.bulle")
         panneau.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         panneau.contentView = hote
+        hote.wantsLayer = true
+        hote.layer?.backgroundColor = NSColor.clear.cgColor
         hote.auDoubleClic = { [weak self] in
-            UserDefaults.standard.removeObject(forKey: "bulle.position")
-            self?.ajuster(replacer: true)
+            UserDefaults.standard.removeObject(forKey: "bulle.ancrage")
+            UserDefaults.standard.removeObject(forKey: "bulle.position")      // ancienne clé (avant la 0.92)
+            self?.ancrage = nil
+            self?.ajuster()
         }
         hote.apresDeplacement = { [weak self] in self?.deplacee() }
         hote.auClic = { [weak self] in
             guard let s = self else { return }
-            let reponses = s.e.cartes.contains { $0.sorte == .reponse || $0.sorte == .systeme }
-            if reponses && !s.e.gardee {
-                s.e.gardee = true            // premier clic : la réponse reste affichée
-                s.publier()
+            if s.pile.aDesReponses && !s.pile.gardee {
+                s.pile.gardee = true         // premier clic : la réponse reste affichée
+                s.ajuster()
             } else {
                 s.cacher()                   // second clic (ou rien à garder) : fermée
             }
         }
-        hote.auChangementDeTaille = { [weak self] in self?.ajusterBientot() }
+        MainActor.assumeIsolated {
+            // rendu de secours pour les captures d'audit (si macOS refuse de composer la fenêtre)
+            CaptureOrso.rendeurs["orso.bulle"] = { [weak self] k in self?.imageVue(echelle: k) }
+        }
         minuterie = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let s = self, s.panneau.isVisible else { return }
             s.tic += 1
             if s.tic % 10 == 0 { s.surveillerPleinEcran() }         // deux fois par seconde
-            guard s.e.orbe || !s.e.vivant.isEmpty else { return }
+            guard s.pile.orbe else { return }
             let n = min(1, s.niveauMicro() * 3)
             if abs(n - s.e.niveau) > 0.02 { s.e.niveau = n }
         }
@@ -317,10 +350,8 @@ final class Bulle: NSObject {
 
     /// « Cache la bulle », second clic, passage en plein écran : les cartes s'effacent tout de suite, en fondu.
     func cacher() {
-        e.cartes.removeAll()
-        e.gardee = false
+        pile.viderCartes()
         e.survol = false
-        derniere = ""
         ajuster(delai: 0)
     }
 
@@ -328,7 +359,7 @@ final class Bulle: NSObject {
     private func surveillerPleinEcran() {
         let plein = Bulle.pleinEcranDevant()
         defer { pleinEcranAvant = plein }
-        if plein && !pleinEcranAvant && !e.cartes.isEmpty { cacher() }
+        if plein && !pleinEcranAvant && !pile.cartes.isEmpty { cacher() }
     }
 
     /// L'appli au premier plan (pas Orso) a une fenêtre de la taille exacte d'un écran : plein écran (vidéo, jeu, appli).
@@ -359,116 +390,128 @@ final class Bulle: NSObject {
 
     // MARK: messages du moteur
 
-    /// Même nettoyage que le moteur (il reconnaît ainsi les réponses de chaque cerveau dans `resume`).
-    private static func propre(_ t: String) -> String { BulleAffichee.propre(t) }
-
     func recevoir(_ m: [String: Any]) {
-        if let etat = m["etat"] as? String {
-            let nouvel = teintes[etat] != nil ? etat : "repos"
-            let texte = Bulle.propre((m["texte"] as? String) ?? "")
-            let sorte = (m["sorte"] as? String) ?? ""
-            e.etat = nouvel
-            switch nouvel {
-            case "repos":
-                e.vivant = ""
-                e.orbe = false
-            case "ecoute":
-                // il t'écoute : l'orbe seule (pas de « J'écoute » écrit)
-                e.vivant = ""
-                e.orbe = true
-            case "reflechit":
-                // ta phrase devient une carte à part ; l'orbe (violette) montre qu'il travaille
-                e.orbe = true
-                if sorte == "toi" && !texte.isEmpty { ajouter(.toi, texte) }
-                e.vivant = sorte == "pense" && !texte.isEmpty ? texte : ""
-            case "agit":
-                e.orbe = true
-                e.vivant = ""
-                if !texte.isEmpty { ajouter(.action, texte) }
-            case "accord":
-                e.orbe = true
-                e.vivant = texte.isEmpty ? "J'attends ton feu vert" : texte
-            default:
-                break
-            }
-            montrerLiseré(nouvel == "agit" || nouvel == "reflechit" || nouvel == "accord")
-        }
-        if let texte = m["bulle"] as? String {
-            let t = Bulle.propre(texte)
-            let qui = (m["qui"] as? String) ?? "claude"
-            if !t.isEmpty { ajouter(qui == "systeme" ? .systeme : qui == "toi" ? .toi : .reponse, t) }
-        }
+        let videAvant = pile.cartes.isEmpty
+        let nouvelles = pile.recevoir(m)
+        if !nouvelles.isEmpty && videAvant { pleinEcranAvant = Bulle.pleinEcranDevant() }   // réponse demandée en plein écran : montrée
+        e.etat = pile.etat
+        for c in nouvelles { expirer(c, dans: PileBulle.duree(c)) }
+        if m["etat"] is String { montrerLiseré(["agit", "reflechit", "accord"].contains(pile.etat)) }
         ajuster()
     }
 
-    /// Une carte par information : ta phrase (brève), ce qu'il fait (une seule carte, mise à jour sur place),
-    /// sa réponse (en entier, effacée seule après un temps proportionnel à sa longueur, sauf si un clic la garde).
-    private func ajouter(_ sorte: Sorte, _ texte: String) {
-        guard texte != derniere else { return }         // pas deux fois la même carte d'affilée
-        derniere = texte
-        if sorte == .toi {                              // nouvelle demande : on range
-            e.cartes.removeAll { $0.sorte == .reponse || $0.sorte == .systeme }
-            e.gardee = false
-        }
-        if sorte == .action { e.cartes.removeAll { $0.sorte == .action } }                       // action remplacée sur place
-        if e.cartes.isEmpty { pleinEcranAvant = Bulle.pleinEcranDevant() }   // réponse demandée en plein écran : montrée
-        let c = Carte(sorte: sorte, texte: texte)
-        e.cartes.append(c)
-        if e.cartes.count > 3 { e.cartes.removeFirst(e.cartes.count - 3) }
-        let duree: Double
-        switch sorte {
-        case .toi: duree = 4
-        case .action: duree = 6
-        case .systeme, .reponse: duree = BulleAffichee.duree(caracteres: texte.count)    // 4 s + 60 ms/caractère, 45 s au plus
-        }
-        expirer(c, dans: duree)
-    }
-
-    private func expirer(_ c: Carte, dans duree: Double) {
+    /// Effacement seul : une réponse qui défile, gardée par un clic ou sous la souris reste.
+    private func expirer(_ c: CarteBulle, dans duree: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + duree) { [weak self] in
-            guard let s = self, s.e.cartes.contains(where: { $0.id == c.id }) else { return }
+            guard let s = self, s.pile.cartes.contains(where: { $0.id == c.id }) else { return }
             if c.sorte == .reponse || c.sorte == .systeme {
-                if s.e.gardee { return }                                    // gardée par un clic : reste jusqu'au second
+                if s.pile.gardee { return }                                 // gardée par un clic : reste jusqu'au second
                 // elle défile (plus longue que sa carte) : pas d'effacement automatique tant que c'est le cas
-                if BulleAffichee.duree(caracteres: c.texte.count, defile: s.e.defile(c)) == nil { return s.expirer(c, dans: 3) }
+                if BulleAffichee.duree(caracteres: c.texte.count, defile: s.defile(c)) == nil { return s.expirer(c, dans: 3) }
                 // on la lit, souris dessus : un peu plus (2 min au plus, au cas où la sortie de la souris n'arrive jamais)
                 if s.e.survol && Date().timeIntervalSince(c.depuis) < 120 { return s.expirer(c, dans: 3) }
             }
-            s.e.cartes.removeAll { $0.id == c.id }
-            if s.derniere == c.texte { s.derniere = "" }
+            s.pile.retirer(c.id)
             s.ajuster()
         }
     }
 
-    // MARK: taille et place
-
-    /// La vue a changé de taille : la fenêtre suit, une fois par tour de boucle (plusieurs changements regroupés).
-    private func ajusterBientot() {
-        guard !ajustementPrevu else { return }
-        ajustementPrevu = true
-        DispatchQueue.main.async { [weak self] in
-            guard let s = self else { return }
-            s.ajustementPrevu = false
-            if s.e.visible { s.ajuster() }
-        }
+    private func defile(_ c: CarteBulle) -> Bool {
+        e.image.lignes.first(where: { $0.id == c.id.uuidString })?.bloc.defile ?? false
     }
 
-    /// La fenêtre prend la taille de la pile ; son coin haut-gauche reste où tu l'as mis.
+    // MARK: mesures (mêmes polices que le dessin)
+
+    /// Police arrondie de la bulle, la même que `.system(size:weight:design: .rounded)` de SwiftUI.
+    static func police(_ taille: CGFloat, semigras: Bool) -> NSFont {
+        let p = NSFont.systemFont(ofSize: taille, weight: semigras ? .semibold : .regular)
+        if let d = p.fontDescriptor.withDesign(.rounded), let r = NSFont(descriptor: d, size: taille) { return r }
+        return p
+    }
+
+    static func hauteurLigne(_ taille: CGFloat, semigras: Bool) -> CGFloat {
+        let p = police(taille, semigras: semigras)
+        return ceil(p.ascender - p.descender + p.leading)
+    }
+
+    /// Hauteur du texte à cette largeur et largeur sur une seule ligne (plus le jeu de GabaritBulle).
+    static func mesurer(_ texte: String, taille: CGFloat, semigras: Bool, largeur: CGFloat) -> GabaritBulle.Mesure {
+        let attrs: [NSAttributedString.Key: Any] = [.font: police(taille, semigras: semigras)]
+        let s = texte as NSString
+        let r = s.boundingRect(with: NSSize(width: largeur, height: .greatestFiniteMagnitude),
+                               options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+        let ligne = s.size(withAttributes: attrs)
+        return GabaritBulle.Mesure(hauteur: Double(ceil(r.height)) + GabaritBulle.jeu,
+                                   largeurLigne: Double(ceil(ligne.width)) + GabaritBulle.jeu)
+    }
+
+    // MARK: taille et place
+
+    private func ecranCourant() -> NSScreen? {
+        if let a = ancrage {
+            let p = NSPoint(x: a.aDroite ? a.x - 1 : a.x + 1, y: a.haut - 1)
+            if let s = NSScreen.screens.first(where: { NSInsetRect($0.frame, -12, -12).contains(p) }) { return s }
+        }
+        return NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func ancrageCourant() -> AncrageBulle {
+        if let a = ancrage { return a }
+        if memoriserPlace, let t = UserDefaults.standard.array(forKey: "bulle.ancrage") as? [Double],
+           let a = AncrageBulle.depuis(tableau: t) {
+            ancrage = a
+            return a
+        }
+        let v = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
+        return AncrageBulle.parDefaut(maxX: Double(v.maxX), maxY: Double(v.maxY))     // en haut à droite, comme les notifications
+    }
+
+    /// Recalcule d'un bloc ce que la vue dessine (lignes, tailles, coin) : la fenêtre prendra exactement cette taille.
+    private func recomposer() {
+        let visible = ecranCourant()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let hMax = GabaritBulle.hauteurTexteMax(ecran: Double(visible.height))
+        var brutes: [(id: String, genre: LigneBulle.Genre, texte: String)] = []
+        if !pile.vivant.isEmpty { brutes.append((id: "etat", genre: .etat, texte: pile.vivant)) }
+        for c in pile.cartes { brutes.append((id: c.id.uuidString, genre: .carte(c.sorte), texte: c.texte)) }
+        let largeur = brutes.map { GabaritBulle.largeurTexte(caracteres: $0.texte.count) }.max() ?? 0
+        let mesures = brutes.map { b in
+            Bulle.mesurer(b.texte, taille: LigneBulle.taille(b.genre), semigras: b.genre == .etat, largeur: CGFloat(largeur))
+        }
+        let epingle = pile.gardee && pile.aDesReponses
+        let d = GabaritBulle.disposer(mesures, largeurTexte: largeur, orbe: pile.orbe, hauteurMax: hMax, epingle: epingle)
+        var lignes: [LigneBulle] = []
+        for (b, bloc) in zip(brutes, d.blocs) {
+            let reponse = b.genre == .carte(.reponse) || b.genre == .carte(.systeme)
+            lignes.append(LigneBulle(id: b.id, genre: b.genre, texte: b.texte, bloc: bloc, epingle: epingle && reponse))
+        }
+        let nouvelle = ImageBulle(lignes: lignes, disposition: d, aDroite: ancrageCourant().aDroite)
+        if nouvelle != e.image { e.image = nouvelle }
+    }
+
+    /// Cadre de la fenêtre pour la pile calculée : le coin d'ancrage ne bouge pas.
+    private func cadreCible() -> NSRect {
+        let d = e.image.disposition
+        let v = ecranCourant()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let c = ancrageCourant().cadre(d.largeur, d.hauteur, ecran: (x: Double(v.minX), y: Double(v.minY), l: Double(v.width), h: Double(v.height)))
+        return NSRect(x: c.x, y: c.y, width: c.l, height: c.h).integral
+    }
+
+    /// La fenêtre prend la taille de la pile, calculée en même temps que le dessin (jamais en retard d'un tour).
+    /// Elle grandit tout de suite et ne rétrécit qu'après l'animation : le contenu n'en déborde jamais.
     /// `delai` : attente avant le fondu quand plus rien n'est affiché (0 : tout de suite).
-    private func ajuster(replacer: Bool = false, delai: Double = 0.6) {
+    private func ajuster(delai: Double = 0.6) {
         fondu?.cancel()
         publier()
-        let ecranVisible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        let hMax = max(160, (ecranVisible.height * 0.70).rounded(.down) - 46)       // 70 % de l'écran, moins marges et padding
-        if abs(e.hauteurMax - hMax) > 1 { e.hauteurMax = hMax }
-        if !e.visible {
+        recomposer()
+        guard pile.visible else {
+            reduction?.cancel()
             let t = DispatchWorkItem { [weak self] in
-                guard let s = self, !s.e.visible else { return }
+                guard let s = self, !s.pile.visible else { return }
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.3
                     s.panneau.animator().alphaValue = 0
                 }, completionHandler: {
-                    if !s.e.visible { s.panneau.orderOut(nil); s.e.survol = false }
+                    if !s.pile.visible { s.panneau.orderOut(nil); s.e.survol = false }
                     s.panneau.alphaValue = 1
                 })
             }
@@ -476,39 +519,103 @@ final class Bulle: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + delai, execute: t)
             return
         }
-        // après la mise à jour de SwiftUI (sinon fittingSize donne encore l'ancienne taille et le texte est coupé) ;
-        // le changement de taille qui suit est rattrapé par `auChangementDeTaille`
-        DispatchQueue.main.async { [self] in
-            guard e.visible else { return }
-            hote.layoutSubtreeIfNeeded()
-            let taille = hote.fittingSize
-            let ecran = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-            let haut: NSPoint
-            if !replacer, panneau.isVisible {
-                haut = NSPoint(x: panneau.frame.minX, y: panneau.frame.maxY)
-            } else if let p = UserDefaults.standard.array(forKey: "bulle.position") as? [Double], p.count == 2 {
-                haut = NSPoint(x: p[0], y: p[1])
-            } else {
-                haut = NSPoint(x: ecran.maxX - taille.width - 8, y: ecran.maxY - 4)     // en haut à droite, comme les notifications
-            }
-            let h = min(taille.height, ecran.height)
-            var cadre = NSRect(x: haut.x, y: haut.y - h, width: min(taille.width, ecran.width), height: h)
-            cadre.origin.x = min(max(cadre.minX, ecran.minX), ecran.maxX - cadre.width)
-            cadre.origin.y = min(max(cadre.minY, ecran.minY), ecran.maxY - cadre.height)
-            if panneau.frame.integral != cadre.integral { panneau.setFrame(cadre, display: true) }
-            if !panneau.isVisible {
-                panneau.alphaValue = 0
-                panneau.orderFrontRegardless()
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.22
-                    panneau.animator().alphaValue = 1
+        let cible = cadreCible()
+        if panneau.isVisible && panneau.alphaValue > 0 {
+            let tout = panneau.frame.union(cible).integral
+            if panneau.frame.integral != tout { panneau.setFrame(tout, display: true) }
+            reduction?.cancel()
+            if tout != cible {
+                let t = DispatchWorkItem { [weak self] in
+                    guard let s = self, s.pile.visible else { return }
+                    let c = s.cadreCible()
+                    if s.panneau.frame.integral != c { s.panneau.setFrame(c, display: true) }
                 }
+                reduction = t
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: t)
+            }
+        } else {
+            reduction?.cancel()
+            panneau.setFrame(cible, display: true)
+            panneau.alphaValue = 0
+            panneau.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                panneau.animator().alphaValue = 1
             }
         }
     }
 
+    /// Posée à la main : elle tient désormais par le coin le plus proche du bord (droit ou gauche).
     private func deplacee() {
-        UserDefaults.standard.set([Double(panneau.frame.minX), Double(panneau.frame.maxY)], forKey: "bulle.position")
+        let f = panneau.frame
+        let v = (NSScreen.screens.first(where: { $0.frame.intersects(f) }) ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? f
+        let a = AncrageBulle.depuis(cadre: Double(f.minX), Double(f.minY), Double(f.width), Double(f.height),
+                                    ecranMinX: Double(v.minX), ecranMaxX: Double(v.maxX))
+        ancrage = a
+        if memoriserPlace { UserDefaults.standard.set(a.tableau, forKey: "bulle.ancrage") }
+        recomposer()
+    }
+
+    // MARK: audit visuel
+
+    /// La pile dessinée hors écran par SwiftUI (ImageRenderer), à la taille de la fenêtre, fond transparent.
+    @MainActor func imageVue(echelle: CGFloat) -> CGImage? {
+        guard let p = panneau, p.frame.width > 1, p.frame.height > 1 else { return nil }
+        let vue = VueBulle(e: e, pourImage: true).frame(width: p.frame.width, height: p.frame.height)
+        let r = ImageRenderer(content: vue)
+        r.scale = echelle
+        return r.cgImage
+    }
+
+    /// Pour `Orso --rendu-ui` : niveau de voix fixé, et place par défaut.
+    func reglerPourRendu(niveau: CGFloat) {
+        niveauMicro = { niveau / 3 }
+        e.niveau = niveau
+    }
+
+    /// Hauteur que SwiftUI donne vraiment à ce texte à cette largeur (même police que la carte).
+    @MainActor static func hauteurSwiftUI(_ texte: String, taille: CGFloat, semigras: Bool, largeur: CGFloat) -> CGFloat {
+        let poids: Font.Weight = semigras ? .semibold : .regular
+        let vue = Text(texte)
+            .font(Font.system(size: taille, weight: poids, design: .rounded))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: largeur, alignment: .leading)
+        return NSHostingView(rootView: vue).fittingSize.height
+    }
+
+    /// Ce qui est dessiné, pour etats.json (Orso --rendu-ui) : tailles calculées et réelles, texte coupé ou non.
+    @MainActor func etatRendu() -> [String: Any] {
+        let d = e.image.disposition
+        let f = panneau?.frame ?? .zero
+        var lignes: [[String: Any]] = []
+        var tronque = false
+        for l in e.image.lignes {
+            let mesure = Bulle.mesurer(l.texte, taille: l.taille, semigras: l.semigras, largeur: CGFloat(d.largeurTexte))
+            let reelle = Bulle.hauteurSwiftUI(l.texte, taille: l.taille, semigras: l.semigras, largeur: CGFloat(d.largeurTexte))
+            let genre: String
+            switch l.genre {
+            case .etat: genre = "etat"
+            case .carte(let s): genre = s.rawValue
+            }
+            // tronqué = une partie du texte n'est ni visible ni atteignable (sans défilement, plus haut que sa place)
+            let coupe = !l.bloc.defile && Double(reelle) > l.bloc.hauteurTexte + 0.5
+            tronque = tronque || coupe
+            lignes.append([
+                "sorte": genre, "caracteres": l.texte.count, "debut": String(l.texte.prefix(40)),
+                "hauteur_carte": l.bloc.hauteur, "hauteur_texte_visible": l.bloc.hauteurTexte,
+                "hauteur_texte_mesuree": mesure.hauteur, "hauteur_texte_swiftui": Double(reelle),
+                "defile": l.bloc.defile, "tronque": coupe,
+            ])
+        }
+        // la fenêtre est plus petite que la pile calculée : quelque chose serait rogné
+        let petite = f.width + 0.5 < CGFloat(d.largeur) || f.height + 0.5 < CGFloat(d.hauteur)
+        return [
+            "fenetre": ["x": Double(f.minX), "y": Double(f.minY), "l": Double(f.width), "h": Double(f.height)],
+            "calcule": ["l": d.largeur, "h": d.hauteur],
+            "fenetre_trop_petite": petite, "texte_tronque": tronque,
+            "orbe": d.orbe, "a_droite": e.image.aDroite, "largeur_carte": d.largeurCarte, "largeur_texte": d.largeurTexte,
+            "cartes": lignes, "visible": pile.visible, "etat": pile.etat,
+        ]
     }
 
     // MARK: liseré autour de l'écran quand Orso a la main
@@ -516,10 +623,11 @@ final class Bulle: NSObject {
     private func montrerLiseré(_ oui: Bool) {
         guard oui else { liseré?.orderOut(nil); return }
         if liseré == nil {
-            let ecran = (NSScreen.main ?? NSScreen.screens[0]).frame
+            let ecran = (NSScreen.main ?? NSScreen.screens.first)?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             let p = NSPanel(contentRect: ecran, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             p.isOpaque = false
             p.backgroundColor = .clear
+            p.hasShadow = false
             p.ignoresMouseEvents = true
             p.level = .statusBar
             p.sharingType = .none
