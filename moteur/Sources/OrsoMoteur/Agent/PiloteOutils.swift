@@ -52,6 +52,8 @@ extension Pilote {
             dernierOutilEchoue = false
             var r = try await outil(nom, a)
             if nom != "ignorer" { actionsFaites += 1 }          // une réponse vide après un outil n'est pas « pas pour moi »
+            if OUTILS_ACTION.contains(nom) { attentesVides = 0 }  // une action entre deux attentes : elles ne sont plus « de suite »
+            if rapideActif && !(tourAnticipation && !enTour) { noterGesteRapide(nom, a, r) }
             if case .texte(let t)? = r.first, t.hasPrefix("BLOQUÉ") { irritants.noter("bloque", "\(nom) : \(t)") }
             // ses suites préparées avant d'attendre : redonnées avec le résultat, pour enchaîner sans tout réanalyser
             if Pilote.OUTILS_PREVU.contains(nom), let p = texteDe(a["prevu"])?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
@@ -77,9 +79,14 @@ extension Pilote {
         let enPreparation = tourAnticipation && !enTour
         guard actif || enPreparation else { throw ErreurOutil("aucune tâche en cours") }
         if enPreparation {
-            guard anticipant else { throw ErreurOutil("Préparation annulée : l'utilisateur parle. Termine maintenant, sans rien faire.") }
+            guard anticipant else { throw ErreurOutil("Préparation annulée (l'utilisateur parle ou a changé d'appli). Termine maintenant, sans rien faire.") }
             guard Pilote.OUTILS_PREPARATION.contains(nom) else {
-                throw ErreurOutil("Non exécuté : préparation en silence, lecture seule (regarder, voir, zoomer, boutons, chercher). Termine maintenant.")
+                throw ErreurOutil("Non exécuté : préparation en silence, lecture seule de la fenêtre de la tâche (regarder, boutons). Termine maintenant.")
+            }
+            // seulement la fenêtre de l'appli de la tâche qui vient de finir : l'appli a changé, la préparation s'arrête
+            guard memeAppli(await systeme.appliDevant()) else {
+                await abandonnerAnticipation("l'appli au premier plan a changé")
+                throw ErreurOutil("Préparation annulée : l'appli au premier plan a changé. Termine maintenant, sans rien faire.")
             }
             outilsPreparation += 1
             guard outilsPreparation <= Pilote.MAX_OUTILS_PREPARATION else { throw ErreurOutil("Assez préparé : termine maintenant en 3 lignes.") }
@@ -145,7 +152,13 @@ extension Pilote {
             let ok = await demander(String((texteDe(a["action"]) ?? "").prefix(1000)))
             return [.texte(ok ? "Accord donné." : "Refusé. Ne le fais pas, ni par un autre moyen.")]
         case "ignorer":
-            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : rien ne s'affiche ni ne se dit
+            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : rien ne s'affiche ni ne se dit. Seulement
+            // pour une phrase entendue sans le nom d'Orso, avant toute action, hors d'une tâche en cours ; jamais un texte tapé
+            guard peutIgnorer else {
+                let pourquoi = !phraseIgnorable ? "cette phrase t'est adressée (écrite au clavier, ou dite avec ton nom)"
+                    : actionsFaites > 0 ? "tu as déjà agi dans cette tâche" : "l'utilisateur t'a parlé pendant la tâche"
+                return [.texte("Non : \(pourquoi). Réponds-lui normalement, en une phrase courte.")]
+            }
             ignoree = true
             return [.texte("Compris : rien ne sera affiché ni dit. Termine maintenant, sans aucun texte.")]
         case "ecrire_fichier":
@@ -161,6 +174,13 @@ extension Pilote {
             // sur le comportement d'Orso (rien de sensible) ; sinon (fait personnel, méthode du cerveau, texte lu à
             // l'écran) elle attend sa validation dans Mémoire. La bulle montre toujours le texte retenu.
             let direct = Memoire.appliqueeDirectement(t, paroles: paroles)
+            // « réponds plus court » sans « toujours », « à chaque fois », « désormais »… : pour cette demande seulement,
+            // jamais une préférence permanente (même reprise par le cerveau)
+            let consignes = paroles.compactMap { ConsigneUtilisateur.detecter($0) }
+            if direct, texteDe(a["sorte"]) != "methode", !consignes.isEmpty, consignes.allSatisfy({ !$0.durable }) {
+                return [.texte("Pas retenu : il l'a dit pour cette demande seulement (sans « toujours », « à chaque fois », « désormais »…). "
+                               + "Applique-le maintenant, sans le garder ni en reparler.")]
+            }
             let note: Memoire.Note
             do {
                 note = try memoire.ajouter(t, sorte: texteDe(a["sorte"]) == "methode" ? "methode" : "preference", valide: direct, auto: direct)
@@ -692,10 +712,13 @@ extension Pilote {
                 .standardizedFileURL.resolvingSymlinksInPath()
             let m = maison.standardizedFileURL.resolvingSymlinksInPath().path
             let relatif = chemin.path.hasPrefix(m + "/") ? String(chemin.path.dropFirst(m.count + 1)) : nil
-            let interdit = [".command", ".sh", ".app", ".pkg", ".terminal", ".webloc", ".mobileconfig", ".tool", ".scpt", ".workflow"]
-            guard let r = relatif, FileManager.default.fileExists(atPath: chemin.path),
-                  !r.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
-                  !interdit.contains("." + chemin.pathExtension.lowercased()) else {
+            // un document s'ouvre ; ce que le Mac exécuterait en l'ouvrant (script, appli, installeur, programme sans extension), non
+            var estDossier: ObjCBool = false
+            let existe = FileManager.default.fileExists(atPath: chemin.path, isDirectory: &estDossier)
+            let ext = chemin.pathExtension.lowercased()
+            let executable = Terminal.EXTENSIONS_EXECUTABLES.contains(ext)
+                || (ext.isEmpty && !estDossier.boolValue && FileManager.default.isExecutableFile(atPath: chemin.path))
+            guard let r = relatif, existe, !executable, !r.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else {
                 throw ErreurOutil("chemin refusé : seulement un document ou un dossier existant de ton dossier personnel")
             }
             quoi = chemin.path
@@ -760,7 +783,27 @@ extension Pilote {
         // écrire, copier ou modifier des fichiers DANS le dossier des projets ne demande rien ; le reste, comme avant
         let racine = projets.standardizedFileURL.path
         let dansProjets = dossierTravail.standardizedFileURL.path == racine || dossierTravail.standardizedFileURL.path.hasPrefix(racine + "/")
-        let risque = Terminal.risque(commande, projets: dansProjets ? racine : nil)
+        let resteDansProjets = dansProjets && Terminal.resteDans(commande, racine)
+        let toutes = Terminal.risques(commande)
+        var raisons = toutes
+        if resteDansProjets { raisons.removeAll { Terminal.LEGERS.contains($0) } }
+        // du code lancé (script écrit par Orso, interpréteur, programme du projet) : sans accord seulement si l'utilisateur
+        // a demandé lui-même du code dans cette tâche ET dans le bac à sable ; sinon l'accord, en nommant le fichier
+        // une commande qui a besoin d'Internet (installer, télécharger, publier) échouerait dans le bac : l'accord, hors du bac
+        let horsBacDemande = boolDe(a["hors_bac_a_sable"]) || toutes.contains { Terminal.RAISONS_RESEAU.contains($0) }
+        let lance = Terminal.lancement(commande)
+        var enveloppee: String?
+        if let l = lance {
+            raisons.removeAll { $0 == Terminal.RAISON_EXECUTABLE }
+            let direct = demandeDeCodeDirecte()
+            let bac = bacDisponible()
+            if l.horsBac == nil, !horsBacDemande, resteDansProjets, direct, let b = bac {
+                enveloppee = b.envelopper(commande, ecrituresDuBac(), lecturesInterditesDuBac())
+            }
+            if enveloppee == nil {
+                raisons.insert(raisonLancement(l, direct: direct, horsBac: horsBacDemande, bac: bac != nil, dansProjets: resteDansProjets), at: 0)
+            }
+        }
         let delai = min(max(nombreDe(a["delai"]) ?? Terminal.DELAI_DEFAUT, 1), Terminal.DELAI_MAX)
         // la sortie partira vers le cerveau de la conversation : décidé AVANT de lancer quoi que ce soit (D2)
         if let f = session?.fournisseurDistant,
@@ -768,19 +811,87 @@ extension Pilote {
             return [.texte("BLOQUÉ PAR LA CONFIDENTIALITÉ : la sortie du terminal ne peut pas être envoyée à \(nomFournisseur(f)). "
                            + "Dis-le en une phrase et arrête-toi.")]
         }
-        if modeAnalyse, Terminal.risque(commande) != nil { throw ErreurOutil(MODE_ANALYSE) }
-        if let raison = risque,
-           !(await demander("lancer dans le terminal « \(commande.prefix(200)) » (\(raison))")) {
+        if modeAnalyse, Terminal.risque(commande) != nil || (lance != nil && enveloppee == nil) { throw ErreurOutil(MODE_ANALYSE) }
+        if !raisons.isEmpty,
+           !(await demander("lancer dans le terminal « \(commande.prefix(200)) » (\(raisons.prefix(2).joined(separator: " ; ")))")) {
             throw ErreurOutil("Refusé par l'utilisateur : ne lance pas cette commande, ni une autre qui ferait la même chose.")
         }
         try await sortieControlee("lancer cette commande", commande)
         try verifier()
         rejouable = false
-        dire(.action, "terminal : \(commande.prefix(80))")
-        let r = try await executeur.executer(commande, dossier: dossierTravail, delai: delai)
+        dire(.action, "terminal" + (enveloppee != nil ? " (bac à sable)" : "") + " : \(commande.prefix(80))")
+        let r = try await executeur.executer(enveloppee ?? commande, dossier: dossierTravail, delai: delai)
         let sortie = Terminal.preparerSortie(r.sortie)
-        return [.texte("Code de sortie \(r.code)" + (r.depasse ? " (arrêtée : plus de \(Int(delai)) s)" : "") + "\n"
-                       + (sortie.isEmpty ? "(aucune sortie)" : sortie))]
+        var texte = "Code de sortie \(r.code)" + (r.depasse ? " (arrêtée : plus de \(Int(delai)) s)" : "") + "\n"
+            + (sortie.isEmpty ? "(aucune sortie)" : sortie)
+        if enveloppee != nil, r.code != 0 {
+            texte += "\n(Lancé dans le bac à sable d'Orso : pas d'Internet, écriture seulement dans ~/Orso-projets et le dossier temporaire, "
+                + "ni AppleScript, ni presse-papiers, ni fenêtres. S'il lui faut vraiment Internet, une fenêtre ou écrire ailleurs, relance avec "
+                + "`hors_bac_a_sable: true` : Orso demandera l'accord de l'utilisateur.)"
+        }
+        return [.texte(texte)]
+    }
+
+    /// Les mots de l'utilisateur dans cette tâche (pas un texte lu à l'écran) demandent du code : écrire, lancer, tester,
+    /// corriger un script ou un programme. Une suite courte (« vas-y ») reprend sa phrase d'avant.
+    func demandeDeCodeDirecte() -> Bool {
+        if paroles.contains(where: { Pilote.DEMANDE_CODE.trouve(simplifier($0)) }) { return true }
+        guard let c = paroles.first, SUITE_COURTE.entier(simplifier(c)) else { return false }
+        let siennes = histoire.filter { $0.qui == Qui.toi.rawValue }.map(\.texte)
+        return siennes.dropLast().last.map { Pilote.DEMANDE_CODE.trouve(simplifier($0)) } ?? false
+    }
+
+    static let DEMANDE_CODE = Motif(#"\b(?:code|coder|codes|codee?s?|script|scripts|programme|programmes|programmer|programmation|developpe|developper|"#
+        + #"algorithme|python[0-9.]*|javascript|typescript|node(?:js)?|swift|ruby|perl|php|bash|zsh|shell|html|css|page web|site web|"#
+        + #"appli web|application web|compile|compiler|execute|executer|executes|lance-le|lance-la|lance-les|relance|relance-le|relance-la|"#
+        + #"relance-les|teste-le|teste-la|teste le (?:code|script|programme)|debug|debugge|debogue|deboguer|"#
+        + #"corrige (?:le|mon|ce) (?:code|script|programme|bug)|makefile|terminal)\b|\.(?:py|js|ts|sh|rb|pl|swift|html|php|lua|go|rs|c|cpp)\b"#)
+
+    /// Le bac à sable de ce Mac (essayé une fois), ou celui réglé par `reglerBacASable`.
+    func bacDisponible() -> BacASable? {
+        if !bacRegle { bacChoisi = BacASable.duMac(); bacRegle = true }
+        return bacChoisi
+    }
+
+    /// Où un programme du bac à sable peut écrire : ~/Orso-projets et les dossiers temporaires (chemins réels).
+    func ecrituresDuBac() -> [String] {
+        var r = [cheminReel(dossierProjets().path)]
+        let tmp = cheminReel(ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory())
+        var t = tmp.hasSuffix("/") ? String(tmp.dropLast()) : tmp
+        if t.hasSuffix("/T") { t = String(t.dropLast(2)) }          // /var/folders/…/T : ses voisins C (caches) et 0 aussi
+        r.append(t)
+        for d in ["/private/tmp", "/private/var/tmp"] { r.append(d) }
+        var vus = Set<String>()
+        return r.filter { !$0.isEmpty && $0 != "/" && vus.insert($0).inserted }
+    }
+
+    /// Ce qu'un programme du bac à sable ne peut pas lire : clés, trousseau, données d'Orso et des applis.
+    func lecturesInterditesDuBac() -> [String] {
+        let m = cheminReel(maison.path)
+        let relatifs = [".ssh", ".aws", ".gnupg", ".pilote-mac", "Library/Keychains", "Library/Application Support", "Library/Cookies", "Library/Mail",
+                        "Library/Messages", "Library/Safari", "Library/Containers", "Library/Group Containers", "Library/Accounts", ".netrc", ".npmrc",
+                        ".pypirc", ".config/gh", ".docker", ".kube", ".git-credentials", ".zsh_history", ".bash_history"]
+        // jamais un dossier qui contient les projets eux-mêmes (le dossier d'Orso est la maison dans les essais)
+        let p = cheminReel(dossierProjets().path)
+        var vus = Set<String>()
+        return (relatifs.map { m + "/" + $0 } + [cheminReel(dossier.path)])
+            .filter { p != $0 && !p.hasPrefix($0 + "/") && vus.insert($0).inserted }
+    }
+
+    /// Pourquoi lancer ce code demande l'accord, en nommant ce qui est lancé.
+    func raisonLancement(_ l: Terminal.Lancement, direct: Bool, horsBac: Bool, bac: Bool, dansProjets: Bool) -> String {
+        let noms = l.quoi.prefix(3).map { q -> String in
+            let ecrit = fichiersEcrits.contains { $0 == q || $0.hasSuffix("/" + q) || q.hasSuffix("/" + $0) || ("./" + $0) == q }
+            return "« \(q) »" + (ecrit ? ", écrit par Orso" : "")
+        }.joined(separator: ", ")
+        let pourquoi: String
+        if let h = l.horsBac { pourquoi = "hors du bac à sable : \(h)" }
+        else if horsBac { pourquoi = "avec Internet et hors du bac à sable" }
+        else if !direct { pourquoi = "ce n'est pas toi qui as demandé du code dans cette tâche" }
+        else if !dansProjets { pourquoi = "hors de ~/Orso-projets" }
+        else if !bac { pourquoi = "pas de bac à sable sur ce Mac" }
+        else { pourquoi = "hors du bac à sable" }
+        return "exécute \(noms) ; \(pourquoi)"
     }
 }
 
@@ -798,9 +909,10 @@ extension Pilote {
         do { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d } catch { return maison }
     }
 
-    /// `ecrire_fichier` : un fichier texte (code, script, page web). Chemin relatif : dans ~/Orso-projets, sans accord.
-    /// Ailleurs : seulement dans le dossier personnel, jamais un dossier caché ni ~/Library, et accord s'il écrase un
-    /// fichier existant (perdre un fichier = supprimer).
+    /// `ecrire_fichier` : un fichier texte (code, script, page web). Chemin relatif : dans ~/Orso-projets, sans accord
+    /// (jamais dans .git : ses hooks et sa config lancent des programmes). Ailleurs : seulement dans le dossier personnel,
+    /// jamais un dossier caché ni ~/Library (quelle que soit la casse : APFS ne la distingue pas), toujours avec l'accord.
+    /// Les chemins sont comparés sur le chemin réel (liens résolus), en minuscules.
     func ecrireFichier(_ a: [String: Any]) async throws -> [Bloc] {
         if modeAnalyse { throw ErreurOutil(MODE_ANALYSE) }
         let chemin = (texteDe(a["chemin"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -812,31 +924,40 @@ extension Pilote {
         if chemin.hasPrefix("/") { brut = URL(fileURLWithPath: chemin) }
         else if chemin.hasPrefix("~/") { brut = maison.appendingPathComponent(String(chemin.dropFirst(2))) }
         else { brut = racineProjets.appendingPathComponent(chemin) }
-        let url = brut.standardizedFileURL
-        let m = maison.standardizedFileURL.path
-        guard url.path.hasPrefix(m + "/") else { throw ErreurOutil("chemin refusé : seulement dans ton dossier personnel (par défaut ~/Orso-projets)") }
-        let relatif = String(url.path.dropFirst(m.count + 1))
-        let dansProjets = relatif.hasPrefix("Orso-projets/")
-        let parties = relatif.split(separator: "/")
-        if !dansProjets, parties.contains(where: { $0.hasPrefix(".") }) || parties.first == "Library" {
+        let reel = cheminReelProlonge(brut.standardizedFileURL.path)
+        let maisonReelle = cheminReel(maison.standardizedFileURL.path), projetsReel = cheminReel(racineProjets.standardizedFileURL.path)
+        let bas = reel.lowercased()
+        let dansProjets = bas.hasPrefix(projetsReel.lowercased() + "/")
+        guard dansProjets || bas.hasPrefix(maisonReelle.lowercased() + "/") else {
+            throw ErreurOutil("chemin refusé : seulement dans ton dossier personnel (par défaut ~/Orso-projets)")
+        }
+        let borne = dansProjets ? projetsReel : maisonReelle
+        let interne = String(reel.dropFirst(borne.count + 1))
+        let relatif = dansProjets ? "Orso-projets/" + interne : interne
+        let parties = interne.split(separator: "/").map { $0.lowercased() }
+        if dansProjets {
+            if parties.contains(".git") { throw ErreurOutil("chemin refusé : rien dans .git (ses hooks et sa config lancent des programmes)") }
+        } else if parties.contains(where: { $0.hasPrefix(".") }) || parties.first == "library" {
             throw ErreurOutil("chemin refusé : pas de dossier caché ni de ~/Library (écris dans ~/Orso-projets)")
         }
         let fm = FileManager.default
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // un lien symbolique ne doit pas faire sortir l'écriture de son dossier
-        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().path
-        let borne = (dansProjets ? racineProjets : maison).resolvingSymlinksInPath().path
-        guard parent == borne || parent.hasPrefix(borne + "/") else { throw ErreurOutil("chemin refusé : il sort de son dossier") }
         var estDossier: ObjCBool = false
-        let existe = fm.fileExists(atPath: url.path, isDirectory: &estDossier)
+        let existe = fm.fileExists(atPath: reel, isDirectory: &estDossier)
         if existe && estDossier.boolValue { throw ErreurOutil("c'est un dossier : donne un nom de fichier") }
-        if existe, !dansProjets, !(await demander("écraser le fichier ~/\(relatif)")) {
-            throw ErreurOutil("Refusé par l'utilisateur : n'écrase pas ce fichier ; écris plutôt dans ~/Orso-projets.")
+        // hors des projets, toute écriture demande l'accord (le fichier est nommé)
+        if !dansProjets, !(await demander((existe ? "écraser le fichier" : "écrire le fichier") + " ~/\(relatif)")) {
+            throw ErreurOutil("Refusé par l'utilisateur : n'écris pas ce fichier ; écris plutôt dans ~/Orso-projets.")
         }
         try verifier()
+        let cible = URL(fileURLWithPath: reel)
+        try fm.createDirectory(at: cible.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // un lien posé entre-temps ne doit pas faire sortir l'écriture de son dossier
+        let parent = cheminReel(cible.deletingLastPathComponent().path).lowercased()
+        guard parent == borne.lowercased() || parent.hasPrefix(borne.lowercased() + "/") else { throw ErreurOutil("chemin refusé : il sort de son dossier") }
         rejouable = false
         dire(.action, "fichier : ~/\(relatif)")
-        try Data(contenu.utf8).write(to: url, options: .atomic)
+        try Data(contenu.utf8).write(to: cible, options: .atomic)
+        if dansProjets { fichiersEcrits.append(interne) } else { fichiersEcrits.append("~/" + relatif) }
         let lignes = contenu.split(separator: "\n", omittingEmptySubsequences: false).count
         return [.texte("Fichier écrit : ~/\(relatif) (\(lignes) lignes" + (existe ? ", remplacé" : "") + "). "
                        + "Lance-le avec `terminal` (dossier par défaut : ~/Orso-projets), lis la sortie et corrige jusqu'à ce que ça marche.")]

@@ -105,12 +105,18 @@ final class BulleAutonomieTests: XCTestCase {
     }
 
     func testPreferenceDeComportementAppliqueeSansValidation() async {
-        // la phrase est elle-même une consigne sur Orso : enregistrée d'office avec SES mots, sans IA (23/12)
+        // la phrase est elle-même une consigne durable sur Orso (« ne … plus ») : enregistrée d'office avec SES mots, sans IA
+        // (23/12) ; sans marqueur d'habitude (« ne me propose pas… »), elle vaut pour la tâche : elle part au cerveau (relecture)
+        let c0 = FauxCerveau()
+        let b0 = await Banc(cerveau: c0, mode: .cloudAutorise)
+        await b0.dire("ne me propose pas d'options, agis directement, sois autonome")
+        XCTAssertTrue(b0.pilote.memoire.notes.isEmpty)
+        XCTAssertEqual(c0.tours, 1)
         let c = FauxCerveau()
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
-        await b.dire("ne me propose pas d'options, agis directement, sois autonome")
+        await b.dire("ne me propose plus d'options, agis directement, sois autonome")
         var n = b.pilote.memoire.notes
-        XCTAssertEqual(n.map(\.texte), ["ne me propose pas d'options, agis directement, sois autonome"])
+        XCTAssertEqual(n.map(\.texte), ["ne me propose plus d'options, agis directement, sois autonome"])
         XCTAssertEqual(n.first?.valide, true)                       // appliquée tout de suite
         XCTAssertNil(n.first?.auto)                                 // dite par l'utilisateur lui-même
         XCTAssertEqual(c.tours, 0)

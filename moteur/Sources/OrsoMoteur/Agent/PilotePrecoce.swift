@@ -44,7 +44,10 @@ extension Pilote {
         guard !testEnCours, !actif, accord == nil, enFile == 0 else { return }
         // un début de phrase nommé (« Orso, … ») ou ta voix : le cerveau démarre pendant que tu finis ta phrase (processus,
         // consignes, outils ; le cerveau rapide aussi pour un jeu) ; rien de ta phrase n'est envoyé. Une voix de fond, non.
-        if fiable { prechaufferSelon(texte) }
+        if fiable {
+            await annulerAnticipation()                  // il parle : la préparation silencieuse s'arrête
+            prechaufferSelon(texte)
+        }
         let phrase = numeroPhrase
         guard fiable, precoce == nil, let (o, clause, _) = Pilote.intentionPrecoce(texte, await contexteLocal()) else { return }
         // la phrase finale (ou un « stop ») est arrivée pendant l'attente : ce provisoire est périmé

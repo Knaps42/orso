@@ -430,11 +430,15 @@ final class CoderTests: XCTestCase {
             return "Ça affiche « bonjour ». Fichier : ~/Orso-projets/bonjour.py"
         }
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
+        await b.pilote.reglerBacASable(.sandboxExec)            // le bac à sable du Mac (ici, la commande enveloppée seulement)
         b.executeur.sortie = "bonjour"
         await b.dire("écris un script python qui affiche bonjour et lance-le")
         let f = b.dossier.appendingPathComponent("Orso-projets/bonjour.py")
         XCTAssertEqual(try String(contentsOf: f, encoding: .utf8), "print('bonjour')\n")
-        XCTAssertEqual(b.executeur.commandes, ["python3 bonjour.py"])
+        // demandé par lui : lancé sans accord, mais dans le bac à sable (relecture du 23/12)
+        XCTAssertEqual(b.executeur.commandes.count, 1)
+        XCTAssertTrue(b.executeur.commandes.first?.hasPrefix("/usr/bin/sandbox-exec -p '(version 1)") ?? false, "\(b.executeur.commandes)")
+        XCTAssertTrue(b.executeur.commandes.first?.hasSuffix(" /bin/zsh -c 'python3 bonjour.py'") ?? false, "\(b.executeur.commandes)")
         XCTAssertEqual(b.executeur.dossiers.first?.standardizedFileURL.path, b.dossier.appendingPathComponent("Orso-projets").standardizedFileURL.path)
         XCTAssertTrue(sorties.valeur?.contains("bonjour") ?? false)
         XCTAssertFalse(b.voyant.annonces.contains { if case .accord = $0 { return true }; return false })
@@ -459,6 +463,8 @@ final class CoderTests: XCTestCase {
         }
         let p = Pilote(mains: FauxMains(), voyant: FauxVoyant(), systeme: FauxSysteme(), cerveaux: FausseSource(c), dossier: dossier.appendingPathComponent(".pilote-mac"),
                        maison: dossier, executeur: ExecuteurProcessus(environnement: ["HOME": dossier.path, "PATH": "/usr/bin:/bin"]))
+        // le vrai bac à sable sur le Mac ; ailleurs (Linux), un bac qui laisse passer : la boucle est la même
+        await p.reglerBacASable(BacASable.duMac() ?? BacASable(nom: "essai") { c, _, _ in c })
         p.politique.choisirMode(.cloudAutorise)
         await p.regler(rythme: 0.001, patience: 2)
         await p.demarrer()

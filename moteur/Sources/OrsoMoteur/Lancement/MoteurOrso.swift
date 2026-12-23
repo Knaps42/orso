@@ -247,7 +247,10 @@ public final class MoteurOrso: @unchecked Sendable {
         let source = SourceDifferee()
         let pilote = Pilote(mains: mains, voyant: voyant, systeme: SystemeMacReel(), cerveaux: source, oreille: oreille, dossier: dossier)
         await pilote.reglerVersion(version)
-        await pilote.reglerAnticipation(true)       // préparer en silence la demande suivante (~/.pilote-mac/sans_anticipation : non)
+        // préparer en silence la demande suivante (demandé par l'utilisateur), borné : fenêtre de la tâche finie seulement,
+        // abandonnée si l'appli change ou s'il parle, toutes les 5 min au plus, jamais messagerie, mail ni banque
+        // (TempsReel.swift) ; ~/.pilote-mac/sans_anticipation la coupe
+        await pilote.reglerAnticipation(true)
         let irritants = pilote.irritants
         irritants.demarrageMoteur()                 // plantage du moteur précédent : noté pour l'audit
         oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }

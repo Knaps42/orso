@@ -301,11 +301,13 @@ final class AttendreChangementTests: XCTestCase {
 final class ModeRapideTests: XCTestCase {
     func testIntention() {
         for oui in ["fais une partie d'échecs contre l'ordinateur", "joue vite", "teste mes réflexes", "on fait un jeu ?",
-                    "lance une partie de dames", "réponds rapidement", "joue aux échecs sur lichess"] {
+                    "lance une partie de dames", "joue une partie", "joue aux échecs sur lichess"] {
             XCTAssertTrue(Pilote.intentionRapide(oui), oui)
         }
+        // « vite » ou « rapide » seuls ne font pas un jeu (relecture du 23/12)
         for non in ["joue la musique", "mets une vidéo de chats", "relis une partie du texte", "ouvre mes mails",
-                    "joue-moi une chanson de Daft Punk", "analyse ce jeu de données", "résume la page"] {
+                    "joue-moi une chanson de Daft Punk", "analyse ce jeu de données", "résume la page", "réponds rapidement",
+                    "réponds vite", "ouvre Safari rapidement", "vite, mets la météo", "fais ça en mode rapide"] {
             XCTAssertFalse(Pilote.intentionRapide(non), non)
         }
         XCTAssertTrue(Pilote.suiteRapide("encore une"))

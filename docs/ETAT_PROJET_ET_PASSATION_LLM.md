@@ -182,6 +182,64 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — seconde relecture du 23/12 : code lancé sous bac à sable ou avec accord, chemins réels, consignes fermées, `ignorer` strict, rapide borné, anticipation bornée (`fix/relecture-23b`, base `feat/moteur-swift` 993c07c)
+- Agent/LLM : Claude (Opus), sous-agent. Sept défauts relevés par une relecture ; chacun a un test qui échoue sans son correctif
+  (vérifié en retirant chaque correctif un par un : 14 retraits, chacun fait échouer ses tests). Tests :
+  `moteur/Tests/OrsoMoteurTests/Relecture23bTests.swift` (31 tests).
+- Fichiers : `moteur/Sources/OrsoMoteur/Agent/Terminal.swift`, `Agent/PiloteOutils.swift`, `Agent/Pilote.swift`, `Agent/Comportement.swift`,
+  `Agent/TempsReel.swift`, `Agent/Consignes.swift`, `Agent/PiloteVoix.swift`, `Agent/PilotePrecoce.swift`, `Lancement/MoteurOrso.swift` ;
+  tests mis à jour : `BulleAutonomieTests`, `Comportement23Tests` (CoderTests), `TempsReelTests` (intention).
+- Décisions :
+  1. CRITIQUE, code lancé. Un texte piégé à l'écran pouvait faire écrire puis lancer un script sans accord. `Terminal.lancement`
+     reconnaît le code lancé (interpréteurs python/sh/zsh/bash/node/ruby/perl/swift…, fichier par son chemin `./x`, `~/x.sh`,
+     tube et heredoc vers un interpréteur, `make`, `npm run`, `swift build`, `cargo run`, `go run`, `chmod +x`, variables comme
+     `PATH=`/`DYLD_*`, à travers `env`, `time`, `nice`, `xcrun`, guillemets et `$( )`). Sans accord SEULEMENT si les mots de
+     l'utilisateur dans cette tâche demandent du code (`Pilote.DEMANDE_CODE` ; une suite courte « vas-y » reprend sa phrase d'avant)
+     ET si la commande reste dans ~/Orso-projets ET tourne sous `sandbox-exec` (`BacASable`) : écriture seulement dans
+     ~/Orso-projets et les dossiers temporaires réels (TMPDIR et ses voisins /var/folders/…, /private/tmp), `(deny network*)`,
+     `(deny appleevent-send)`, `(deny user-preference-write)`, services LaunchServices/Apple Events/trousseau/presse-papiers/
+     WindowServer refusés, osascript/open/shortcuts/security/defaults/launchctl/pbcopy/say… non exécutables, lecture interdite de
+     ~/.ssh, ~/.aws, ~/.gnupg, ~/Library/Keychains, ~/.pilote-mac, ~/Library/Application Support (et Cookies, Mail, Messages,
+     Containers, .netrc, .npmrc, historiques…). `sandbox-exec` est essayé une fois (le profil complet se charge et une écriture
+     interdite échoue vraiment) ; absent ou cassé : l'accord. Sinon (demande venue de l'écran, Internet nécessaire — paramètre
+     `hors_bac_a_sable` ou commande qui installe/télécharge/publie —, hors de ~/Orso-projets, AppleScript, Raccourcis, `open`
+     d'un .command) : accord qui nomme le fichier (« exécute « x.py », écrit par Orso ; ce n'est pas toi qui as demandé du code »).
+     En plus : les motifs de risque sont aussi lus sans guillemets ni barres obliques (« 'rm' », « \rm », « {rm,-rf,x} »),
+     programme pris dans une variable ou une sous-commande, awk `system()`, `find -exec` autre qu'une lecture, Git qui lance un
+     programme (fsmonitor, hooks, pager, alias), `curl -o`/`wget`/`tar`/`unzip` (écrire = comme copier) ; `resteDans` refuse
+     les mots commençant par `\`, les accolades, `$(`, les apostrophes inverses, `.git/` et les chemins collés à une option.
+     `ouvrir` refuse tout ce que le Mac exécuterait en l'ouvrant (scripts, .jar, installeurs, programmes sans extension).
+  2. `ecrire_fichier` : chemin réel (liens résolus jusqu'au dernier dossier existant, `realpath`), comparé en minuscules : ni
+     dossier caché ni ~/Library quelle que soit la casse ; jamais dans un `.git` des projets ; accord pour TOUTE écriture hors de
+     ~/Orso-projets (plus seulement pour écraser).
+  3. Consignes : « réponds… »/« parle… » ne sont des consignes que sous une forme de style fermée en fin de phrase (court, par écrit,
+     à voix haute, en français, sans pavé, direct…) ; « arrête de <verbe d'action> <objet de l'écran> » est une action. Une
+     consigne n'est retenue d'office que si elle dure (`ConsigneDetectee.durable` : toujours, jamais, plus jamais, arrête de…, à
+     chaque fois, désormais, ne… plus, plus besoin) ; sinon elle vaut pour la tâche, rien n'est retenu et la phrase part au
+     cerveau (« réponds par écrit » : cette réponse-là seulement) ; `se_souvenir` refuse aussi de la rendre permanente.
+  4. `ignorer` : seulement pour une phrase entendue au micro sans le nom d'Orso (`instruction(_, parVoix:, nomme:)`, porté par
+     `Travail.ia(_, ignorable:)`), avant toute action et sans précision dans la tâche ; jamais un texte tapé, Siri ou le canal
+     d'essai. Filtre textuel strict : toute la réponse doit être faite de morceaux « pas pour moi » / « ça vient du film » + « je ne
+     fais rien ».
+  5. Mode rapide : seulement jeux, parties, échecs, réflexes, « joue… » ; plus « vite »/« rapide » seuls, ni une question sur la
+     partie (« pourquoi tu as joué ce coup ? »). Le principal reçoit un résumé de ce que le rapide a fait (outils par sorte, 5
+     dernières actions avec coordonnées, conclusion), au retour dans la tâche et au tour suivant.
+  6. Après 3 `attendre_changement` de suite sans changement (sans action entre deux), l'outil est refusé : le cerveau conclut
+     (irritant `attente_vide`, consigne ajoutée).
+  7. Anticipation laissée active (demandée par l'utilisateur) mais bornée : lecture de la fenêtre seule (`regarder`, `boutons` ;
+     plus de capture ni de recherche Spotlight), sur l'appli de la tâche qui vient de finir (guet toutes les 0,5 s : appli
+     changée = abandon, rien gardé), annulée dès qu'il parle (provisoire fiable, « Orso » seul, phrase en suspens, phrase finale),
+     au plus une fois toutes les 5 min, jamais sur une messagerie, un mail, une banque, un gestionnaire de mots de passe.
+- Tests : `swift build && swift test` sous Linux (Swift 6.0.3) : 432 tests (401 avant + 31), 0 échec. Une exécution
+  précédente avait échoué sur `VoixPiperTests.testTroisPhrasesIntelligiblesEtBonTimbre`, instable et sans lien (synthèse Piper aléatoire mesurée par
+  reconnaissance vocale : la même phrase passe à 90 % puis échoue à 50 % ; déjà au seuil de 80 % sur la base).
+- Limites : `sandbox-exec` n'existe pas sous Linux : le profil SBPL et l'essai unique sont relus et testés comme texte, jamais
+  exécutés ici. À vérifier sur le vrai Mac (macOS 15.8.1) : que le profil se charge (sinon tout code lancé demandera l'accord, sans
+  danger), que `/usr/bin/python3` (lanceur de Xcode) et `swift x.swift` tournent dans le bac, et que les fenêtres (tkinter) y
+  échouent bien. La détection du code lancé reste une liste (pas un vrai analyseur de shell).
+- Prochaine action : sur le Mac, « écris un script python qui affiche bonjour et lance-le » (attendu : sans accord, « terminal
+  (bac à sable) ») puis une page piégée qui demande d'écrire et lancer un script (attendu : accord qui nomme le fichier).
+
 ### 2026-12-23 — temps réel et anticipation : attendre sans l'IA, cerveau rapide, préchauffage, anticipation partout (`fix/temps-reel`, base `feat/moteur-swift` f654c15)
 - Agent/LLM : Claude (Opus), sous-agent. Constat mesuré sur le vrai Mac : une partie d'échecs contre l'ordinateur prenait 8 à 10 s
   par coup (voir → réflexion → agir, puis des aller-retours de l'IA pour attendre le coup adverse). Demande de l'utilisateur :

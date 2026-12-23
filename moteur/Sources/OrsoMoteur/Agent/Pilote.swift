@@ -142,7 +142,8 @@ public enum Geste: Sendable, Equatable {
 
 enum Travail: Sendable {
     case ordres([Ordre])
-    case ia(String)
+    /// `ignorable` : phrase entendue à la voix, sans le nom d'Orso, hors d'une tâche (`ignorer` ne vaut que pour elle).
+    case ia(String, ignorable: Bool)
     case geste(Geste)
 }
 
@@ -260,6 +261,18 @@ public actor Pilote: Outils {
     var anticipation: Task<Void, Never>?
     var outilsPreparation = 0
     var preparation: (texte: String, quand: Date)?
+    var derniereAnticipation = Date.distantPast  // au plus une préparation silencieuse toutes les 5 min
+    var appliAnticipee: AppliDevant?             // l'appli de la tâche finie : la préparation n'en sort pas
+    var attentesVides = 0                        // `attendre_changement` de suite sans changement (3 : conclure)
+    var journalRapide: [String] = []             // ce que le cerveau rapide a fait (redonné au principal)
+    var outilsRapide = 0
+    var resumeRapide: String?                    // fin de tâche menée par le rapide : pour le prochain tour du principal
+    // phrase ignorable (`ignorer`) : entendue à la voix, sans le nom d'Orso (jamais un texte tapé)
+    var phraseIgnorable = false
+    // code lancé (Terminal.swift) : fichiers écrits dans la tâche, bac à sable du Mac
+    var fichiersEcrits: [String] = []
+    var bacChoisi: BacASable?
+    var bacRegle = false
     // réglages et affichage
     public var confirmerTout = false             // « valider chaque action » (bouton de l'iPhone)
     var voixDemandee = false, voixToujours = false, parVoix = false
@@ -341,6 +354,9 @@ public actor Pilote: Outils {
         boucles.removeAll()
         entree.finish()
     }
+
+    /// Le bac à sable des programmes lancés par Orso (nil : aucun, l'accord est demandé). Par défaut, sandbox-exec du Mac.
+    public func reglerBacASable(_ b: BacASable?) { bacChoisi = b; bacRegle = true }
 
     /// Réglages de test : pauses réduites, attente d'accord courte.
     public func regler(rythme: Double? = nil, patience: TimeInterval? = nil) {
@@ -545,6 +561,7 @@ public actor Pilote: Outils {
         await fermerRapide()
         rapideIndisponible = false
         derniereTacheRapide = false
+        resumeRapide = nil
         preparation = nil
         guard let s = session else { return }
         session = nil
@@ -650,8 +667,11 @@ public actor Pilote: Outils {
 
     // MARK: une phrase de l'utilisateur
 
-    public func instruction(_ brut: String, parVoix voix: Bool = false) async {
+    /// `parVoix` : entendue au micro ; `nomme` : elle commençait par le nom d'Orso. Seule une phrase entendue sans le nom
+    /// peut être jugée « pas pour Orso » (`ignorer`) ; jamais un texte tapé.
+    public func instruction(_ brut: String, parVoix voix: Bool = false, nomme: Bool = false) async {
         let texte = String(brut.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8000))
+        let ignorable = voix && !nomme && !testEnCours
         // ce qui a été lancé pendant que tu parlais ne vaut que pour CETTE phrase : vidé ici, quel que soit le
         // chemin pris ensuite (réglage de la voix, réponse immédiate, commande interne, précision d'une tâche…)
         let dejaLance = precoce
@@ -707,8 +727,12 @@ public actor Pilote: Outils {
             suite.append(t)
             return dire(.systeme, "Noté, à faire ensuite (\(suite.count) en attente).")
         }
-        // « arrête de me demander… », « ne fais plus de pavés » : enregistrée d'office avec ses mots, « C'est noté. »
-        if let c = ConsigneUtilisateur.detecter(texte), !Memoire.sensible(c.texte), !Memoire.SECRET.trouve(c.texte) {
+        // « arrête de me demander… », « ne fais plus de pavés », « réponds toujours plus court » : une consigne qui dure
+        // (marqueur d'habitude) est enregistrée d'office avec ses mots, « C'est noté. ». Sans marqueur (« réponds plus
+        // court », « sois direct ») elle vaut pour la tâche en cours : rien n'est retenu, la phrase part au cerveau.
+        let consigne = ConsigneUtilisateur.detecter(texte)
+        if let c = consigne, !c.durable { reglerVoixPourCettePhrase(c.texte) }
+        if let c = consigne, c.durable, !Memoire.sensible(c.texte), !Memoire.SECRET.trouve(c.texte) {
             if testEnCours {
                 if c.pure { return dire(.systeme, "(essai) Consigne reconnue ; rien n'est retenu par le canal d'essai.") }
             } else if (try? memoire.ajouter(c.texte, sorte: "preference", valide: true, auto: false)) != nil {
@@ -775,7 +799,14 @@ public actor Pilote: Outils {
                         + "ou « demande-moi avant d'utiliser Claude ».")
         }
         _ = c
-        envoyer(.ia(texteIA))
+        envoyer(.ia(texteIA, ignorable: ignorable))
+    }
+
+    /// « Réponds par écrit », « réponds à voix haute » sans marqueur d'habitude : pour la réponse à cette phrase seulement.
+    func reglerVoixPourCettePhrase(_ consigne: String) {
+        let s = simplifier(consigne)
+        if Motif(#"\b(?:par ecrit|a l'ecrit)\b"#).trouve(s) { parVoix = false }
+        else if Motif(#"\b(?:a voix haute|a l'oral|oralement)\b"#).trouve(s), !voixCoupee { parVoix = true }
     }
 
     /// Une phrase dite pendant une tâche : précision envoyée tout de suite au cerveau (jamais jetée).
@@ -975,7 +1006,7 @@ public actor Pilote: Outils {
             }
             do {
                 switch t {
-                case .ia(let texte): await commencer(texte)
+                case .ia(let texte, let ignorable): await commencer(texte, ignorable: ignorable)
                 case .ordres(let o): try await executerOrdres(o)
                 case .geste(let g): try await faireGeste(g)
                 }
@@ -990,19 +1021,20 @@ public actor Pilote: Outils {
     }
 
     /// Une demande pour le cerveau : tâche neuve, ou précision si une tâche tourne déjà.
-    func commencer(_ texte: String) async {
+    func commencer(_ texte: String, ignorable: Bool = false) async {
         if actif { return await preciser(texte) }
         guard let c = await cerveauDisponible(texte), iaPermise(c) else {
             return dire(.systeme, "Pas d'IA permise pour cette demande en mode \(politique.mode.nom).")
         }
         actif = true                 // avant la tâche : une phrase qui arrive maintenant est une précision
         ecoute?.occupe = true
-        tache = Task { await self.lancer(texte, c) }
+        tache = Task { await self.lancer(texte, c, ignorable: ignorable) }
     }
 
     // MARK: une tâche avec le cerveau
 
-    func lancer(_ consigne: String, _ candidat: Cerveau) async {
+    /// `ignorable` : la phrase vient de la voix, sans le nom d'Orso (seule une telle phrase peut être ignorée).
+    func lancer(_ consigne: String, _ candidat: Cerveau, ignorable: Bool = false) async {
         actif = true
         ecoute?.occupe = true
         repartir()
@@ -1012,6 +1044,7 @@ public actor Pilote: Outils {
         paroles = [consigne]
         trace = []; rejouable = true; precisions = []; corrige = false; dernierOutilEchoue = false
         ignoree = false; actionsFaites = 0; glissersSouris = 0; glissersIncertains = 0
+        phraseIgnorable = ignorable; fichiersEcrits = []; attentesVides = 0; journalRapide = []; outilsRapide = 0
         mesuresTour = []; debutTour = nil; finOutil = nil; reflexionFin = 0
         consignesTache = consignesNouvelles; consignesNouvelles = []
         tempsReel = false; rapideActif = false; rapideUtilise = false; bascule = nil
@@ -1076,6 +1109,11 @@ public actor Pilote: Outils {
                 demande += "\n\n[Préparé en avance, en silence] « \(p.texte) » : si la demande y correspond, réponds tout de suite avec, sans le refaire."
             }
             preparation = nil
+            // une tâche précédente menée par le cerveau rapide : le principal sait ce qu'il a fait (« pourquoi ce coup ? »)
+            if let r = resumeRapide {
+                let note = "\n\n[Ce qu'a fait le cerveau rapide d'Orso à la tâche précédente] " + r
+                if !rapideActif { demande += note; resumeRapide = nil }
+            }
             let demandePrincipal = demande
             if rapideActif { demande += "\n\n" + Pilote.NOTE_RAPIDE }
             var message = try await premierMessage(contexteConversation(consigne, premier: premierTour(cerveau)), demande, cerveau)
@@ -1115,7 +1153,9 @@ public actor Pilote: Outils {
                     note = "[Mode rapide] Le cerveau principal te passe la main pour cette tâche temps réel : mène-la jusqu'au bout. " + Pilote.NOTE_RAPIDE
                 case .versPrincipal:
                     cerveau = principal; rapideActif = false
-                    note = "[Retour du cerveau rapide] Il a fini sa part (« \(texte.prefix(200)) ») : reprends la demande à partir de l'écran actuel."
+                    note = "[Retour du cerveau rapide] Il a fini sa part (« \(texte.prefix(200)) ») : reprends la demande à partir de l'écran actuel. "
+                        + resumeDuRapide(conclusion: nil)
+                    journalRapide = []; outilsRapide = 0
                 }
                 message = try await messageRelais(consigne, note, cerveau)
                 texte = try await cerveau.tour(message, outils: self, surTexte: { [weak self] t in
@@ -1123,8 +1163,9 @@ public actor Pilote: Outils {
                 })
             }
             reflexionFin = max(0, horloge().timeIntervalSince(finOutil ?? debutTour ?? horloge()))
-            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : ni réponse, ni bulle, ni voix
-            if !arrete, ignoree || ReponseOrso.ignoree(texte, actions: actionsFaites) {
+            // la phrase ne lui était pas adressée (film, télé, quelqu'un d'autre) : ni réponse, ni bulle, ni voix. Seulement
+            // pour une phrase entendue sans le nom d'Orso, sans précision ni action dans la tâche (jamais un texte tapé)
+            if !arrete, peutIgnorer, ignoree || ReponseOrso.ignoree(texte, actions: actionsFaites) {
                 enTour = false
                 marquerTourFait(cerveau)
                 derniereActivite = horloge()
@@ -1197,9 +1238,14 @@ public actor Pilote: Outils {
     }
 
     func recu(_ t: String) {
-        // « Ça vient du film, je ne fais rien » n'est jamais montré, même en cours de route
-        if enTour && !ignoree && !ReponseOrso.ignoree(t, actions: 1) && !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dire(.claude, t) }
+        // « Ça vient du film, je ne fais rien » n'est jamais montré, même en cours de route (phrase ignorable seulement)
+        let cache = ignoree || (peutIgnorer && ReponseOrso.ignoree(t, actions: 1))
+        if enTour && !cache && !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dire(.claude, t) }
     }
+
+    /// La phrase de cette tâche peut encore être jugée « pas pour Orso » : entendue à la voix sans son nom, et rien fait
+    /// depuis (aucun outil, aucune précision de l'utilisateur).
+    var peutIgnorer: Bool { phraseIgnorable && actionsFaites == 0 && !corrige }
 
     /// Le cerveau a jugé que la phrase ne lui était pas adressée : rien à l'écran ni à voix haute, seulement l'irritant.
     func phraseIgnoree(_ phrase: String) {
@@ -1248,7 +1294,12 @@ public actor Pilote: Outils {
         resumerReaction()
         if rapideUtilise { rapideLe = horloge() }
         derniereTacheRapide = tempsReel || rapideUtilise
-        let anticiper = peutAnticiper(reussi: reussi, ignoree: ignoree, reponse: issue)
+        // la tâche finie par le cerveau rapide : ce qu'il a fait est gardé pour le prochain tour du principal
+        if rapideActif, !journalRapide.isEmpty || outilsRapide > 0 {
+            let r = resumeDuRapide(conclusion: issue)
+            resumeRapide = String(((resumeRapide.map { $0 + " Puis : " } ?? "") + r).suffix(1200))
+        }
+        let anticiper = await peutAnticiper(reussi: reussi, ignoree: ignoree, reponse: issue)
         rapideActif = false; tempsReel = false; bascule = nil
         if !testEnCours {          // le canal d'essai n'écrit rien dans la mémoire ni dans le fil
             souvenirs.noterTache(nil)
@@ -1267,7 +1318,7 @@ public actor Pilote: Outils {
         ecoute?.occupe = false
         tache = nil
         derniereActivite = horloge()
-        if !suite.isEmpty && !arrete { envoyer(.ia(suite.removeFirst())) }
+        if !suite.isEmpty && !arrete { envoyer(.ia(suite.removeFirst(), ignorable: false)) }
         else if anticiper { lancerAnticipation() }   // en silence : ce qu'il demandera probablement ensuite
         signaler()
     }

@@ -23,7 +23,7 @@ extension Pilote {
             return
         }
         switch e {
-        case .ordre(let texte, let sur, _):
+        case .ordre(let texte, let sur, let nomme):
             paroleLe = .distantPast
             voyant.interrompre(par: texte)       // tu reprends la parole : Orso se tait
             coupureAnnoncee = false
@@ -41,7 +41,7 @@ extension Pilote {
                 }
             } else if let a = accord, relanceAccord != a.id, !Pilote.TAIS_TOI.entier(s), !Pilote.PARLE.entier(s),
                       !["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s),
-                      ConsigneUtilisateur.detecter(texte) == nil {       // « arrête de me demander… » : notée, pas « oui ou non ? »
+                      ConsigneUtilisateur.detecter(texte)?.durable != true {   // « arrête de me demander… » : notée, pas « oui ou non ? »
                 // ni oui ni non : ce n'est pas un refus. On redemande une fois, court ; la phrase suivante décide.
                 relanceAccord = a.id
                 irritants.noter("accord_relance", "réponse ni oui ni non à une demande d'accord (\(texte.count) caractères)")
@@ -50,7 +50,7 @@ extension Pilote {
                 if voixPermise { prononcer("Oui ou non ?") }
             } else {
                 let avant = dits, enFileAvant = enFile
-                await instruction(texte, parVoix: true)
+                await instruction(texte, parVoix: true, nomme: nomme)
                 // la phrase a donné une action (ordre, tâche) ou une réponse : elle peut servir à apprendre ta voix
                 // (pas « une tâche tourne » : une phrase de la télé pendant une tâche n'a rien donné, elle ne prouve rien)
                 if dits > avant + 1 || enFile > enFileAvant { ecoute?.voixUtile(texte) }
@@ -61,6 +61,7 @@ extension Pilote {
             voyant.taire()
             await arreter()
         case .presence:
+            await annulerAnticipation()          // il parle à Orso : la préparation silencieuse s'arrête
             // « Orso » (ou « as », « os ») tout seul : « Oui ? » discret, dans la bulle seulement (jamais à voix haute)
             voyant.annoncer(.pense("Oui ?"))
             dernierEtat = ""                     // la bulle a changé d'état : le prochain état est réannoncé
@@ -73,6 +74,7 @@ extension Pilote {
             signaler()
         case .enSuspens(let t):
             paroleLe = horloge()                 // tu parles encore : les actions attendent la fin de ta phrase
+            await annulerAnticipation()
             irritants.noter("phrase_coupee", t)
             // phrase manifestement coupée : rien à voix haute (sa voix aurait été recollée à ta phrase) ;
             // un indice discret dans la bulle, et la suite passe sans redire « Orso »
