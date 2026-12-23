@@ -153,7 +153,7 @@ final class RenduUI: NSObject, NSApplicationDelegate {
                 let f = "\(nom)-\(theme)@2x.png"
                 if ecrire(CaptureOrso.png(fin), f) { fichiers.append(f) }
             }
-        } else {
+        } else if fichiers.isEmpty {
             erreurs.append("\(nom) \(theme) : rendu SwiftUI impossible")
         }
         r["fichiers"] = fichiers

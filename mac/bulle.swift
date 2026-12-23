@@ -560,6 +560,8 @@ final class Bulle: NSObject {
 
     /// La pile dessinée hors écran par SwiftUI (ImageRenderer), à la taille de la fenêtre, fond transparent.
     @MainActor func imageVue(echelle: CGFloat) -> CGImage? {
+        // machine sans vrai GPU (CI) : ImageRenderer passe par Metal et plante (« Target device architecture is nil »)
+        if ProcessInfo.processInfo.environment["ORSO_SANS_GPU"] != nil { return nil }
         guard let p = panneau, p.frame.width > 1, p.frame.height > 1 else { return nil }
         let vue = VueBulle(e: e, pourImage: true).frame(width: p.frame.width, height: p.frame.height)
         let r = ImageRenderer(content: vue)

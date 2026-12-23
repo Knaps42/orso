@@ -225,7 +225,7 @@ jobs:
         run: |
           D="$RUNNER_TEMP/rendu-ui"; mkdir -p "$D"
           # 5 minutes au plus (l'app s'arrête d'elle-même au bout de 4)
-          perl -e 'alarm shift; exec @ARGV' 300 ./sortie/Orso.app/Contents/MacOS/Orso --rendu-ui "$D" 2>&1 | tee "$D/journal.txt"
+          ORSO_SANS_GPU=1 perl -e 'alarm shift; exec @ARGV' 300 ./sortie/Orso.app/Contents/MacOS/Orso --rendu-ui "$D" 2>&1 | tee "$D/journal.txt"
           code=${PIPESTATUS[0]}
           ls -l "$D"
           test "$code" = 0
