@@ -386,12 +386,12 @@ public func autorisationsMac(demander: Bool = true) -> (Bool, Bool) {
 /// Phrase à dire si macOS bloque encore ce dont l'outil a besoin, sinon nil. Jamais « aucune fenêtre » par erreur.
 /// Limite : macOS ne met souvent à jour l'autorisation d'enregistrer l'écran qu'au redémarrage de l'app.
 public func autorisationManquante(_ outil: String) -> String? {
-    if ["demander_accord", "se_souvenir", "chercher", "terminal", "ecrire_fichier", "ignorer"].contains(outil) { return nil }
+    if ["demander_accord", "se_souvenir", "chercher", "terminal", "ecrire_fichier", "ignorer", "mode_rapide"].contains(outil) { return nil }
     if !AXIsProcessTrusted() {
         return "macOS ne m'autorise pas encore à lire et contrôler les fenêtres. Clique sur l'icône Orso en haut à droite, "
             + "« Réglages et iPhone… », puis « Autoriser » à « Cliquer et taper pour toi »."
     }
-    if ["voir", "zoomer", "agir"].contains(outil) && !CGPreflightScreenCaptureAccess() {
+    if ["voir", "zoomer", "agir", "attendre_changement"].contains(outil) && !CGPreflightScreenCaptureAccess() {
         return "macOS ne m'autorise pas encore à voir l'écran : je ne vois que le fond d'écran. Icône Orso, "
             + "« Réglages et iPhone… », puis « Autoriser » à « Voir l'écran »."
     }

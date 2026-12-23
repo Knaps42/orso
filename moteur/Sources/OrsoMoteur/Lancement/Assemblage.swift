@@ -72,6 +72,7 @@ public final class SourceDifferee: SourceCerveaux, @unchecked Sendable {
     }
     public func cerveauPour(tache: String) async -> Cerveau? { await source?.cerveauPour(tache: tache) }
     public func commandeCerveau(_ phrase: String) async -> String? { await source?.commandeCerveau(phrase) }
+    public func cerveauRapide(pour principal: Cerveau) async -> Cerveau? { await source?.cerveauRapide(pour: principal) }
 }
 
 // MARK: - réglages des cerveaux
@@ -216,8 +217,12 @@ public enum AssemblageCerveaux {
     public static func entreeAgent(_ a: String, chemin: String?, contexte x: ContexteCerveaux) -> EntreeRouteur? {
         switch a {
         case "claude":
+            // jumeau rapide (Haiku, effort bas) : un second processus, dossier à part (son propre fichier MCP), lancé
+            // seulement au premier jeu ou à la première tâche temps réel
+            let rapide = CerveauClaudeCode(config: x.config("claude-code-rapide", nom: "Claude Code rapide (Anthropic)", executable: chemin),
+                                           rapide: true)
             return EntreeRouteur(CerveauClaudeCode(config: x.config("claude-code", nom: "Claude Code (Anthropic)", executable: chemin)),
-                                 cout: .abonnement, vitesse: .moyenne)
+                                 cout: .abonnement, vitesse: .moyenne, rapide: rapide)
         case "codex":
             return EntreeRouteur(CerveauCodex(config: x.config("codex", nom: "Codex (OpenAI)", executable: chemin)), cout: .abonnement, vitesse: .moyenne)
         case "gemini":

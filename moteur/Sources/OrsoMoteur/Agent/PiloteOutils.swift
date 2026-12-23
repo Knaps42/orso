@@ -34,6 +34,11 @@ extension Pilote {
 
     public func appeler(_ nom: String, argumentsJSON: String) async throws -> [Bloc] {
         let a = ((try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8))) as? [String: Any]) ?? [:]
+        // un changement vu par `attendre_changement`, puis l'action suivante : le temps de réaction du cerveau
+        if actif, OUTILS_ACTION.contains(nom), let t = changementVuLe {
+            changementVuLe = nil
+            noterCoup(max(0, horloge().timeIntervalSince(t)))
+        }
         enOutil += 1
         // latence par tour : réflexion de l'IA depuis le dernier résultat (ou le début du tour), puis durée de l'outil
         let debut = horloge()
@@ -48,6 +53,10 @@ extension Pilote {
             var r = try await outil(nom, a)
             if nom != "ignorer" { actionsFaites += 1 }          // une réponse vide après un outil n'est pas « pas pour moi »
             if case .texte(let t)? = r.first, t.hasPrefix("BLOQUÉ") { irritants.noter("bloque", "\(nom) : \(t)") }
+            // ses suites préparées avant d'attendre : redonnées avec le résultat, pour enchaîner sans tout réanalyser
+            if Pilote.OUTILS_PREVU.contains(nom), let p = texteDe(a["prevu"])?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+                r.append(.texte("Tes suites préparées : \(p.prefix(800))\nEnchaîne tout de suite sur celle qui correspond, sans tout réanalyser."))
+            }
             if !precisions.isEmpty {         // ce que l'utilisateur vient de préciser, au cas où le cerveau ne l'a pas encore vu
                 r.append(.texte(precisions.map { "[Précision de l'utilisateur] \($0)" }.joined(separator: "\n")))
                 precisions.removeAll()
@@ -63,7 +72,18 @@ extension Pilote {
     }
 
     func outil(_ nom: String, _ a: [String: Any]) async throws -> [Bloc] {
-        guard actif else { throw ErreurOutil("aucune tâche en cours") }
+        // préparation silencieuse de la demande suivante (TempsReel.swift) : lecture seule, quelques outils. Tant que le
+        // tour de la tâche suivante n'a pas commencé (`enTour`), un appel vient forcément du tour de préparation.
+        let enPreparation = tourAnticipation && !enTour
+        guard actif || enPreparation else { throw ErreurOutil("aucune tâche en cours") }
+        if enPreparation {
+            guard anticipant else { throw ErreurOutil("Préparation annulée : l'utilisateur parle. Termine maintenant, sans rien faire.") }
+            guard Pilote.OUTILS_PREPARATION.contains(nom) else {
+                throw ErreurOutil("Non exécuté : préparation en silence, lecture seule (regarder, voir, zoomer, boutons, chercher). Termine maintenant.")
+            }
+            outilsPreparation += 1
+            guard outilsPreparation <= Pilote.MAX_OUTILS_PREPARATION else { throw ErreurOutil("Assez préparé : termine maintenant en 3 lignes.") }
+        }
         guard let requis = Consignes.requis[nom] else { throw ErreurOutil("outil inconnu : \(nom)") }
         let manque = requis.filter { a[$0] == nil }
         if !manque.isEmpty { throw ErreurOutil("il manque : " + manque.joined(separator: ", ")) }
@@ -73,8 +93,11 @@ extension Pilote {
             precisions.removeAll()
             throw ErreurOutil("Non exécuté : l'utilisateur vient de préciser « \(p) ». Tiens-en compte avant d'agir.")
         }
-        if !["demander_accord", "se_souvenir", "chercher", "terminal", "ecrire_fichier", "ignorer"].contains(nom),
-           let m = await systeme.autorisationManquante(outil: nom) {
+        // attendre la fenêtre en texte n'a besoin que de l'accessibilité, comme `regarder`
+        let besoin = nom == "attendre_changement" && texteDe(a["quoi"]) == "fenetre" ? "regarder" : nom
+        if !["demander_accord", "se_souvenir", "chercher", "terminal", "ecrire_fichier", "ignorer", "mode_rapide"].contains(nom),
+           let m = await systeme.autorisationManquante(outil: besoin) {
+            if enPreparation { return [.texte("BLOQUÉ PAR MACOS : termine sans rien dire.")] }
             dire(.systeme, m)
             return [.texte("BLOQUÉ PAR MACOS : \(m) Ne dis pas qu'il n'y a pas de fenêtre : tu ne peux simplement pas la voir. "
                            + "Dis-le à l'utilisateur en une phrase courte et arrête-toi.")]
@@ -95,8 +118,7 @@ extension Pilote {
                 guard let base = captureEntiere else { throw ErreurOutil("appelle d'abord `voir` sans zone : la zone se lit sur l'écran entier") }
                 let rect = try zoneSur(base, r)
                 let img = try await mains.capturerZone(rect)
-                derniereCapture = img
-                zoneSuivie = rect
+                retenirZone(img, rect)
                 return [.texte("Zone \(img.largeur)x\(img.hauteur) : les coordonnées de `agir` sont maintenant celles de cette image. "
                                + "Pour suivre la même zone, redonne la même `zone` ; `voir` sans zone revient à l'écran entier."),
                         .image(jpeg: img.jpeg)]
@@ -172,6 +194,10 @@ extension Pilote {
             return try await ouvrir(texteDe(a["cible"]) ?? "")
         case "terminal":
             return try await terminal(a)
+        case "attendre_changement":
+            return try await attendreChangement(a)
+        case "mode_rapide":
+            return await outilModeRapide(boolDe(a["actif"]))
         default:
             throw ErreurOutil("outil inconnu : \(nom)")
         }
@@ -180,6 +206,9 @@ extension Pilote {
     /// nil si une capture peut partir vers le cerveau de la conversation, sinon le texte « BLOQUÉ » à lui renvoyer.
     func refusImage() async -> String? {
         if let s = session, !s.prend_images { return "BLOQUÉ : ce cerveau ne lit pas les images. Travaille avec `regarder` (texte)." }
+        if tourAnticipation && !enTour {     // préparation silencieuse : jamais de question, seulement ce qui est déjà permis
+            return decision(session, [.d1, .d2, .d3]).ok ? nil : "BLOQUÉ : pas de capture pendant la préparation en silence ; travaille en texte."
+        }
         let nom = session?.fournisseurDistant.map(nomFournisseur) ?? "l'IA"
         if await obtenir([.d1, .d2, .d3], session, "envoyer une capture de l'écran à \(nom)") { return nil }
         return "BLOQUÉ PAR LA CONFIDENTIALITÉ : l'utilisateur n'a pas autorisé l'envoi de captures. "
@@ -498,6 +527,7 @@ extension Pilote {
         derniereCapture = img
         captureEntiere = img
         zoneSuivie = nil
+        empreinteVue = img.empreinte.map { (zone: nil, empreinte: $0) }
     }
 
     func versImage(_ p: Point) -> Point? {
@@ -596,7 +626,8 @@ extension Pilote {
         for (i, (nom, b)) in zip(noms, actions).enumerated() {
             do {
                 if i > 0 {
-                    if noms[i - 1] == "key" || noms[i - 1].contains("click") { try await pause(0.35) }
+                    // temps réel (jeu) : 0,15 s entre deux clics suffit à une page ; sinon on laisse l'appli réagir
+                    if noms[i - 1] == "key" || noms[i - 1].contains("click") { try await pause(tempsReel ? 0.15 : 0.35) }
                     try await controler()
                 }
                 if nom == "type" {
@@ -633,10 +664,10 @@ extension Pilote {
     /// Image de l'écran si la politique la permet sans demander, sinon le texte de la fenêtre. Si le cerveau suit une
     /// zone (`voir` avec `zone`), seulement cette zone : les coordonnées restent celles de son image.
     func apresAction() async throws -> [Bloc] {
-        try await pause(0.3)
+        try await pause(tempsReel ? 0.15 : 0.3)
         if session?.prend_images ?? false, decision(session, [.d1, .d2, .d3]).ok {
             if let z = zoneSuivie, let img = try? await mains.capturerZone(z) {
-                derniereCapture = img
+                retenirZone(img, z)
                 return [.texte("Fait. Zone obtenue (mêmes coordonnées) :"), .image(jpeg: img.jpeg)]
             }
             if let img = try? await mains.capturer(zone: nil) {

@@ -247,6 +247,7 @@ public final class MoteurOrso: @unchecked Sendable {
         let source = SourceDifferee()
         let pilote = Pilote(mains: mains, voyant: voyant, systeme: SystemeMacReel(), cerveaux: source, oreille: oreille, dossier: dossier)
         await pilote.reglerVersion(version)
+        await pilote.reglerAnticipation(true)       // préparer en silence la demande suivante (~/.pilote-mac/sans_anticipation : non)
         let irritants = pilote.irritants
         irritants.demarrageMoteur()                 // plantage du moteur précédent : noté pour l'audit
         oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }

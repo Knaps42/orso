@@ -182,6 +182,76 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — temps réel et anticipation : attendre sans l'IA, cerveau rapide, préchauffage, anticipation partout (`fix/temps-reel`, base `feat/moteur-swift` f654c15)
+- Agent/LLM : Claude (Opus), sous-agent. Constat mesuré sur le vrai Mac : une partie d'échecs contre l'ordinateur prenait 8 à 10 s
+  par coup (voir → réflexion → agir, puis des aller-retours de l'IA pour attendre le coup adverse). Demande de l'utilisateur :
+  réfléchir vite et anticiper, « pour tout, pas seulement les échecs ».
+- Fichiers : `moteur/Sources/OrsoMoteur/Agent/TempsReel.swift` (nouveau), `Agent/Pilote.swift`, `Agent/PiloteOutils.swift`,
+  `Agent/PilotePrecoce.swift`, `Agent/Consignes.swift`, `Contrats.swift`, `Cerveaux/ClaudeCode.swift`, `Cerveaux/RouteurCerveaux.swift`,
+  `Cerveaux/Choix.swift`, `Cerveaux/PolitiqueDonnees.swift`, `Lancement/Assemblage.swift`, `Lancement/MoteurOrso.swift`,
+  `Mac/MainsMac.swift`, `Mac/Accessibilite.swift`, tests `moteur/Tests/OrsoMoteurTests/TempsReelTests.swift` (20 tests).
+- Décisions :
+  1. Outil `attendre_changement` (zone facultative, `delai_max_s` 30 par défaut et 120 au plus, `seuil` en % : 0,5 par défaut,
+     `quoi` = ecran | fenetre), exécuté par Orso SANS l'IA : `Mains.empreinte(zone:)` (vignette 160×100 en niveaux de gris de la
+     capture brute, calculée et gardée sur le Mac, jamais envoyée) toutes les 100 ms ; rendu dès que la zone a changé puis n'a plus
+     bougé pendant 250 ms (deux lectures au moins ; une animation sans fin est rendue après 3 s), avec l'image (fenêtres privées
+     noircies, `capturerStable` : pas de seconde attente). Référence = l'empreinte de la DERNIÈRE image vue par le cerveau
+     (`Capture.empreinte`, posée par `MainsMac.prendre`) : un coup joué pendant qu'il réfléchissait revient tout de suite au lieu
+     d'être raté. `quoi: fenetre` : la fenêtre lue en texte rendue dès qu'elle a changé et ne bouge plus (page qui charge).
+     Interrompu par « stop » (comme tout outil) et par une précision de l'utilisateur. Au-delà de 90 s, la couche MCP répond
+     « rappelle le même outil » (comportement existant) : l'attente continue.
+  2. Réponses préparées : champ `prevu` sur `attendre_changement`, `agir`, `agir_sur`, `ouvrir`, `terminal` ; le cerveau y écrit
+     ses suites AVANT d'attendre, Orso les lui redonne avec le résultat (« Tes suites préparées… enchaîne »). Choix documenté :
+     Orso n'exécute jamais seul une suite préparée. Une vérification par pixels ne dit pas quel coup a été joué (la surbrillance du
+     coup précédent qui s'efface change aussi des cases) : rapide mais faux. Le cerveau choisit sur l'image, en un seul `agir`.
+  3. Mode rapide : jumeau `claude-code-rapide` (second processus Claude Code, dossier `cerveaux/claude-code-rapide`, même compte,
+     même destinataire Anthropic) lancé avec `--model haiku --effort low --fallback-model sonnet`. Vérifié dans la documentation
+     officielle (code.claude.com/docs/en/cli-reference et model-config, 23/12/2026) : `--model` accepte `sonnet`, `opus`,
+     `haiku`, `fable` ou un nom complet ; `--effort` : `low`, `medium`, `high`, `xhigh`, `max` (selon le modèle, sinon le plus haut
+     niveau permis en dessous) ; `haiku` = Haiku 5.5 sur l'API Anthropic (effort pris en charge), « toujours disponible » ;
+     `--fallback-model` bascule si le modèle est surchargé, indisponible ou non accessible au compte (Sonnet, effort bas).
+     Choisi par l'intention (`Pilote.intentionRapide` : jeu, partie, échecs, joue, vite, rapide, réflexe… sauf « joue la musique »,
+     « une partie du texte », « jeu de données ») ou une suite courte d'une tâche temps réel (« encore une », « rejoue ») ; ou par
+     l'outil `mode_rapide(actif)` (le principal passe la main à la fin de son tour, le jumeau la rend pour une analyse, deux
+     passages au plus par tâche, la zone suivie est redonnée avec ses coordonnées). Le principal n'est même pas sollicité pour une
+     partie. Gardé chaud pour la conversation (refermé avec elle, ou après 10 min sans servir). S'il ne démarre pas (aucune action
+     faite), le principal refait la même demande et le mode rapide est coupé pour la conversation (irritant `mode_rapide`).
+     Délégation sans élargissement : même famille, MÊME destinataire, seulement si la politique permet déjà ce destinataire ; un
+     accord à demander en plein jeu, un refus ou un autre fournisseur : pas de jumeau (`RouteurCerveaux.cerveauRapide`).
+  4. Consignes : section « Anticipe, dans toutes les tâches » (planifier toute la séquence, lots `agir_sur`/`agir`, jamais une action
+     par tour, `attendre_changement` au lieu de voir/regarder/wait répétés, préparer la suite pendant chaque attente dans `prevu`,
+     lire la page dès qu'elle revient) ; « Jeux et temps réel » : un coup = un seul `agir` (clic départ, clic arrivée, jamais
+     glisser) puis aussitôt `attendre_changement` sur la même zone, anticiper 3-4 coups dans `prevu`, viser < 2 s. La ligne
+     `mode_rapide` dépend du cerveau (Claude Code : passer la main ; le jumeau : rendre la main ; les autres : ne pas l'appeler).
+     Pauses entre clics 0,15 s (au lieu de 0,35) et après action 0,15 s (au lieu de 0,3) pendant une tâche temps réel.
+  5. Préchauffage : `CerveauPrechauffable` implémenté par `CerveauClaudeCode.prechauffer()` (démarre le processus stream-json avec
+     les consignes et le serveur MCP, sans écrire aucun message) et relayé par `CerveauGarde` et `CerveauAvecRepli`. Utilisé dès un
+     début de phrase FIABLE (nommé « Orso » ou voix reconnue ; une voix de fond ne préchauffe plus rien) : le cerveau de la
+     conversation (une fois par minute) et, pour une intention temps réel, le jumeau rapide ; aussi quand le principal appelle
+     `mode_rapide`. Un cerveau préchauffé qui ne devient pas la conversation est refermé après 10 min.
+  6. Anticipation de la demande suivante : après une tâche réussie avec des outils, UNE préparation silencieuse par le même cerveau
+     (lecture seule : `regarder`, `voir`, `zoomer`, `boutons`, `chercher` ; 6 outils et 60 s au plus ; rien d'affiché ni de dit ;
+     jamais de question : une capture n'est prise que si la politique la permet déjà). Seulement si la politique autorise ce
+     cerveau SANS demander (jamais en « au cas par cas »), pas après un jeu (le `prevu` s'en charge), pas après une question d'Orso,
+     pas au canal d'essai. Annulée dès qu'il reparle (interruption du cerveau ; un appel d'outil arrivé après est refusé). Le
+     résultat (600 caractères) est redonné à la demande suivante (« [Préparé en avance, en silence] … »). Activée par l'app
+     (`reglerAnticipation(true)` dans MoteurOrso) ; `~/.pilote-mac/sans_anticipation` la coupe. Point à valider par l'utilisateur
+     (cahier privacy-first) : c'est un tour de cerveau qu'il n'a pas demandé, même s'il reste dans ce que son mode autorise déjà.
+  7. Mesures : irritant `latence_coup` (temps entre le changement vu par `attendre_changement` et l'action suivante ; noté au-delà
+     de 2 s, 5 fois au plus par tâche) et résumé de fin de tâche dans `journal.log` (« latence_coup : n coup(s), moyenne, max ») ;
+     réactivité : fin de sa phrase → 1re action et 1er mot, irritant `latence` au-delà de 2 s (avant : 3 s, première réaction
+     seulement), résumé dans le journal (la demande, puis moyenne et max sur les 50 dernières).
+- Tests : `swift build && swift test` sous Linux (Swift 6.0.3) : 401 tests, 0 échec (381 avant + 20). Faux écran qui change après
+  N lectures (animation comprise), changement avant l'appel, délai, stop, précision, fenêtre en texte, faux cerveau rapide (choix
+  par intention, outil dans les deux sens, repli), routeur sous la politique, arguments du jumeau, préchauffage (processus lancé
+  sans rien écrire puis réutilisé ; partiel nommé ou non), anticipation (lecture seule, rien montré, servie ensuite, annulée,
+  coupée), réactivité.
+- Limites : le code macOS (`MainsMac.empreinte`, `capturerStable`, empreinte posée dans `prendre`) n'est pas compilé sous Linux
+  (relu à la main, calqué sur `prendre`) ; la vitesse réelle de Haiku sur une partie et le coût de l'empreinte à 10 Hz sur un écran
+  5K ne sont pas mesurés ; aucun essai sur le vrai Mac.
+- Prochaine action : construire, jouer une partie contre l'ordinateur sur le vrai Mac et lire `latence_coup` et « réactivité » dans
+  `journal.log` ; si le cerveau rapide est trop faible aux échecs, essayer `sonnet --effort low` comme modèle du jumeau.
+
 ### 2026-12-23 — audit visuel : orbe ronde, bulles jamais coupées, curseur stable, plus de carte « toi » (`fix/audit-visuel`, base `feat/moteur-swift` 738c4bd)
 - Agent/LLM : Claude (Opus), sous-agent. Remarques de l'utilisateur sur la 0.91 : curseur qui « change à gauche, à droite »,
   orbe « rectangulaire carrée autour du rond », bulles « coupées, mal cadrées », « ne plus écrire ce que moi je te disais ».

@@ -25,8 +25,12 @@ public struct EntreeRouteur: Sendable {
     public var vitesse: VitesseCerveau
     /// Peut mener une tâche longue à plusieurs étapes (faux pour le petit modèle d'Apple).
     public var tachesLongues: Bool
-    public init(_ cerveau: Cerveau, cout: CoutCerveau, vitesse: VitesseCerveau = .moyenne, tachesLongues: Bool = true) {
-        self.cerveau = cerveau; self.cout = cout; self.vitesse = vitesse; self.tachesLongues = tachesLongues
+    /// Jumeau rapide pour les tâches temps réel (jeux, réflexes) : même fournisseur, modèle plus léger (Claude Code :
+    /// Haiku). Démarré à la demande, gardé chaud par le Pilote tant que la conversation dure. nil : pas de jumeau.
+    public var rapide: Cerveau?
+    public init(_ cerveau: Cerveau, cout: CoutCerveau, vitesse: VitesseCerveau = .moyenne, tachesLongues: Bool = true,
+                rapide: Cerveau? = nil) {
+        self.cerveau = cerveau; self.cout = cout; self.vitesse = vitesse; self.tachesLongues = tachesLongues; self.rapide = rapide
     }
 }
 
@@ -185,6 +189,24 @@ public actor RouteurCerveaux {
     public func cerveauPour(tache texte: String) async -> Cerveau? {
         let courte = texte.count < 80 && !texte.contains("\n")
         return try? await choisir(BesoinTache(niveaux: [.d1, .d2], courte: courte), silencieux: texte.isEmpty).cerveau
+    }
+
+    /// Le jumeau rapide du cerveau `principal` (mode rapide : jeux, réflexes, interfaces qui bougent), placé derrière la
+    /// politique, ou nil. Une délégation n'élargit jamais les autorisations : même famille, MÊME destinataire que le
+    /// principal, et seulement si la politique permet déjà ce destinataire (un refus ou un accord à demander en plein
+    /// jeu : le principal continue seul). Aucun autre fournisseur n'est essayé à sa place.
+    public func cerveauRapide(pour principal: Cerveau) async -> Cerveau? {
+        guard let e = entrees.first(where: { $0.cerveau.identifiant == principal.identifiant }), let r = e.rapide,
+              r.fournisseurDistant == principal.fournisseurDistant else { return nil }
+        let d = await politique.decider(DemandeDonnees(fournisseur: r.fournisseurDistant, niveaux: [.d1, .d2],
+                                                       finalite: "mode rapide (même fournisseur que la conversation)"))
+        switch d {
+        case .refuser: return nil
+        case .confirmer where !confirmationParAppelant: return nil
+        default: break
+        }
+        guard await r.disponible() else { return nil }
+        return CerveauGarde(r, politique: politique, demanderAccord: demanderAccord, confirmationParAppelant: confirmationParAppelant)
     }
 
     /// Texte court sans outils (intention, résumé, reformulation) par une IA LOCALE seulement : modèle d'Apple
