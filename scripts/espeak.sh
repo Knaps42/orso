@@ -22,7 +22,7 @@ SRC="$TRAVAIL/espeak-ng-$VERSION"
 VERIFIE="archive sha256 $EMPREINTE"
 if ! { [ -f "$ARCHIVE" ] && [ "$(somme "$ARCHIVE")" = "$EMPREINTE" ]; }; then
   rm -f "$ARCHIVE.part"
-  curl -fsSL --retry 3 --retry-delay 5 -o "$ARCHIVE.part" "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/$VERSION.tar.gz" || true
+  curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors -o "$ARCHIVE.part" "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/$VERSION.tar.gz" || true
   if [ -f "$ARCHIVE.part" ] && [ "$(somme "$ARCHIVE.part")" = "$EMPREINTE" ]; then
     mv "$ARCHIVE.part" "$ARCHIVE"
   else

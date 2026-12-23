@@ -19,7 +19,7 @@ PARAKEET=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
 modele() {      # fichier, adresse, empreinte
   local f="$CACHE/$1"
   [ -f "$f" ] && echo "$3  $f" | shasum -a 256 -c --status && return 0
-  curl -fsSL --retry 3 -o "$f.part" "$B/$2"
+  curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors -o "$f.part" "$B/$2"
   echo "$3  $f.part" | shasum -a 256 -c --status || { rm -f "$f.part"; echo "$1 : fichier différent de celui attendu"; exit 1; }
   mv "$f.part" "$f"
 }
@@ -57,7 +57,7 @@ echo "== Moteur Swift : bibliothèque vocale sherpa-onnx (API C, même version q
 FW="$APP/Contents/Frameworks"; mkdir -p "$FW"
 ROUE="$SORTIE/roue-sherpa"; rm -rf "$ROUE"; mkdir -p "$ROUE"
 # la roue officielle de PyPI, prise directement (sans Python) : celle de cette puce, sinon l'universelle
-INDEX=$(curl -fsSL --retry 3 https://pypi.org/simple/sherpa-onnx-core/)
+INDEX=$(curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors https://pypi.org/simple/sherpa-onnx-core/)
 LIEN=""
 for motif in "macosx_[0-9_]*_${PUCE}\.whl" "macosx_[0-9_]*_universal2\.whl"; do
   LIEN=$(echo "$INDEX" | { grep -oE "href=\"[^\"]*sherpa_onnx_core-2\.0\.4-py3-none-$motif[^\"]*\"" || true; } | head -1 | sed -e 's/^href="//' -e 's/"$//')
@@ -66,7 +66,7 @@ done
 [ -n "$LIEN" ] || { echo "roue sherpa-onnx-core 2.0.4 introuvable pour $PUCE"; exit 1; }
 case "$LIEN" in http*) ;; *) LIEN="https://pypi.org${LIEN}" ;; esac
 NOMROUE=$(basename "${LIEN%%#*}")
-curl -fsSL --retry 3 -o "$ROUE/$NOMROUE" "${LIEN%%#*}"
+curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors -o "$ROUE/$NOMROUE" "${LIEN%%#*}"
 ATTENDU="${LIEN##*#sha256=}"
 [ "$ATTENDU" = "$LIEN" ] || echo "$ATTENDU  $ROUE/$NOMROUE" | shasum -a 256 -c --status || { echo "roue sherpa altérée"; exit 1; }
 ( cd "$ROUE" && unzip -qo "./$NOMROUE" )
