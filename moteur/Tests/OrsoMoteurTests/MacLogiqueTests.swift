@@ -25,10 +25,10 @@ final class MacLogiqueTests: XCTestCase {
     }
 
     func testSensible() {
-        for n in ["Supprimer", "Envoyer", "Payer", "Passer la commande", "Ne pas enregistrer", "Se déconnecter", "Quitter"] {
+        for n in ["Supprimer", "Envoyer", "Payer", "Passer la commande", "Ne pas enregistrer", "Se déconnecter"] {
             XCTAssertTrue(sensible(n), n)
         }
-        for n in ["Continuer", "Pays", "Virtuel", "Lecture", "Enregistrer", "Ouvrir"] { XCTAssertFalse(sensible(n), n) }
+        for n in ["Continuer", "Pays", "Virtuel", "Lecture", "Enregistrer", "Ouvrir", "Quitter"] { XCTAssertFalse(sensible(n), n) }
     }
 
     // MARK: numérotation

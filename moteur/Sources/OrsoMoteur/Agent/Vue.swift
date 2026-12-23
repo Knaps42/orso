@@ -201,7 +201,7 @@ public struct ErreurOutil: Error, CustomStringConvertible, Equatable {
 /// Actions qui engagent (envoyer, payer, supprimer…) : mots entiers, pas « Continuer », « Pays » ou « Virtuel ».
 public let SENSIBLE = Motif(#"\b(supprim\w*|effac\w*|envo[iy]\w*|pay(?:er|ez|e|ment|ments)|achet\w*|acheter|achat|paiement|commander|passer (?:la )?commande|"#
     + #"publi(?:er|ez|cation)|virement\w*|erase|delete\w*|send|buy|purchase|order|pay|submit|soumettre|"#
-    + #"desinstall\w*|uninstall|installer|reinitialis\w*|reset|vider|empty|trash|corbeille|signer|deconnect\w*|log ?out|quitter|quit|"#
+    + #"desinstall\w*|uninstall|installer|reinitialis\w*|reset|vider|empty|trash|corbeille|signer|deconnect\w*|log ?out|"#
     + #"autoriser|allow|remplacer|replace|ecraser|retirer|remove|partager|share|resili\w*|formater|format|"#
     + #"transf[eé]rer|transfer|discard|don't save|ne pas enregistrer)\b"#)
 let NEGATION = Motif(#"\b(ne|pas|non|sans|not|no|don't|dont|never|jamais)\b"#)

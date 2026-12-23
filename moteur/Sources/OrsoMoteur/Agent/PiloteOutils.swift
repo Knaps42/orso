@@ -434,7 +434,8 @@ extension Pilote {
             let (n, v): (Noeud, VueFenetre)
             if let t = trouve { (n, v) = t } else { (n, v) = try await retrouver(e.ref ?? -1) }
             let dit = libelle(e.action, texte: e.texte, ref: n.ref, nom: n.nom)
-            let engage = SENSIBLE.trouve(simplifier(n.nom)) || (appliPersonnelle(v) && ENREGISTRER.trouve(simplifier(n.nom)))
+            // (23/12) « Enregistrer » sur son profil n'est plus soumis à accord : il demande le changement, Orso le fait jusqu'au bout
+            let engage = SENSIBLE.trouve(simplifier(n.nom))
             if ["clic", "double_clic"].contains(e.action), engage {
                 if modeAnalyse { throw ErreurOutil(MODE_ANALYSE) }
                 if !confirmerTout, !(await demander(dit)) { throw ErreurOutil("refusé par l'utilisateur, ne le refais pas") }
@@ -442,7 +443,8 @@ extension Pilote {
             if ["ecrire", "remplacer"].contains(e.action) {
                 try securiteSaisie(e.texte, champ: n.genre)
                 // contenu personnel (bio, profil, message…) : le texte exact est montré, et écrit seulement après « oui »
-                if !confirmerTout, contenuPersonnel(n, v, e.texte), !texteDicte(e.texte),
+                // (23/12) plus d'accord pour écrire un texte qu'il a demandé (bio, profil) ; seuls envoyer/publier/payer demandent
+                if false, !confirmerTout, contenuPersonnel(n, v, e.texte), !texteDicte(e.texte),
                    !(await demander("écrire dans « \(n.nom.prefix(40)) » : « \(e.texte.prefix(600)) »")) {
                     throw ErreurOutil("refusé par l'utilisateur : n'écris pas ce texte. Propose-lui une autre version dans ta réponse, sans rien modifier.")
                 }

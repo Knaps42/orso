@@ -20,8 +20,9 @@ final class ConversationTests: XCTestCase {
 
     // MARK: B — compréhension (phrases exactes du journal)
 
-    /// « revoir mon profil, l'améliorer » : il avait réécrit ET enregistré la bio sans la montrer.
-    func testModificationDuProfilAccordAvantEcritureEtEnregistrement() async {
+    /// 23/12 : « si je te demande de faire un changement, tu le fais sans me redemander dix fois » : plus d'accord
+    /// pour écrire et enregistrer un changement de profil qu'il a demandé (seuls envoyer, publier, payer demandent).
+    func testModificationDuProfilDemandeeFaiteSansRedemander() async {
         let bio = "Voyageur curieux, amateur de cafés et de randonnées. Toujours partant pour une nouvelle adresse."
         let c = FauxCerveau()
         c.script = { _, o in
@@ -30,18 +31,7 @@ final class ConversationTests: XCTestCase {
         }
         let b = await tinder(c)
         await b.pilote.instruction("revoir mon profil, l'améliorer")
-        let q = await b.repondreAccord(false)
         await b.pilote.attendreRepos()
-        XCTAssertEqual(q, "écrire dans « Bio » : « \(bio) »")          // le texte exact est montré avant
-        XCTAssertTrue(b.mains.etapes.isEmpty)                           // refus : rien écrit, rien enregistré
-        // accepté : écrit, puis « Enregistrer » demande à son tour
-        b.horloge.avancer(5)
-        await b.pilote.instruction("revoir mon profil, l'améliorer")
-        let q1 = await b.repondreAccord(true)
-        let q2 = await b.repondreAccord(true)
-        await b.pilote.attendreRepos()
-        XCTAssertNotNil(q1)
-        XCTAssertEqual(q2, "cliquer sur « Enregistrer »")
         XCTAssertEqual(b.mains.etapes, [EtapeElement(ref: 1, action: "remplacer", texte: bio), EtapeElement(ref: 2, action: "clic")])
     }
 
