@@ -168,7 +168,7 @@ public func comprendre(_ phrase: String, _ ctx: ContexteLocal = ContexteLocal())
     if c.count > 1, let cible = c[1] { return .clic(NOMBRES[cible] ?? cible) }
     let r = Motif(#"(?is)^(?:cherche|recherche)\s+(.+)$"#).groupes(brut)
     if r.count > 1, let quoi = r[1] { return .url("https://www.google.com/search?q=" + encoderRecherche(quoi)) }
-    let o = Motif(#"^(?:va sur|ouvre|ouvrir|lance|lancer)\s+(?:le site |l'appli(?:cation)? |l')?(.+)$"#).groupes(t)
+    let o = Motif(#"^(?:va sur|aller sur|allez sur|ouvre|ouvrir|lance|lancer)\s+(?:le site |l'appli(?:cation)? |l')?(.+)$"#).groupes(t)
     if o.count > 1, var nom = o[1] {
         nom = nom.replacingOccurrences(of: " point ", with: ".")
         if Motif(#"[a-z0-9 -]+\.[a-z]{2,4}"#).entier(nom) { nom = nom.replacingOccurrences(of: " ", with: "") }
@@ -176,7 +176,7 @@ public func comprendre(_ phrase: String, _ ctx: ContexteLocal = ContexteLocal())
             return .url("https://" + Motif("^https?://").remplacer(nom, par: ""))
         }
         if let site = SITES[nom], !(ctx.surMac && appliProche(nom, choix: ctx.applis) != nil) { return .url(site) }
-        if !t.hasPrefix("va ") && Motif(#"[a-z0-9][a-z0-9 .'+-]*"#).entier(nom) {
+        if !t.hasPrefix("va ") && !t.hasPrefix("aller ") && !t.hasPrefix("allez ") && Motif(#"[a-z0-9][a-z0-9 .'+-]*"#).entier(nom) {
             if let a = APPLIS[nom] { return .appli(a) }
             if !ctx.surMac { return .appli(nom) }
             // sur le Mac, une appli qui n'existe pas n'est pas un ordre direct : le cerveau s'en charge (site, recherche…)

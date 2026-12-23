@@ -4,7 +4,11 @@
 // avec une orbe qui bat au rythme de ta voix. La pile se déplace à la souris (position gardée) ; double-clic = retour.
 // Le moteur (dans l'app) lui passe directement les messages de l'ancien voyant.py (VoyantBulle, moteur_swift.swift) :
 //   {"etat": "repos|ecoute|reflechit|agit|accord", "texte": "…"}   {"bulle": "…", "qui": "claude|systeme|toi"}
-// Rien de tout cela n'apparaît dans les captures d'écran d'Orso.
+// Rien de tout cela n'apparaît dans les captures d'écran d'Orso : le moteur lit donc ce que montre la bulle
+// (`resume`, donné au cerveau à chaque demande) pour qu'Orso ne dise jamais « je ne vois pas de bulle ».
+// Une réponse prend la taille de son texte (jusqu'à 70 % de la hauteur de l'écran, puis elle défile, fin visible),
+// s'efface seule (4 s + 60 ms par caractère, 45 s au plus), disparaît en fondu dès qu'une vidéo ou une appli passe
+// en plein écran ou qu'on dit « cache la bulle ». Un clic la garde ; un second clic la ferme.
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -15,6 +19,7 @@ struct Carte: Identifiable, Equatable {
     let id = UUID()
     let sorte: Sorte
     let texte: String
+    let depuis = Date()
 }
 
 final class EtatBulle: ObservableObject {
@@ -24,6 +29,12 @@ final class EtatBulle: ObservableObject {
     @Published var niveau: CGFloat = 0
     /// Il écoute (conversation ouverte) : seule l'orbe s'affiche, sans texte.
     @Published var orbe = false
+    /// Un clic a gardé les réponses à l'écran : elles ne s'effacent plus seules.
+    @Published var gardee = false
+    /// Hauteur au-delà de laquelle le texte d'une carte défile (70 % de l'écran, moins la marge).
+    @Published var hauteurMax: CGFloat = 520
+    /// La souris est sur la bulle : rien ne s'efface pendant qu'on lit.
+    var survol = false
     var visible: Bool { orbe || !vivant.isEmpty || !cartes.isEmpty }
 }
 
@@ -65,25 +76,61 @@ struct VueCarte<Icone: View>: View {
     var taille: CGFloat = 13
     var poids: Font.Weight = .regular
     var couleur: Color = .white
+    var hauteurMax: CGFloat = 520
+    var gardee = false
+
+    /// Largeur adaptée au texte : étroite pour une phrase, plus large pour une longue réponse (moins de lignes).
+    static func largeur(_ texte: String) -> CGFloat {
+        switch texte.count {
+        case ..<160: return 380
+        case ..<600: return 440
+        default: return 520
+        }
+    }
+
+    /// Hauteur réelle du texte à cette largeur (même police que l'affichage), pour savoir s'il faut défiler.
+    static func hauteur(_ texte: String, taille: CGFloat, semigras: Bool, largeur: CGFloat) -> CGFloat {
+        var police = NSFont.systemFont(ofSize: taille, weight: semigras ? .semibold : .regular)
+        if let d = police.fontDescriptor.withDesign(.rounded), let p = NSFont(descriptor: d, size: taille) { police = p }
+        let r = (texte as NSString).boundingRect(with: NSSize(width: largeur, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                 attributes: [.font: police])
+        return ceil(r.height) + 4
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        let largeur = VueCarte.largeur(texte)
+        let defile = VueCarte.hauteur(texte, taille: taille, semigras: poids == .semibold, largeur: largeur) > hauteurMax
+        HStack(alignment: defile ? .top : .center, spacing: 10) {
             icone.frame(width: 22, height: 22)
-            if texte.count > 420 {      // réponse longue : tout le texte, avec défilement
-                ScrollView(.vertical, showsIndicators: true) {
-                    Text(texte)
-                        .font(.system(size: taille, weight: poids, design: .rounded))
-                        .foregroundColor(couleur)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: 380, alignment: .leading)
-                        .textSelection(.enabled)
+            if defile {
+                // plus haut que 70 % de l'écran : tout le texte, qui défile, la fin visible
+                ScrollViewReader { lecteur in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(texte)
+                                .font(.system(size: taille, weight: poids, design: .rounded))
+                                .foregroundColor(couleur)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: largeur, alignment: .leading)
+                                .textSelection(.enabled)
+                            Color.clear.frame(width: 1, height: 1).id("fin")
+                        }
+                    }
+                    .frame(width: largeur + 8, height: hauteurMax)
+                    .onAppear { DispatchQueue.main.async { lecteur.scrollTo("fin", anchor: .bottom) } }
+                    .onChange(of: texte) { _ in DispatchQueue.main.async { lecteur.scrollTo("fin", anchor: .bottom) } }
                 }
-                .frame(width: 380, height: 300)
             } else {
+                // pile la taille du texte : rien n'est coupé
                 Text(texte)
                     .font(.system(size: taille, weight: poids, design: .rounded))
                     .foregroundColor(couleur)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 380, alignment: .leading)
+                    .frame(maxWidth: largeur, alignment: .leading)
+            }
+            if gardee {
+                Image(systemName: "pin.fill").font(.system(size: 9, weight: .semibold)).foregroundColor(.white.opacity(0.45))
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -127,19 +174,22 @@ struct VueBulle: View {
             }
             if !e.vivant.isEmpty {
                 VueCarte(icone: Orbe(teinte: teintes[e.etat] ?? .white, niveau: e.niveau), texte: e.vivant,
-                         poids: .semibold)
+                         poids: .semibold, hauteurMax: e.hauteurMax)
                     .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity))
             }
             ForEach(e.cartes) { c in
                 VueCarte(icone: IconeCarte(sorte: c.sorte), texte: c.texte,
                          taille: c.sorte == .reponse ? 14 : 13,
-                         couleur: c.sorte == .toi ? .white.opacity(0.75) : .white)
+                         couleur: c.sorte == .toi ? .white.opacity(0.75) : .white,
+                         hauteurMax: e.hauteurMax,
+                         gardee: e.gardee && (c.sorte == .reponse || c.sorte == .systeme))
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                             removal: .opacity.combined(with: .scale(scale: 0.95))))
             }
         }
         .padding(14)          // marge pour les ombres
         .fixedSize(horizontal: true, vertical: true)
+        .onHover { dedans in e.survol = dedans }
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: e.cartes)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.vivant)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: e.orbe)
@@ -157,7 +207,13 @@ final class HoteBulle: NSHostingView<VueBulle> {
     var auDoubleClic: (() -> Void)?
     var apresDeplacement: (() -> Void)?
     var auClic: (() -> Void)?
+    /// La vue SwiftUI a changé de taille (texte plus long, carte ajoutée ou retirée) : la fenêtre suit.
+    var auChangementDeTaille: (() -> Void)?
     private var depart = NSPoint.zero
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        auChangementDeTaille?()
+    }
     private var bouge = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -172,7 +228,7 @@ final class HoteBulle: NSHostingView<VueBulle> {
         w.setFrameOrigin(NSPoint(x: p.x - depart.x, y: p.y - depart.y))
     }
     override func mouseUp(with event: NSEvent) {
-        if event.clickCount < 2 { bouge ? apresDeplacement?() : auClic?() }   // un simple clic ferme les réponses
+        if event.clickCount < 2 { bouge ? apresDeplacement?() : auClic?() }   // un clic garde la réponse, un second la ferme
     }
 }
 
@@ -181,10 +237,25 @@ final class Bulle: NSObject {
     private var panneau: PanneauBulle!
     private var hote: HoteBulle!
     private var liseré: NSPanel?
-    private var cacher: DispatchWorkItem?
+    private var fondu: DispatchWorkItem?
     private var minuterie: Timer?
     private var derniere = ""
+    private var ajustementPrevu = false
+    private var pleinEcranAvant = false
+    private var tic = 0
+    private var observateurs: [NSObjectProtocol] = []
     var niveauMicro: () -> CGFloat = { 0 }
+
+    /// Ce que montre la bulle, lu par le moteur (fil quelconque) : protégé par un verrou.
+    private let verrou = NSLock()
+    private var _resume = BulleAffichee()
+    var resume: BulleAffichee { verrou.withLock { _resume } }
+
+    private func publier() {
+        let r = BulleAffichee(textes: e.cartes.map { ($0.sorte == .toi ? "ta phrase : " : "") + $0.texte },
+                              depuis: e.cartes.map(\.depuis).min(), gardee: e.gardee)
+        verrou.withLock { _resume = r }
+    }
 
     func demarrer() {
         hote = HoteBulle(rootView: VueBulle(e: e))
@@ -205,18 +276,69 @@ final class Bulle: NSObject {
         hote.apresDeplacement = { [weak self] in self?.deplacee() }
         hote.auClic = { [weak self] in
             guard let s = self else { return }
-            s.e.cartes.removeAll()
-            s.derniere = ""
-            s.ajuster()
+            let reponses = s.e.cartes.contains { $0.sorte == .reponse || $0.sorte == .systeme }
+            if reponses && !s.e.gardee {
+                s.e.gardee = true            // premier clic : la réponse reste affichée
+                s.publier()
+            } else {
+                s.cacher()                   // second clic (ou rien à garder) : fermée
+            }
         }
+        hote.auChangementDeTaille = { [weak self] in self?.ajusterBientot() }
         minuterie = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let s = self, s.panneau.isVisible, s.e.orbe || !s.e.vivant.isEmpty else { return }
+            guard let s = self, s.panneau.isVisible else { return }
+            s.tic += 1
+            if s.tic % 10 == 0 { s.surveillerPleinEcran() }         // deux fois par seconde
+            guard s.e.orbe || !s.e.vivant.isEmpty else { return }
             let n = min(1, s.niveauMicro() * 3)
             if abs(n - s.e.niveau) > 0.02 { s.e.niveau = n }
         }
+        let centre = NSWorkspace.shared.notificationCenter
+        for nom in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            observateurs.append(centre.addObserver(forName: nom, object: nil, queue: .main) { [weak self] _ in
+                // l'animation du passage en plein écran dure ~0,7 s : on regarde juste après, puis encore un peu plus tard
+                for d in [0.2, 0.9] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { self?.surveillerPleinEcran() } }
+            })
+        }
+    }
+
+    /// « Cache la bulle », second clic, passage en plein écran : les cartes s'effacent tout de suite, en fondu.
+    func cacher() {
+        e.cartes.removeAll()
+        e.gardee = false
+        e.survol = false
+        derniere = ""
+        ajuster(delai: 0)
+    }
+
+    /// Une vidéo ou une appli vient de passer en plein écran : la bulle s'efface (elle ne reste pas sur le film).
+    private func surveillerPleinEcran() {
+        let plein = Bulle.pleinEcranDevant()
+        defer { pleinEcranAvant = plein }
+        if plein && !pleinEcranAvant && !e.cartes.isEmpty { cacher() }
+    }
+
+    /// L'appli au premier plan (pas Orso) a une fenêtre de la taille exacte d'un écran : plein écran (vidéo, jeu, appli).
+    /// La liste des fenêtres donne leurs dimensions sans autorisation d'enregistrement de l'écran.
+    static func pleinEcranDevant() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let ecrans = NSScreen.screens.map(\.frame.size)
+        for w in infos {
+            guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier,
+                  (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let d = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: d as CFDictionary) else { continue }
+            if ecrans.contains(where: { abs($0.width - r.width) < 1 && abs($0.height - r.height) < 1 }) { return true }
+        }
+        return false
     }
 
     func arreter() {
+        observateurs.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        observateurs.removeAll()
         minuterie?.invalidate()
         panneau?.orderOut(nil)
         liseré?.orderOut(nil)
@@ -270,12 +392,16 @@ final class Bulle: NSObject {
     }
 
     /// Une carte par information : ta phrase (brève), ce qu'il fait (une seule carte, mise à jour sur place),
-    /// sa réponse (reste affichée en entier jusqu'à un clic ou ta prochaine phrase).
+    /// sa réponse (en entier, effacée seule après un temps proportionnel à sa longueur, sauf si un clic la garde).
     private func ajouter(_ sorte: Sorte, _ texte: String) {
         guard texte != derniere else { return }         // pas deux fois la même carte d'affilée
         derniere = texte
-        if sorte == .toi { e.cartes.removeAll { $0.sorte == .reponse || $0.sorte == .systeme } }   // nouvelle demande : on range
+        if sorte == .toi {                              // nouvelle demande : on range
+            e.cartes.removeAll { $0.sorte == .reponse || $0.sorte == .systeme }
+            e.gardee = false
+        }
         if sorte == .action { e.cartes.removeAll { $0.sorte == .action } }                       // action remplacée sur place
+        if e.cartes.isEmpty { pleinEcranAvant = Bulle.pleinEcranDevant() }   // réponse demandée en plein écran : montrée
         let c = Carte(sorte: sorte, texte: texte)
         e.cartes.append(c)
         if e.cartes.count > 3 { e.cartes.removeFirst(e.cartes.count - 3) }
@@ -283,22 +409,46 @@ final class Bulle: NSObject {
         switch sorte {
         case .toi: duree = 4
         case .action: duree = 6
-        case .systeme: duree = min(20, 6 + Double(texte.count) / 14)
-        case .reponse: duree = texte.count > 160 ? 600 : min(30, 8 + Double(texte.count) / 10)   // longue : reste jusqu'au clic
+        case .systeme, .reponse: duree = BulleAffichee.duree(caracteres: texte.count)    // 4 s + 60 ms/caractère, 45 s au plus
         }
+        expirer(c, dans: duree)
+    }
+
+    private func expirer(_ c: Carte, dans duree: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + duree) { [weak self] in
-            guard let s = self else { return }
+            guard let s = self, s.e.cartes.contains(where: { $0.id == c.id }) else { return }
+            if c.sorte == .reponse || c.sorte == .systeme {
+                if s.e.gardee { return }                                    // gardée par un clic : reste jusqu'au second
+                // on la lit, souris dessus : un peu plus (2 min au plus, au cas où la sortie de la souris n'arrive jamais)
+                if s.e.survol && Date().timeIntervalSince(c.depuis) < 120 { return s.expirer(c, dans: 3) }
+            }
             s.e.cartes.removeAll { $0.id == c.id }
-            if s.derniere == texte { s.derniere = "" }
+            if s.derniere == c.texte { s.derniere = "" }
             s.ajuster()
         }
     }
 
     // MARK: taille et place
 
+    /// La vue a changé de taille : la fenêtre suit, une fois par tour de boucle (plusieurs changements regroupés).
+    private func ajusterBientot() {
+        guard !ajustementPrevu else { return }
+        ajustementPrevu = true
+        DispatchQueue.main.async { [weak self] in
+            guard let s = self else { return }
+            s.ajustementPrevu = false
+            if s.e.visible { s.ajuster() }
+        }
+    }
+
     /// La fenêtre prend la taille de la pile ; son coin haut-gauche reste où tu l'as mis.
-    private func ajuster(replacer: Bool = false) {
-        cacher?.cancel()
+    /// `delai` : attente avant le fondu quand plus rien n'est affiché (0 : tout de suite).
+    private func ajuster(replacer: Bool = false, delai: Double = 0.6) {
+        fondu?.cancel()
+        publier()
+        let ecranVisible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let hMax = max(160, (ecranVisible.height * 0.70).rounded(.down) - 46)       // 70 % de l'écran, moins marges et padding
+        if abs(e.hauteurMax - hMax) > 1 { e.hauteurMax = hMax }
         if !e.visible {
             let t = DispatchWorkItem { [weak self] in
                 guard let s = self, !s.e.visible else { return }
@@ -306,15 +456,18 @@ final class Bulle: NSObject {
                     ctx.duration = 0.3
                     s.panneau.animator().alphaValue = 0
                 }, completionHandler: {
-                    if !s.e.visible { s.panneau.orderOut(nil) }
+                    if !s.e.visible { s.panneau.orderOut(nil); s.e.survol = false }
                     s.panneau.alphaValue = 1
                 })
             }
-            cacher = t
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: t)
+            fondu = t
+            DispatchQueue.main.asyncAfter(deadline: .now() + delai, execute: t)
             return
         }
+        // après la mise à jour de SwiftUI (sinon fittingSize donne encore l'ancienne taille et le texte est coupé) ;
+        // le changement de taille qui suit est rattrapé par `auChangementDeTaille`
         DispatchQueue.main.async { [self] in
+            guard e.visible else { return }
             hote.layoutSubtreeIfNeeded()
             let taille = hote.fittingSize
             let ecran = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
@@ -326,10 +479,11 @@ final class Bulle: NSObject {
             } else {
                 haut = NSPoint(x: ecran.maxX - taille.width - 8, y: ecran.maxY - 4)     // en haut à droite, comme les notifications
             }
-            var cadre = NSRect(x: haut.x, y: haut.y - taille.height, width: taille.width, height: taille.height)
+            let h = min(taille.height, ecran.height)
+            var cadre = NSRect(x: haut.x, y: haut.y - h, width: min(taille.width, ecran.width), height: h)
             cadre.origin.x = min(max(cadre.minX, ecran.minX), ecran.maxX - cadre.width)
             cadre.origin.y = min(max(cadre.minY, ecran.minY), ecran.maxY - cadre.height)
-            panneau.setFrame(cadre, display: true)
+            if panneau.frame.integral != cadre.integral { panneau.setFrame(cadre, display: true) }
             if !panneau.isVisible {
                 panneau.alphaValue = 0
                 panneau.orderFrontRegardless()

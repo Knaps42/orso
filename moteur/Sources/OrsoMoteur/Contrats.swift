@@ -137,12 +137,45 @@ public protocol Voyant: AnyObject, Sendable {
     func interrompre(par entendu: String)
     /// Orso est en train de parler (voix Piper ou du Mac).
     var parle: Bool { get }
+    /// Ce que montre la bulle de l'app en ce moment (nil : pas de bulle, par exemple sans l'app).
+    /// La bulle est exclue des captures d'écran : c'est la seule façon pour le cerveau de savoir ce qu'elle affiche.
+    var bulleAffichee: BulleAffichee? { get }
+    /// « Cache la bulle » : les cartes s'effacent tout de suite (fondu).
+    func cacherBulle()
 }
 
 public extension Voyant {
     var parle: Bool { false }
     func taire() {}
     func interrompre(par entendu: String) { taire() }
+    var bulleAffichee: BulleAffichee? { nil }
+    func cacherBulle() {}
+}
+
+/// État de la bulle de l'app, lu par le moteur à chaque tâche (la bulle n'apparaît jamais dans les captures).
+public struct BulleAffichee: Sendable, Equatable {
+    /// Textes des cartes visibles, de haut en bas (vide : rien d'affiché).
+    public var textes: [String]
+    /// Depuis quand la carte la plus ancienne encore visible est affichée.
+    public var depuis: Date?
+    /// Un clic l'a gardée à l'écran (elle ne disparaît plus seule).
+    public var gardee: Bool
+    public init(textes: [String] = [], depuis: Date? = nil, gardee: Bool = false) {
+        self.textes = textes; self.depuis = depuis; self.gardee = gardee
+    }
+    public var visible: Bool { !textes.isEmpty }
+
+    /// Durée d'affichage d'une réponse avant qu'elle s'efface seule : 4 s + 60 ms par caractère, 45 s au plus.
+    public static func duree(caracteres n: Int) -> Double { min(45, 4 + 0.06 * Double(max(0, n))) }
+
+    /// La ligne donnée au cerveau avec chaque demande.
+    public func resume(maintenant: Date) -> String {
+        guard visible else { return "[Ta bulle] Rien n'est affiché dans ta bulle en ce moment (elle s'est effacée ou a été cachée)." }
+        let s = depuis.map { max(0, Int(maintenant.timeIntervalSince($0))) }
+        let duree = s.map { $0 < 60 ? "depuis \($0) s" : "depuis \($0 / 60) min" } ?? "en ce moment"
+        let cartes = textes.suffix(3).map { "« " + String($0.prefix(300)) + ($0.count > 300 ? "…" : "") + " »" }.joined(separator: " ; ")
+        return "[Ta bulle] Affichée \(duree)\(gardee ? ", gardée à l'écran par un clic" : ", elle s'effacera seule") : \(cartes)"
+    }
 }
 
 // MARK: - Cerveaux (IA) et outils

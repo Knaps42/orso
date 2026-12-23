@@ -22,6 +22,8 @@ final class BulleEtVoix: Voyant, @unchecked Sendable {
     func taire() { voix.taire() }
     func interrompre(par entendu: String) { voix.interrompre(par: entendu) }
     var parle: Bool { voix.parle }
+    var bulleAffichee: BulleAffichee? { bulle.bulleAffichee }
+    func cacherBulle() { bulle.cacherBulle() }
 }
 
 /// Images de l'écran montré : capture continue allumée seulement quand un téléphone regarde.

@@ -24,6 +24,9 @@ func hexAleatoire(_ octets: Int = 4) -> String {
 public final class Memoire: @unchecked Sendable {
     public struct Note: Codable, Equatable, Sendable {
         public var id: String, texte: String, sorte: String, date: String, valide: Bool
+        /// Appliquée d'elle-même (proposée par le cerveau, non sensible) et pas encore confirmée par l'utilisateur :
+        /// elle guide Orso mais n'ouvre pas le garde-fou anti-fuite (un texte lu à l'écran ne devient pas « dit »).
+        public var auto: Bool? = nil
     }
     public struct Tache: Codable, Equatable, Sendable {
         public var date: String, demande: String, issue: String
@@ -33,6 +36,17 @@ public final class Memoire: @unchecked Sendable {
     /// Jamais gardé : mots de passe, codes, cartes, comptes, clés.
     public static let SECRET = Motif(#"(?i)mot de passe|password|\bmdp\b|code (?:pin|secret|de s[ée]curit[ée])|\bcvv\b|\biban\b|\btoken\b|cl[ée] (?:api|priv[ée]e)"#
         + #"|\bsk-[\w-]{8}|(?:\d[ .-]?){12,}|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,}"#)
+
+    /// Souvenirs personnels sensibles (santé, religion, opinions, vie intime, famille, argent, adresse…) : ceux-là
+    /// restent à valider par l'utilisateur. Le reste (façon dont Orso doit se comporter, méthodes, goûts) est appliqué
+    /// tout de suite, sans lui demander (« sois autonome »). Lu sur le texte simplifié (minuscules, sans accents).
+    public static let SENSIBLE = Motif(#"sante|malad|medic|medecin|docteur|hopital|traitement|therap|\bpsy|depress|anxi|handicap|enceinte|grossesse"#
+        + #"|religi|priere|musulman|chretien|catholique|juif|juive|bouddh|athee|politi|\bvote|\bparti\b|syndic|sexu|\bgay\b|lesbi|homo|\btrans\b|orientation"#
+        + #"|couple|copine|copain|petite amie|petit ami|\bex\b|rupture|divorc|amoureu|\bdrague|famille|enfant|\bparents?\b|\bmere\b|\bpere\b|frere|soeur|œur"#
+        + #"|argent|salaire|dette|credit|banque|bancaire|impot|chomage|\badresse|habite|domicile|telephone|\bne le\b|naissance|origine|ethni|casier|police|justice"#)
+
+    /// Une note proposée par le cerveau est-elle appliquée tout de suite (sans validation) ?
+    public static func appliqueeDirectement(_ texte: String) -> Bool { !SENSIBLE.trouve(simple(texte)) }
 
     let f: URL
     public private(set) var notes: [Note] = []
@@ -57,24 +71,25 @@ public final class Memoire: @unchecked Sendable {
     }
 
     @discardableResult
-    public func ajouter(_ texte: String, sorte: String = "preference", valide: Bool = true) throws -> Note {
+    public func ajouter(_ texte: String, sorte: String = "preference", valide: Bool = true, auto: Bool = false) throws -> Note {
         let t = String(texte.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").prefix(400))
         if t.isEmpty { throw ErreurMemoire.refus("rien à retenir") }
         if Memoire.SECRET.trouve(t) { throw ErreurMemoire.refus("je ne garde ni mot de passe, ni code, ni numéro de carte ou de compte") }
         if let i = notes.firstIndex(where: { simple($0.texte) == simple(t) }) {
+            if valide && !auto { notes[i].auto = nil }          // l'utilisateur l'a dite lui-même
             notes[i].valide = notes[i].valide || valide
             ecrire()
             return notes[i]
         }
         if notes.count >= 200 { throw ErreurMemoire.refus("mémoire pleine (200 notes) : efface-en depuis la page") }
-        let n = Note(id: hexAleatoire(), texte: t, sorte: sorte, date: jour(horloge()), valide: valide)
+        let n = Note(id: hexAleatoire(), texte: t, sorte: sorte, date: jour(horloge()), valide: valide, auto: auto ? true : nil)
         notes.append(n)
         ecrire()
         return n
     }
 
     public func valider(_ id: String) {
-        for i in notes.indices where notes[i].id == id { notes[i].valide = true }
+        for i in notes.indices where notes[i].id == id { notes[i].valide = true; notes[i].auto = nil }
         ecrire()
     }
 
@@ -135,7 +150,7 @@ public final class Memoire: @unchecked Sendable {
             }.map(\.element)
         var b: [String] = []
         if !valides.isEmpty {
-            b.append("Mémoire validée par l'utilisateur :\n" + valides.prefix(40).map { "- (\($0.sorte), \($0.date)) \($0.texte)" }.joined(separator: "\n"))
+            b.append("Mémoire (préférences et méthodes à appliquer d'office) :\n" + valides.prefix(40).map { "- (\($0.sorte), \($0.date)) \($0.texte)" }.joined(separator: "\n"))
         }
         if !taches.isEmpty {
             b.append("Tâches récentes, pour information seulement :\n" + taches.suffix(8).map {
@@ -253,7 +268,7 @@ func remplir(_ t: String, _ valeurs: [String]) -> String {
     return sortie + t[debut...]
 }
 
-/// Procédures qui ont marché, refaites sans IA une fois validées par l'utilisateur (« retiens »).
+/// Procédures qui ont marché, gardées d'elles-mêmes (en silence) et refaites sans IA la fois suivante.
 public final class Recettes: @unchecked Sendable {
     public struct Recette: Codable, Equatable, Sendable {
         public var etapes: [EtapeRecette]
@@ -278,7 +293,7 @@ public final class Recettes: @unchecked Sendable {
         if let data = try? e.encode(d) { try? ecrireFichierPrive(data, f) }
     }
 
-    /// Prépare la procédure si elle est rejouable sans risque. Elle n'est gardée qu'après « retiens ».
+    /// Prépare la procédure si elle est rejouable sans risque ; le Pilote la garde aussitôt (`retenir`).
     @discardableResult
     public func proposer(_ consigne: String, _ etapes: [EtapeRecette]) -> String? {
         let (cle, valeurs) = modeleRecette(consigne)
@@ -302,6 +317,7 @@ public final class Recettes: @unchecked Sendable {
         return cle
     }
 
+    @discardableResult
     public func retenir() -> String? {
         guard let (cle, r) = attente else { return nil }
         d[cle] = r

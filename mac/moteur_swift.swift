@@ -25,6 +25,10 @@ final class VoyantBulle: Voyant, @unchecked Sendable {
     }
 
     func dire(_ texte: String) { voix.dire(texte) }
+
+    /// Ce que la bulle montre (elle est exclue des captures : le cerveau l'apprend par là).
+    var bulleAffichee: BulleAffichee? { bulle.resume }
+    func cacherBulle() { DispatchQueue.main.async { self.bulle.cacher() } }
 }
 
 extension Orso {

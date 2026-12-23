@@ -176,6 +176,8 @@ public actor Pilote: Outils {
     var precoce: (ordre: Ordre, clause: String, quand: Date)?
     var prechauffeLe = Date.distantPast
     var coupureAnnoncee = false
+    /// Ce que montrait la bulle juste avant ta phrase (ta phrase la remplace aussitôt) : donné au cerveau.
+    var bulleAvant: BulleAffichee?
     var numeroPhrase = 0                     // phrases finales et arrêts : un provisoire plus ancien est périmé
     var numeroArret = 0                      // « stop » arrivé pendant qu'une phrase était encore en traitement
     var relanceAccord: String?               // id de l'accord déjà redemandé une fois (phrase ni oui ni non)
@@ -379,6 +381,8 @@ public actor Pilote: Outils {
 
     static let PARLE = Motif(#"(?:parle(?:-moi)?|reponds(?:-moi)? a voix haute|active la voix)"#)
     static let TAIS_TOI = Motif(#"(?:tais-toi|chut|silence|ne parle plus|coupe la voix|desactive la voix)"#)
+    /// « Cache la bulle » : effacée tout de suite, sans IA et sans nouvelle carte.
+    static let CACHE_BULLE = Motif(#"(?:(?:cache|masque|enleve|retire|ferme|vire|efface|degage|cacher|masquer|enlever|retirer|fermer|virer|effacer)(?:-moi| moi)?|n'affiche plus|arrete d'afficher) (?:la|ta|cette|ma) bulle(?: d'orso)?"#)
 
     /// Une remarque sur Orso lui-même (voix, bulle, compréhension…) : notée pour l'audit de la nuit.
     static let PLAINTE = Motif(#"(?:pop.?up|ta bulle|tes bulles|ta voix|tu parles pas|tu (?:ne )?parles? (?:pas|plus)|tu comprends (?:rien|pas|mal)|t'es (?:nul|lent|bizarre)|tu es (?:nul|lent)|ca marche pas|ca ne marche pas|tu (?:n'as|as) pas fait|c'est moche|c'est nul|bug|tu reagis pas|tu m'entends pas)"#)
@@ -562,6 +566,11 @@ public actor Pilote: Outils {
             voixToujours = false; voixCoupee = true
             return dire(.systeme, "D'accord, je réponds par écrit.")
         }
+        if Pilote.CACHE_BULLE.entier(Motif(#"^(?:orso[ ,]+)?(?:(?:est-ce que )?tu peux |peux-tu )?"#).remplacer(s, par: "")) {
+            voyant.cacherBulle()
+            return signaler()
+        }
+        bulleAvant = voyant.bulleAffichee     // avant que ta phrase ne remplace la réponse affichée
         voixDemandee = QUESTION_ORALE.trouve(s)
         dire(.toi, texte)
         attenteReaction = horloge()
@@ -841,7 +850,7 @@ public actor Pilote: Outils {
         repartir()
         let id = hexAleatoire()
         tacheId = id
-        dites = [consigne] + memoire.notes.filter(\.valide).map(\.texte)
+        dites = [consigne] + memoire.notes.filter { $0.valide && $0.auto != true }.map(\.texte)
         paroles = [consigne]
         trace = []; rejouable = true; precisions = []; corrige = false; dernierOutilEchoue = false
         let simple0 = simplifier(consigne)
@@ -963,8 +972,10 @@ public actor Pilote: Outils {
             souvenirs.noterEcran(appli: vueDerniere?.appli, page: vueDerniere?.fenetre, resultat: String(issue.prefix(200)))
         }
         modeAnalyse = false
+        // une procédure qui a marché et se rejoue sans risque est gardée en silence (plus de « dis retiens ») :
+        // la prochaine fois, elle est refaite sans IA ; « oublie cette procédure » l'efface
         if reussi && !testEnCours && !corrige && rejouable && !trace.isEmpty && recettes.proposer(consigne, trace) != nil {
-            dire(.systeme, "Je peux refaire ça sans IA la prochaine fois : dis « retiens » pour garder la procédure.")
+            recettes.retenir()
         }
         actif = false
         ecoute?.occupe = false
@@ -1000,6 +1011,8 @@ public actor Pilote: Outils {
 
     func premierMessage(_ contexte: String, _ demande: String, _ c: Cerveau) async throws -> [Bloc] {
         var texte = (contexte.isEmpty ? "" : "[Contexte]\n\(contexte)\n\n") + "[Demande]\n\(demande)"
+        if let b = bulleAvant ?? voyant.bulleAffichee { texte += "\n\n" + b.resume(maintenant: horloge()) }
+        bulleAvant = nil
         var photo: Photo?
         do {
             photo = try await lireVue()

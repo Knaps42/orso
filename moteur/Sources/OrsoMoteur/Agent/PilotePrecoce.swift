@@ -56,13 +56,39 @@ extension Pilote {
         guard fiable, precoce == nil, let (o, clause, _) = Pilote.intentionPrecoce(texte, await contexteLocal()) else { return }
         // la phrase finale (ou un « stop ») est arrivée pendant l'attente : ce provisoire est périmé
         guard phrase == numeroPhrase, precoce == nil, !actif, accord == nil, enFile == 0 else { return }
-        precoce = (o, clause, horloge())
+        await lancerPrecoce(o, clause)
+    }
+
+    /// Phrase finale mais inachevée (« Est-ce que tu peux aller sur Netflix et me trouver euh ») : la partie
+    /// claire et sûre (ouvrir l'appli ou le site) est faite tout de suite, pendant qu'Orso attend la suite ;
+    /// la phrase complète (recollée par l'oreille) la retrouve ensuite comme « déjà fait ». Ici la phrase est
+    /// passée par l'attention (adressée à Orso) et n'est plus provisoire : son dernier mot n'est pas coupé.
+    func phraseEnSuspens(_ texte: String) async {
+        guard !testEnCours, !actif, accord == nil, enFile == 0, precoce == nil else { return }
+        let ctx = await contexteLocal()
+        var trouve = Pilote.intentionPrecoce(texte, ctx).map { ($0.ordre, $0.clause) }
+        if trouve == nil {
+            let net = nettoyer(Motif(#"(?i)(?:[ ,]+(?:euh+|heu+|hum+|bah|ben|du coup|enfin|et|puis|pour|avec|sur|dans|de|des|le|la|les|un|une))+[ ,.]*$"#)
+                .remplacer(texte, par: ""))
+            switch comprendre(net, ctx) {
+            case .appli(let a)?: trouve = (.appli(a), net)
+            case .url(let u)? where !u.contains("/search?q="): trouve = (.url(u), net)
+            default: break
+            }
+        }
+        guard let (o, clause) = trouve, precoce == nil, !actif else { return }
+        await lancerPrecoce(o, clause)
+    }
+
+    /// Ouvre tout de suite l'appli ou le site d'un début de phrase ; la phrase finale le retrouve (`consommerPrecoce`).
+    func lancerPrecoce(_ o: Ordre, _ clause: String) async {
         let cible: String
         switch o {
         case .appli(let a): cible = a
         case .url(let u): cible = u
         default: return
         }
+        precoce = (o, clause, horloge())
         repartir()
         dire(.action, "ouvrir « \(clause.split(separator: " ").dropFirst().joined(separator: " ")) »")
         do { _ = try await mains.ouvrir(cible) } catch {

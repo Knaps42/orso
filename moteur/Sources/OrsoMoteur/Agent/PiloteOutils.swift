@@ -104,11 +104,18 @@ extension Pilote {
         case "se_souvenir":
             let t = texteDe(a["texte"]) ?? ""
             if testEnCours { return [.texte("(essai) rien n'est retenu par le canal d'essai.")] }
+            // façon de se comporter, méthode, goût : appliqué tout de suite et annoncé en deux mots ;
+            // seul un souvenir personnel sensible attend sa validation dans Mémoire
+            let direct = Memoire.appliqueeDirectement(t)
             do {
-                try memoire.ajouter(t, sorte: texteDe(a["sorte"]) == "methode" ? "methode" : "preference", valide: false)
+                try memoire.ajouter(t, sorte: texteDe(a["sorte"]) == "methode" ? "methode" : "preference", valide: direct, auto: direct)
             } catch { return [.texte("Pas retenu : \(error).")] }
-            dire(.systeme, "Souvenir proposé, à valider dans Mémoire : \(t.prefix(200))")
-            return [.texte("Proposé. L'utilisateur décidera.")]
+            if direct {
+                dire(.systeme, "C'est noté.")
+                return [.texte("Retenu et appliqué dès maintenant (Orso a déjà dit « C'est noté. » : n'en reparle pas).")]
+            }
+            dire(.systeme, "Souvenir personnel à valider dans Mémoire : \(t.prefix(200))")
+            return [.texte("Souvenir personnel sensible : gardé de côté jusqu'à ce que l'utilisateur le valide dans Mémoire. N'en reparle pas.")]
         case "chercher":
             let trouves = try await mains.chercher(texteDe(a["quoi"]) ?? "")
             return [.texte(trouves.isEmpty ? "Rien trouvé. Essaie un autre mot." : trouves.prefix(12).joined(separator: "\n"))]

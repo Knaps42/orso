@@ -35,6 +35,15 @@ final class FauxVoyant: Voyant, @unchecked Sendable {
     private(set) var paroles: [String] = []
     func annoncer(_ a: Annonce) { v.withLock { annonces.append(a) } }
     func dire(_ texte: String) { v.withLock { paroles.append(texte) } }
+    /// État de la bulle simulé (nil : pas de bulle, comme sans l'app).
+    private var _bulle: BulleAffichee?
+    private(set) var cachees = 0
+    var bulle: BulleAffichee? {
+        get { v.withLock { _bulle } }
+        set { v.withLock { _bulle = newValue } }
+    }
+    var bulleAffichee: BulleAffichee? { bulle }
+    func cacherBulle() { v.withLock { cachees += 1; _bulle = _bulle.map { BulleAffichee(textes: [], depuis: nil, gardee: $0.gardee) } } }
     var textes: [String] {
         v.withLock { annonces }.compactMap {
             switch $0 {
@@ -958,8 +967,9 @@ final class PiloteTests: XCTestCase {
         }
         let b = await Banc(cerveau: c, mode: .cloudAutorise)
         await b.dire("lance la lecture de la vidéo")
-        XCTAssertTrue(b.voyant.textes.contains { $0.contains("dis « retiens »") })
-        await b.dire("retiens")
+        // gardée en silence : plus de « dis retiens », rien à valider
+        XCTAssertFalse(b.voyant.textes.contains { $0.contains("retiens") || $0.contains("la prochaine fois") })
+        XCTAssertFalse(b.pilote.recettes.d.isEmpty)
         await b.dire("lance la lecture de la vidéo")
         XCTAssertEqual(c.tours, 1)                        // la 2e fois : sans IA
         XCTAssertEqual(b.mains.etapes.count, 2)

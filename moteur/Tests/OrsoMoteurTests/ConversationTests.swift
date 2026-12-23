@@ -95,7 +95,7 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(c.fermetures, 0)                                  // même conversation
     }
 
-    /// « Je n'y arrive pas, je préfère te le dire franchement » après un seul essai, puis « retiens » proposé.
+    /// « Je n'y arrive pas, je préfère te le dire franchement » après un seul essai : relancé, et rien n'est gardé.
     func testPasDAbandonApresUnEchecNiDeRetiens() async {
         let c = FauxCerveau()
         c.script = { m, o in
@@ -109,9 +109,10 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(c.tours, 2)                                       // relancé une fois vers d'autres voies
         XCTAssertFalse(b.voyant.textes.contains { $0.contains("retiens") })
         XCTAssertNil(b.pilote.recettes.attente)
+        XCTAssertTrue(b.pilote.recettes.d.isEmpty)                       // un échec n'est jamais gardé
     }
 
-    func testRetiensSeulementApresUneActionReussie() async {
+    func testProcedureGardeeEnSilenceApresUneActionReussie() async {
         let c = FauxCerveau()
         c.script = { _, o in
             _ = try await appel(o, "regarder", [:])
@@ -121,7 +122,8 @@ final class ConversationTests: XCTestCase {
         let b = await tinder(c)
         await b.dire("agrandis la première photo")
         XCTAssertEqual(c.tours, 1)
-        XCTAssertTrue(b.voyant.textes.contains { $0.contains("retiens") })
+        XCTAssertFalse(b.voyant.textes.contains { $0.contains("retiens") })   // rien à valider : gardée d'office
+        XCTAssertEqual(b.pilote.recettes.d.count, 1)
     }
 
     // MARK: A — mémoire

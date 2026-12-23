@@ -74,6 +74,7 @@ extension Pilote {
                 voyant.annoncer(.pense("… je t'écoute"))
                 dernierEtat = ""                 // la bulle a changé d'état : le prochain état est réannoncé
             }
+            await phraseEnSuspens(t)             // la partie claire (ouvrir Netflix) est faite sans attendre la suite
             signaler()
         case .partiel(let t, let fiable):
             await partiel(t, fiable: fiable)

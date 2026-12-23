@@ -177,6 +177,31 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — bulle à la taille du texte, effacement seul, état de la bulle pour le cerveau, autonomie (`fix/bulle-autonomie`)
+- Agent/LLM : Claude (Opus), sous-agent. Plaintes de la nuit (version 0.83). Base : `origin/feat/moteur-swift` (8f95cf1).
+- Bulle (`mac/bulle.swift`, non compilable sous Linux : relu à la main, à vérifier par la CI macOS) : la carte prend la hauteur
+  de son texte (mesurée avec la même police) jusqu'à 70 % de l'écran, puis défile, fin visible ; largeur 380/440/520 selon
+  la longueur ; la fenêtre suit chaque changement de taille (`HoteBulle.invalidateIntrinsicContentSize` → `ajusterBientot`,
+  avant : `fittingSize` lu avant la mise à jour SwiftUI, texte coupé). Réponse et info effacées seules après
+  `BulleAffichee.duree` (4 s + 60 ms/caractère, 45 s max ; avant : 600 s pour une longue réponse), fondu immédiat au passage
+  d'une appli/vidéo en plein écran (fenêtre de l'appli au premier plan à la taille exacte d'un écran, via
+  `CGWindowListCopyWindowInfo`, sans autorisation), ou sur « cache la bulle » (commande locale, sans IA ni carte). Clic = gardée
+  (épingle), second clic = fermée ; souris dessus = prolongée (2 min max).
+- Cerveau : `Voyant.bulleAffichee` (nouveau `BulleAffichee` dans `Contrats.swift`, relayé par `VoyantTelephones` et
+  `BulleEtVoix`) ; l'état de la bulle juste avant la phrase est ajouté à chaque demande (`[Ta bulle] …`, textes bornés à 300
+  caractères). Consigne : la bulle est exclue des captures, ne jamais dire qu'il ne la voit pas.
+- Autonomie : plus de « Je peux refaire ça sans IA… dis « retiens » » (procédure sûre gardée en silence) ; `se_souvenir`
+  applique directement (« C'est noté. ») sauf souvenir personnel sensible (`Memoire.SENSIBLE` : santé, religion, opinions,
+  vie intime, famille, argent, adresse…) qui reste à valider. Une note appliquée d'office est marquée `auto: true` (champ JSON
+  facultatif, absent sinon) : elle guide Orso mais n'entre pas dans `dites` (garde-fou anti-fuite inchangé). Consignes :
+  « Sois autonome » (Netflix : choisir et lancer lui-même), ne demander que si vraiment ambigu ou risqué.
+- Phrase coupée : `.enSuspens` lance déjà la partie claire et sûre (ouvrir l'appli/le site, `phraseEnSuspens`), la phrase
+  recollée la retrouve en « déjà fait » ; « aller sur / allez sur » compris comme « va sur ».
+- Tests : `BulleAutonomieTests` (14) + tests de procédure mis à jour ; suite Linux complète : 262 tests, 0 échec (6 sautés).
+- Limites : rendu SwiftUI et détection plein écran non vérifiés sur un vrai Mac ; `Memoire.SENSIBLE` est une liste de mots
+  (faux positifs = simple validation demandée).
+- Prochaine action : construire sur macOS, vérifier sur le Mac (longue réponse, film plein écran, « cache la bulle »).
+
 ### 2026-12-22 — voix : écho d'Orso, accords, provisoires, session, « stop » prioritaire, vie privée des irritants (`migr/agent`)
 - Agent/LLM : Claude (Opus), sous-agent. Correctifs d'une relecture indépendante, après fusion de `origin/feat/moteur-swift`.
 - Écho : `Agent/Echo.swift` (nouveau, `EchoOrso`) garde 30 s de ce qu'Orso a dit à voix haute (toute voix : tout passe par
