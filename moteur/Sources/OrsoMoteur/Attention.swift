@@ -3,11 +3,12 @@ import Foundation
 /// Décide si une phrase s'adresse à Orso.
 ///
 /// Règle (corrige le défaut constaté le 21/12 : il fallait redire « Orso » à chaque phrase) :
-/// - hors conversation : il faut le nom (« Orso, … » ou « …, Orso »), ou une demande claire faite à
-///   l'ordinateur (« ouvre Netflix ») ; l'un ou l'autre ouvre la conversation ;
-/// - conversation ouverte : TOUTE phrase passe, sans nom ni formule de commande, et prolonge la
-///   conversation. L'empreinte vocale ne filtre plus les phrases ; elle sert seulement à rendre un
-///   « oui » sûr et à écarter une autre voix quand ta voix est connue (voir Oreille).
+/// - hors conversation : il faut le nom (« Orso, … » ou « …, Orso »), ou TA voix reconnue (empreinte apprise)
+///   dans une phrase qui s'adresse à un assistant ; l'un ou l'autre ouvre la conversation. Sans le nom et avant
+///   que ta voix soit apprise, rien n'est lancé (la télé disait « ouvre … ») : la phrase est seulement notée ;
+/// - le nom est souvent mal transcrit (« Or so », « Orsa », « Ours », « Or saute », « as », « os ») : les variantes
+///   sûres passent comme « Orso », les variantes faibles seulement seules (« oui ? ») ou suivies d'une demande ;
+/// - conversation ouverte : TOUTE phrase passe, sans nom ni formule de commande, et prolonge la conversation ;
 /// - la conversation reste ouverte tant qu'une tâche tourne (`occupe`) et SESSION secondes après ;
 /// - une fois ta voix apprise (`voixConnue`), seule une phrase de ta voix reconnue (`voixSure`) ou qui nomme
 ///   « Orso » PROLONGE la conversation : une vidéo ou une autre personne qui parle dans la pièce passe encore
@@ -16,44 +17,112 @@ public final class Attention {
     /// La conversation reste ouverte 15 min après le dernier échange (3 min avant : trop court, il fallait redire « Orso »).
     public static let SESSION: TimeInterval = 900
 
+    /// Sûreté d'un nom reconnu en début de phrase.
+    public enum ForceNom: Equatable { case fort, faible }
+
     let cible: String
+    let cibleLarge: String
     let variantes: Set<String>
     public var horloge: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     public private(set) var finSession: TimeInterval = 0
     /// Une tâche est en cours : tout ce que tu dis est pour Orso (correction, ajout, « stop »).
     public var occupe = false
+    /// La conversation a été ouverte par toi à coup sûr : ton nom bien reconnu, ou le raccourci ⌘⌘.
+    /// Seules ses phrases peuvent servir à apprendre ta voix (jamais une conversation ouverte par une vidéo).
+    public private(set) var confiance = false
 
     public init(nom: String = "Orso") {
         let n = simple(nom)
         cible = prononciation(n)
+        cibleLarge = squeletteLarge(n)
         variantes = [n]
     }
 
-    public func ouvrirSession(_ secondes: TimeInterval = SESSION) {
+    public func ouvrirSession(_ secondes: TimeInterval = SESSION, confiance c: Bool = false) {
+        if !enSession { confiance = false }
+        confiance = confiance || c
         finSession = max(finSession, horloge() + secondes)
     }
-    public func fermerSession() { finSession = 0 }
+    public func fermerSession() { finSession = 0; confiance = false }
     public var enSession: Bool { occupe || horloge() < finSession }
+    public var sessionDeConfiance: Bool { enSession && confiance }
 
-    func longueurNom(_ mots: ArraySlice<String>) -> Int {
-        guard let premier = mots.first else { return 0 }
-        if prononciation(premier) == cible || variantes.contains(simple(premier)) { return 1 }
-        if mots.count > 1, prononciation(premier + mots[mots.index(after: mots.startIndex)]) == cible { return 2 }
-        return 0
+    /// Nombre de mots du nom au début de `mots` et sa sûreté ; nil si la phrase ne commence pas par le nom.
+    /// Fort : « Orso », « Orsault », « Or so », « Orsa », « Hors-so »… Faible : « Ours », « Ourso », « Or saute »,
+    /// « as », « os » (transcriptions ratées vues sur le Mac de l'utilisateur).
+    func nomAuDebut(_ mots: ArraySlice<String>) -> (Int, ForceNom)? {
+        guard let premier = mots.first else { return nil }
+        // « Or ça » (vu avec Parakeet) : « ça » simplifié en « ca » se prononce « sa »
+        let second = mots.count > 1 ? mots[mots.index(after: mots.startIndex)].replacingOccurrences(of: "^ca$", with: "sa", options: .regularExpression) : nil
+        // « Hors de question… » : « hors » tout seul sonne comme le nom mais est un mot courant → faible
+        if variantes.contains(simple(premier)) || (prononciation(premier) == cible && !MOTS_COURANTS.contains(premier)) { return (1, .fort) }
+        if let s = second, prononciation(premier + s) == cible { return (2, .fort) }
+        if squeletteLarge(premier) == cibleLarge { return (1, .faible) }
+        if let s = second, squeletteLarge(premier + s) == cibleLarge { return (2, .faible) }
+        if NOMS_COURTS.contains(premier) { return (1, .faible) }
+        return nil
     }
 
-    /// (mots à retirer au début, reste simplifié) si la phrase commence par le nom, sinon nil.
-    public func couper(_ texte: String) -> (Int, String)? {
+    func longueurNom(_ mots: ArraySlice<String>) -> Int {
+        guard let (n, f) = nomAuDebut(mots), f == .fort else { return 0 }
+        return n
+    }
+
+    /// Le reste de la phrase est une demande faite à un assistant (ce qui rend un nom faible acceptable).
+    static func demande(_ reste: String, question: Bool) -> Bool {
+        let s = simple(reste)
+        if s.isEmpty { return false }
+        if Attention.ADRESSEE.debut(s) || ORDI.debut(s) || ORDRE.debut(s) || estArret(s) { return true }
+        return question && (!TIERS.debut(s) || s.hasPrefix("tu ") || s.hasPrefix("t'") || s.hasPrefix("est-ce"))
+    }
+
+    /// (mots à retirer, reste simplifié, sûreté du nom) si la phrase commence par le nom, sans juger le reste.
+    func reperer(_ texte: String) -> (Int, String, ForceNom)? {
         let mots = motsNets(texte)
         var k = 0
         while k < mots.count && AMORCES.contains(mots[k]) { k += 1 }
-        var n = longueurNom(mots[k...])
+        var trouve = nomAuDebut(mots[k...])
         // liaison après l'amorce : « dit Rorso », « dis Zorso »
-        if n == 0, k > 0, k < mots.count, let c = mots[k].first, "rtz".contains(c),
-           prononciation(String(mots[k].dropFirst())) == cible { n = 1 }
-        guard n > 0 else { return nil }
+        if trouve == nil, k > 0, k < mots.count, let c = mots[k].first, "rtz".contains(c),
+           prononciation(String(mots[k].dropFirst())) == cible { trouve = (1, .fort) }
+        guard let (n, force) = trouve else { return nil }
         let reste = mots[(k + n)...].joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
-        return (k + n, reste)
+        return (k + n, reste, force)
+    }
+
+    /// (mots à retirer au début, reste simplifié) si la phrase commence par le nom, sinon nil.
+    /// Un nom faible (« Ours », « as »…) ne compte que seul (« oui ? ») ou suivi d'une demande ; « as-tu… »,
+    /// « as tu vu… » restent le verbe avoir.
+    public func couper(_ texte: String) -> (Int, String)? {
+        guard let (n, reste, force) = reperer(texte) else { return nil }
+        if force == .faible {
+            let mots = motsNets(texte)
+            let court = n >= 1 && mots[n - 1] == "as"          // « as tu » = « as-tu » (verbe avoir)
+            if court && (reste.hasPrefix("tu ") || reste == "tu" || reste.hasPrefix("t'") || reste.hasPrefix("-tu")) { return nil }
+            if !reste.isEmpty && !Attention.demande(reste, question: texte.trimmingCharacters(in: .whitespaces).hasSuffix("?")) { return nil }
+        }
+        return (n, reste)
+    }
+
+    /// Le nom bien reconnu (pas une variante faible) : sert à juger qu'une empreinte est périmée.
+    public func nomFort(_ texte: String) -> Bool {
+        guard let (_, _, f) = reperer(texte) else { return false }
+        return f == .fort
+    }
+
+    /// La phrase commence par un mot proche du nom (variante faible, ou squelette à une lettre de « orso »).
+    func procheDuNom(_ texte: String) -> Bool {
+        if let (n, reste, f) = reperer(texte) {
+            // « as tu vu… » : le verbe avoir, pas un nom raté
+            let court = f == .faible && n >= 1 && motsNets(texte)[n - 1] == "as"
+            return !(court && (reste == "tu" || reste.hasPrefix("tu ") || reste.hasPrefix("t'")))
+        }
+        let mots = motsNets(texte)
+        var k = 0
+        while k < mots.count && AMORCES.contains(mots[k]) { k += 1 }
+        guard k < mots.count else { return false }
+        let m = squeletteLarge(mots[k])
+        return m.count >= 3 && distance(m, cibleLarge) <= 1
     }
 
     public struct Avis: Equatable {
@@ -61,6 +130,10 @@ public final class Attention {
         public var phrase: String
         public var nomme: Bool
         public var finSession = false
+        /// Refusée alors qu'elle commence par un mot proche du nom (« Ours… », « as… ») : pour l'audit.
+        public var nomProche = false
+        /// Sans le nom, avant que ta voix soit apprise : rien n'est lancé, la phrase est seulement notée.
+        public var sansNomAvantVoix = false
     }
 
     public static let INTERJECTION = Motif(#"(?:thank you(?: so much)?|thanks|thank|yeah|yep|wow|damn|nice|cool|good|great|oh(?: my god)?|oh yeah|ah|haha|hahaha|lol|merci(?: beaucoup)?|trop bien|waouh|ouah|putain|oh putain|mdr|bravo)"#)
@@ -83,20 +156,23 @@ public final class Attention {
             return Avis(pourMoi: false, phrase: "", nomme: false, finSession: true)
         }
         if let (k, reste) = couper(brut) {
+            // un nom faible (« Ours, … », « as ») ouvre la conversation, mais pas « de confiance » quand il est seul
+            let fort = nomFort(brut)
             if FINS_DE_SESSION.contains(simple(reste)) {
                 fermerSession()
                 return Avis(pourMoi: false, phrase: "", nomme: true, finSession: true)
             }
             if reste.isEmpty {                  // « Orso ? » seul : il répond présent, la conversation s'ouvre
-                ouvrirSession()
+                ouvrirSession(confiance: fort)
                 return Avis(pourMoi: true, phrase: "", nomme: true)
             }
             let question = brut.hasSuffix("?") || Motif(#"-(?:tu|vous)\b"#).trouve(reste)
             if !enSession && TIERS.debut(reste) && !question
-                && !(reste.hasPrefix("tu ") || reste.hasPrefix("t'") || reste.hasPrefix("est-ce")) {
+                && !(reste.hasPrefix("tu ") || reste.hasPrefix("t'") || reste.hasPrefix("est-ce")
+                     || Motif(#"^il (?:faut|faudrait) que tu\b"#).debut(reste)) {
                 return Avis(pourMoi: false, phrase: "", nomme: true)     // « Orso est sympa » : on parle de lui
             }
-            ouvrirSession()
+            ouvrirSession(confiance: true)
             let phrase = brut.split(separator: " ").dropFirst(k).joined(separator: " ")
                 .trimmingCharacters(in: CharacterSet(charactersIn: " ,.:!?"))
             return Avis(pourMoi: true, phrase: phrase, nomme: true)
@@ -105,7 +181,7 @@ public final class Attention {
         for n in [1, 2] where mots.count > n && longueurNom(mots[(mots.count - n)...]) == n {   // « …, Orso »
             let avant = mots.dropLast(n).joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
             if ORDRE.debut(avant) || ORDI.debut(avant) || enSession {
-                ouvrirSession()
+                ouvrirSession(confiance: true)
                 let phrase = brut.split(separator: " ").dropLast(n).joined(separator: " ")
                     .trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?"))
                 return Avis(pourMoi: true, phrase: phrase, nomme: true)
@@ -120,14 +196,19 @@ public final class Attention {
             if prolonge { ouvrirSession() }
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }
-        if voixSure && (Attention.ADRESSEE.debut(s) || (brut.hasSuffix("?") && !TIERS.debut(s))) {
+        // Hors conversation, sans le nom : seule TA voix reconnue lance quelque chose (écoute permanente sans mot
+        // d'appel). La télé, une vidéo ou une autre personne restent ignorées, même pour « ouvre Netflix ».
+        // Avant que ta voix soit apprise : rien n'est lancé, la phrase est seulement notée (pour l'audit).
+        let adressee = Attention.ADRESSEE.debut(s) || ORDI.debut(s) || (brut.hasSuffix("?") && !TIERS.debut(s))
+        let nbMots = s.split(separator: " ").count
+        if voixSure && adressee && nbMots <= 60 {
             ouvrirSession()
             return Avis(pourMoi: true, phrase: net, nomme: false)
         }
-        if ORDI.debut(s) && s.split(separator: " ").count <= 60 {
-            if prolonge { ouvrirSession() }
-            return Avis(pourMoi: true, phrase: net, nomme: false)
-        }
-        return Avis(pourMoi: false, phrase: "", nomme: false)
+        var refus = Avis(pourMoi: false, phrase: "", nomme: false)
+        let premier = motsNets(brut).first ?? ""
+        refus.nomProche = procheDuNom(brut) && nbMots <= (NOMS_COURTS.contains(premier) ? 6 : 12)
+        refus.sansNomAvantVoix = !voixConnue && adressee && !refus.nomProche
+        return refus
     }
 }

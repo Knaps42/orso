@@ -123,6 +123,12 @@ final class FausseEcoute: OreilleDuPilote {
     var fermees = 0
     func ouvrirSession(_ secondes: TimeInterval) { sessions.append(secondes) }
     func fermerSession() { fermees += 1 }
+    var utiles: [String] = []
+    var rejets = 0
+    var inscriptions = 0
+    func voixUtile(_ texte: String) { utiles.append(texte) }
+    func rejeterVoix() { rejets += 1 }
+    func demarrerInscription() -> Bool { inscriptions += 1; return true }
 }
 
 final class FauxExecuteur: ExecuteurCommandes, @unchecked Sendable {

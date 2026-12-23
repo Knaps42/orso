@@ -5,7 +5,9 @@ import Foundation
 // textes caviardés et tronqués à 300 caractères. Les lignes de plus de 7 jours sont retirées.
 //
 // Types : ignoree, phrase_coupee, outil_echec, bloque, refus, abandon, correction, repetition, latence,
-// erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente, echo, accord_relance.
+// erreur_cerveau, plantage_moteur, voix_repli, signalement, precoce_divergente, echo, accord_relance,
+// nom_mal_compris (la phrase commençait par un mot proche de « Orso » — « Ours », « as »… — mais a été refusée),
+// pas_pour_moi (« c'est pas moi / pas à toi » : déclenchement à tort), voix_inscription, voix_apprise.
 // `ignoree` : la raison et la longueur seulement (le texte entendu, souvent d'un tiers, seulement en diagnostic) ;
 // `abandon` : la demande, jamais le contenu de la réponse. « Oublie tout » efface le fichier.
 

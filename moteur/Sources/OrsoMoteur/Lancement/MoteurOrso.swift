@@ -252,6 +252,7 @@ public final class MoteurOrso: @unchecked Sendable {
         oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }
         let echo = pilote.echo                      // l'oreille jette l'écho d'Orso avant tout recollage de phrase
         oreille.estEcho = { echo.estEcho($0) }
+        oreille.orsoParle = { voix.parle }          // sa propre voix ne sert jamais à apprendre la tienne
         mains.surCession = { [weak pilote] t in Task { await pilote?.dire(.systeme, t) } }
 
         // cerveaux : capacités détectées + ~/.pilote-mac/cerveaux.json, sous la vraie politique

@@ -398,6 +398,20 @@ Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entr�
 - Limites : P5 iPhone non audité ; mode changeable à la voix seulement (pas encore dans la fenêtre de réglages) ; réveil « Hey Orso » toujours sans modèle entraîné ; routeur non branché (P4).
 - Prochaine action : construire, laisser la mise à jour s'installer, vérifier `!etat` (mode, ia_permise) sur le Mac.
 
+### 2026-12-23 — nom mal compris, voix enfin apprise, écoute sans mot d'appel
+- Agent/LLM : Claude (sous-agent), branche `fix/nom-et-voix` (depuis `feat/moteur-swift`).
+- Objectif : sur le Mac (v0.83) `!etat` donnait `voix_inscrite: false` (l'apprentissage exigeait « Orso … » ≥ 1,5 s, or le nom est transcrit « as », « os », « Or so », « Orsa », « Ours », « Or saute ») ; l'utilisateur veut parler sans dire « Orso » malgré la télé.
+- Fichiers : `moteur/Sources/OrsoMoteur/{Texte,Attention,Oreille}.swift`, `Agent/{Pilote,PiloteVoix,PasserelleServeur,Irritants}.swift`, `Lancement/MoteurOrso.swift`, tests `NomEtVoixTests.swift` (+ tests existants ajustés), `Tests/sons/nom_voix/fabriquer.py`.
+- Décisions :
+  - Nom : variantes sûres (`prononciation` = « orso » : Or so, Orsa, Orsaud, Hors-so, Or ça) = le nom ; variantes faibles (`squeletteLarge` : Ours, Ourso, Or saute, Orsotte ; « as », « os ») acceptées seulement seules (→ « Oui ? » dans la bulle, sans voix) ou suivies d'une demande ; « as tu… » reste le verbe avoir ; « hors » seul n'est plus un nom sûr.
+  - Conversation « de confiance » (`Attention.confiance`) : ouverte par le nom sûr ou le raccourci ⌘⌘. Seules ses phrases (≥ 1,2 s, qui s'adressent à Orso, Orso muet, pas ≥ 2 phrases de tiers en 30 s) deviennent candidates ; le Pilote confirme celles qui ont donné une action ou une réponse (`voixUtile`) ; apprises 20 s plus tard sauf « c'est pas moi / pas à toi » (`PAS_MOI`, `rejeterVoix`). 4 phrases cohérentes (plus grand groupe ≥ 0,48) inscrivent ; ensuite moyenne glissante (poids 0,1, seulement des phrases déjà proches). `voix_mac.json` écrit en 0600 atomique, progression (`en_cours`) gardée au redémarrage.
+  - « Orso, apprends ma voix » (et le bouton de la page iPhone) : 3 phrases ≥ 0,8 s, cohérentes deux à deux (≥ 0,42), inscrites tout de suite ; rien n'est lancé pendant ; « stop » annule ; 2 min max.
+  - Sans le nom, hors conversation : seule ta voix reconnue + phrase adressée passe (même « ouvre Netflix » de la télé ne passe plus) ; avant l'inscription, rien n'est lancé, noté `ignoree` « sans le nom, voix pas encore apprise ».
+  - Irritants : `nom_mal_compris` (début proche du nom, phrase refusée), `pas_pour_moi`, `voix_inscription`, `voix_apprise`.
+- Tests : `swift test` Linux, 277/277 verts (dont 29 nouveaux ; 6 sur vrai son Parakeet + CAM++ avec voix Piper Tom = « toi », Siwis = « télé » : variantes « Ours », « Or saute », « Or ça » reconnues, voix apprise en 4 phrases puis phrase sans nom acceptée et la même phrase de la télé ignorée, « c'est pas moi » bloque, télé dominante bloque, inscription en 3 phrases).
+- Limites : sons de test non versionnés (`Tests/sons/` ignoré) : les régénérer avec `fabriquer.py` ; seuils mesurés sur voix de synthèse (même voix 0,46-0,80, voix différentes < 0,15), à confirmer sur la vraie voix ; « audio tiers dominant » déduit des phrases ignorées (crochet `Oreille.audioTiers` non branché sur le Mac) ; non construit ni testé sur macOS ici.
+- Prochaine action : construire l'app, vérifier sur le Mac `!etat` → `voix_inscrite: true` après quelques échanges ou « Orso, apprends ma voix », puis relire les irritants `nom_mal_compris` à l'audit.
+
 ### Modèle d'entrée à copier
 ```markdown
 ### AAAA-MM-JJ — titre court

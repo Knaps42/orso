@@ -111,7 +111,7 @@ struct SourdineMicro {
     /// L'événement passe-t-il ? (`maintenant` : heure du morceau de son qui l'a produit)
     func laisser(_ e: Oreille.Evenement, maintenant: TimeInterval) -> Bool {
         switch e {
-        case .stop, .voixApprise, .autre: return true
+        case .stop, .voixApprise, .inscription, .inscriptionRatee, .autre: return true
         default: return maintenant - derniereParole > SourdineMicro.MARGE + SourdineMicro.FIN_PHRASE
         }
     }
@@ -325,10 +325,15 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         }
     }
 
-    /// L'oreille Swift apprend ta voix toute seule (phrases qui commencent par « Orso ») : plus de phrases à lire.
+    /// « Enregistrer ma voix » sur la page : 3 phrases courtes (celles affichées), inscrites tout de suite.
+    /// (Sans ça, l'oreille apprend ta voix toute seule en conversation.)
     public func inscrireVoix(_ t: ClientTelephone) async {
-        try? await t.envoyer(["t": "voix", "quoi": "inscription", "fait": 4,
-                              "texte": "Rien à lire : dis « Orso, … » quelques fois, j'apprends ta voix tout seul."])
+        guard let fo = oreille, (try? await fo.faire { $0.demarrerInscription() }) == true else {
+            try? await t.envoyer(["t": "voix", "quoi": "inscription", "fait": 4, "texte": "Reconnaissance vocale absente sur ce Mac."])
+            return
+        }
+        try? await t.envoyer(["t": "voix", "quoi": "inscription", "fait": 1,
+                              "texte": "Lis les trois phrases affichées, l'une après l'autre."])
     }
 
     public func oublierVoix() async throws {
@@ -447,7 +452,7 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         case .ignore: return "ignore"
         case .autre: return "autre"
         case .enSuspens, .partiel: return "partiel"
-        case .voixApprise: return "inscription"
+        case .voixApprise, .inscription, .inscriptionRatee: return "inscription"
         case .finSession: return "fin"
         }
     }
@@ -458,6 +463,11 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         case .ordre(let t, let sur, _): return ["t": "voix", "quoi": "ordre", "texte": .texte(t), "sur": .booleen(sur)]
         case .ignore(let t), .enSuspens(let t), .partiel(let t, _): return ["t": "voix", "quoi": .texte(nomEvenement(e)), "texte": .texte(t)]
         case .voixApprise: return ["t": "voix", "quoi": "inscription", "fait": 4, "texte": "C'est bon, je reconnais ta voix."]
+        // la page affiche la phrase n° `fait` à lire (1 à 3) ; 4 = terminé
+        case .inscription(let reste): return ["t": "voix", "quoi": "inscription", "fait": .nombre(Double(max(1, 4 - reste))),
+                                              "texte": .texte("Encore \(reste) phrase\(reste > 1 ? "s" : "").")]
+        case .inscriptionRatee: return ["t": "voix", "quoi": "inscription", "fait": 1,
+                                        "texte": "Voix pas assez nette (bruit ?) : recommence les trois phrases."]
         case .finSession: return nil
         default: return ["t": "voix", "quoi": .texte(nomEvenement(e))]
         }
@@ -489,7 +499,8 @@ public final class PasserelleServeur: MoteurServeur, @unchecked Sendable {
         }
         return (try? await fo.faire { o -> Bool in
             let a = o.attention
-            if quoi == "fermer" || (quoi == "basculer" && a.enSession) { a.fermerSession() } else { a.ouvrirSession() }
+            // le raccourci ⌘⌘ : c'est forcément toi, devant le Mac → conversation « de confiance » (apprend ta voix)
+            if quoi == "fermer" || (quoi == "basculer" && a.enSession) { a.fermerSession() } else { a.ouvrirSession(confiance: true) }
             return a.enSession
         }) ?? false
     }
