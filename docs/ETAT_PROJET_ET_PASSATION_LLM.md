@@ -132,6 +132,11 @@ Le 19/12, toutes les constructions ont été bloquées par le quota GitHub Actio
 
 Construction : `workflow_dispatch` avec `leger=true` = sans modèles vocaux (~105 Mo, pour le Mac de l'utilisateur qui les a déjà) ; `leger=false` = version complète à distribuer (~600 Mo, modèles intégrés). La recette `scripts/recette.sh` lance l'app sur le runner, vérifie moteur, bulle, reconnaissance et l'absence de processus orphelins avant toute publication.
 
+Audit visuel : `workflow_dispatch` avec `rendu_ui=true` lance SEULEMENT le job `rendu-ui` (macos-15-intel, version légère, toutes
+étapes en continue-on-error, jamais en échec) qui exécute `Orso --rendu-ui` et publie l'artefact `rendu-ui` (PNG de la bulle,
+de l'orbe et du curseur dans tous leurs états, thèmes clair et sombre, + `etats.json`). Commande :
+`gh workflow run construire.yml --repo Knaps42/orso --ref <branche> -f rendu_ui=true`, puis `gh run download <id> -n rendu-ui`.
+
 **Règle :** une tranche cohérente = un commit contenant le code, les tests et les notes. Éviter un commit par fichier.
 
 ## 6. Historique récent des notes de passation
@@ -177,6 +182,55 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-23 — audit visuel : orbe ronde, bulles jamais coupées, curseur stable, plus de carte « toi » (`fix/audit-visuel`, base `feat/moteur-swift` 738c4bd)
+- Agent/LLM : Claude (Opus), sous-agent. Remarques de l'utilisateur sur la 0.91 : curseur qui « change à gauche, à droite »,
+  orbe « rectangulaire carrée autour du rond », bulles « coupées, mal cadrées », « ne plus écrire ce que moi je te disais ».
+- Causes trouvées dans le code : halo de l'orbe en flou qui débordait de sa fenêtre (68 points) → rogné en carré par la fenêtre ;
+  ombre des cartes (rayon 10, décalée de 4) dans une marge de 14 → rognée en bas ; taille de fenêtre lue par `fittingSize` un
+  tour après SwiftUI + `NSHostingView` qui imposait ses tailles min/max ; texte qui défile collé à la barre (texte coupé à droite
+  avec les barres toujours visibles) et ouvert sur sa FIN (début caché) ; fenêtre tenue par son coin haut-gauche alors que la
+  largeur change (380/440/520) → la pile sautait de gauche à droite ; le curseur réapparaissait au centre de l'écran à chaque
+  action et traversait l'écran ; carte d'état qui enfermait l'orbe dans un rectangle ; carte « toi » qui recopiait la phrase.
+- Fichiers : `moteur/Sources/OrsoMoteur/Mac/AffichageLogique.swift` (nouveau, testé sous Linux : `PlacementEtiquette`,
+  `PileBulle`, `GabaritBulle`, `AncrageBulle`, `CaptureAudit`, `AuditVisuel`), `Mac/CaptureAudit.swift` (nouveau, macOS :
+  `CaptureOrso`), `Mac/Curseur.swift`, `Mac/CaptureEcran.swift`, `Mac/SystemeMacReel.swift`, `Agent/Pilote.swift`,
+  `Agent/PiloteVoix.swift`, `Agent/Irritants.swift`, `mac/bulle.swift` (réécrit), `mac/rendu_ui.swift` (nouveau),
+  `mac/main.swift`, `.github/workflows/construire.yml`, tests `AuditVisuelTests.swift` (22) + faux `FauxSysteme.captureAudit`.
+- Décisions :
+  1. Orbe : anneau + disque sombre + halo en DÉGRADÉ RADIAL qui s'éteint avant le bord de son cercle (35 à 52 points dans un cadre
+     de 56, `GabaritBulle.halo`), plus aucun flou ; panneau transparent (fond clair, non opaque, sans ombre de fenêtre, fond du
+     calque transparent). L'orbe n'est plus jamais dans une carte : elle est seule au-dessus de la pile.
+  2. Bulle : la taille de la fenêtre est CALCULÉE (`GabaritBulle.disposer`) avec les mêmes mesures que le dessin (police arrondie,
+     marges intérieures constantes 14/11, jeu de 4 points), chaque carte a une hauteur explicite, toutes les cartes de la pile
+     ont la même largeur ; `sizingOptions = []` ; la fenêtre grandit tout de suite et ne rétrécit qu'après l'animation (0,45 s) ;
+     marge de 20 points pour les ombres (rayon 7, portées par une forme arrondie sous le verre) ; texte qui défile : début
+     visible, barre à part (16 points), fondu en bas ; tenue par son coin haut-DROIT (haut-gauche si posée à gauche) : le bord
+     extérieur ne bouge plus (`AncrageBulle`, clé `bulle.ancrage`, l'ancienne `bulle.position` est oubliée).
+  3. Plus de carte « toi » : ta phrase marque une nouvelle demande (les anciennes réponses partent) mais n'est jamais affichée.
+  4. Curseur : étiquette à DROITE de l'anneau, à mi-hauteur ; passe à gauche seulement si elle sortirait de l'écran, revient à
+     droite seulement dans la moitié gauche (hystérésis) ; à sa première apparition il apparaît au point visé (avant : il partait
+     du centre), revenu dans la minute il repart d'où il s'était effacé ; anneau dessiné en image (redessinable hors écran).
+  5. Audit : `Orso --rendu-ui <dossier>` (traité au tout début de main.swift : ni moteur, ni micro, ni autorisation) rend 11
+     états de bulle + 3 curseurs + une suite d'hystérésis, en clair et en sombre : `<état>-<thème>-ecran@<n>x.png` (fenêtre
+     composée par macOS, à la densité de l'écran) et `<état>-<thème>@2x.png` (SwiftUI/Core Animation à 2x ; verre remplacé par un
+     gris, texte qui défile montré par son début), sur damier avec coins magenta À L'EXTÉRIEUR du cadre ; `etats.json` (tailles
+     calculées/réelles, hauteur que SwiftUI donne à chaque texte, tronqué ou non, côté de l'étiquette). Code de sortie 2 si un
+     texte est tronqué ou une fenêtre trop petite.
+  6. Canal d'essai : `!capture` (tout l'écran, fenêtres d'Orso comprises, fenêtres privées noircies comme pour `voir`) et
+     `!capture_orso` (fenêtres « orso.* » seules, composées sur damier + cadres en JSON) → `resultats/<nom>.png` (0600) et
+     `.json`. CGWindowListCreateImage (chargé dynamiquement), repli ScreenCaptureKit (écran) ou rendu de la vue (fenêtre) ; les
+     fenêtres d'Orso passent en lecture seule le temps de la capture. Jamais la fenêtre de bienvenue (code d'appairage).
+  7. Remarque sur l'affichage (`Pilote.plainteAffichage` : sujet bulle/orbe/carte/curseur… ET défaut coupé/bizarre/carré/
+     saute…) ou « note ça comme un problème » : `!capture_orso` enregistrée AVANT que la phrase ne change la bulle, dans
+     `~/.pilote-mac/audit/` (0700, PNG 0600, 20 fichiers au plus, 7 jours au plus, effacés par « oublie tout ») + irritant
+     `capture_audit` (nom du fichier et cadres). Seulement les fenêtres d'Orso, jamais le reste de l'écran ; rien ne sort du Mac.
+- Tests : `swift build && swift test` sous Linux (Swift 6.0.3) : 349 tests, 0 échec (12 sautés). Le code macOS (bulle.swift,
+  rendu_ui.swift, Curseur.swift, CaptureAudit.swift) a été vérifié par `swiftc -typecheck -swift-version 5` sous Linux contre des
+  bouchons AppKit/SwiftUI/Core Animation écrits à la main (logique, types, isolation MainActor) : PAS une compilation macOS.
+- Limites : non compilé ni vu sur un vrai Mac ; sur un runner de CI l'écran est en 1x (images « ecran@1x ») et la capture des
+  fenêtres par CGWindowListCreateImage peut être refusée par macOS 15 (repli : rendu de la vue, noté « vue » dans les cadres).
+  Point de confidentialité à valider par l'utilisateur : la capture automatique garde le texte affiché par Orso (ses réponses).
+- Prochaine action : lancer le job `rendu-ui`, regarder les PNG et `etats.json`, corriger ce qui reste ; puis version d'essai.
 ### 2026-12-23 — comportement d'après le journal 0.91 du vrai Mac (`fix/comportement-23`, base `feat/moteur-swift` 738c4bd)
 - Agent/LLM : Claude (Opus), sous-agent. Tests : `moteur/Tests/OrsoMoteurTests/Comportement23Tests.swift` (32 tests, un
   bloc par constat) + `BulleAutonomieTests.testPreferenceDeComportementAppliqueeSansValidation` adapté.

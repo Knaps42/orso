@@ -50,6 +50,13 @@ public protocol SystemeMac: AnyObject, Sendable {
     func ecranSuivant() async
     /// « Éteins-toi » : quitte Orso (l'app).
     func eteindreOrso() async
+    /// Audit visuel : les fenêtres d'Orso seules (bulle, orbe, curseurs ; `ecranEntier` faux) ou tout l'écran,
+    /// fenêtres d'Orso comprises (fenêtres privées noircies). nil : pas d'app (Linux, essais) ou capture refusée.
+    func captureAudit(ecranEntier: Bool, dossier: URL) async -> CaptureAudit?
+}
+
+public extension SystemeMac {
+    func captureAudit(ecranEntier: Bool, dossier: URL) async -> CaptureAudit? { nil }
 }
 
 /// Ce que le Pilote demande à l'oreille (Oreille s'y conforme).
@@ -430,6 +437,23 @@ public actor Pilote: Outils {
     /// Une remarque sur Orso lui-même (voix, bulle, compréhension…) : notée pour l'audit de la nuit.
     static let PLAINTE = Motif(#"(?:pop.?up|ta bulle|tes bulles|ta voix|tu parles pas|tu (?:ne )?parles? (?:pas|plus)|tu comprends (?:rien|pas|mal)|t'es (?:nul|lent|bizarre)|tu es (?:nul|lent)|ca marche pas|ca ne marche pas|tu (?:n'as|as) pas fait|c'est moche|c'est nul|bug|tu reagis pas|tu m'entends pas)"#)
 
+    /// Une remarque sur l'AFFICHAGE d'Orso (« tes bulles sont coupées », « ton orbe est carrée », « le curseur
+    /// saute à gauche, à droite ») : ses fenêtres sont capturées pour l'audit de la nuit (AuditVisuel).
+    static let SUJET_AFFICHAGE = Motif(#"\b(?:bulles?|orbe|cartes?|curseurs?|affichage|interface|fenetres?|pop.?ups?|cadres?|rond|etiquettes?)\b"#)
+    static let DEFAUT_AFFICHAGE = Motif(#"\b(?:coupee?s?|tronquee?s?|mal (?:cadree?s?|placee?s?|faite?s?|affichee?s?|alignee?s?)|bizarres?|moches?|carree?s?|rectangulaires?|deborde\w*|saute\w*|chaotiques?|illisibles?|decalee?s?|ecrasee?s?|trop (?:grande?s?|petite?s?|longue?s?|large?s?)|nulle?s?|bug\w*|n'importe ou|a gauche,? a droite|a droite,? a gauche|ne (?:marche|va) pas|(?:marche|va) pas)"#)
+    static func plainteAffichage(_ s: String) -> Bool {
+        SUJET_AFFICHAGE.trouve(s) && DEFAUT_AFFICHAGE.trouve(s)       // « lis-moi ta bulle » n'est pas une remarque
+    }
+
+    /// Garde ce qu'Orso affiche (ses fenêtres seulement) dans ~/.pilote-mac/audit/ (20 fichiers au plus, 0600).
+    func capturerPourAudit() async {
+        guard let c = await systeme.captureAudit(ecranEntier: false, dossier: dossier) else { return }
+        guard !c.png.isEmpty else { return irritants.noter("capture_audit", "remarque sur l'affichage : " + c.resume) }
+        if let f = try? AuditVisuel.enregistrer(c.png, dans: AuditVisuel.dossier(dossier), maintenant: horloge()) {
+            irritants.noter("capture_audit", "\(f.lastPathComponent) : " + c.resume)
+        }
+    }
+
     /// État de la bulle : accord, agit, écoute (conversation ouverte) ou repos. Annoncé seulement au changement.
     func signaler() {
         let e = accord != nil ? "accord" : (actif || enFile > 0 ? "agit" : ((ecoute?.enSession ?? false) ? "ecoute" : "repos"))
@@ -618,6 +642,9 @@ public actor Pilote: Outils {
             voyant.cacherBulle()
             return signaler()
         }
+        // remarque sur l'affichage (ou « note ça comme un problème ») : ce qu'Orso montre est gardé pour l'audit,
+        // AVANT que ta phrase ne change la bulle
+        if !testEnCours, Pilote.plainteAffichage(s) || SIGNALEMENT.trouve(s) { await capturerPourAudit() }
         bulleAvant = voyant.bulleAffichee     // avant que ta phrase ne remplace la réponse affichée
         voixDemandee = QUESTION_ORALE.trouve(s)
         dire(.toi, texte)
@@ -824,9 +851,10 @@ public actor Pilote: Outils {
             souvenirs.toutEffacer()
             memoire.toutEffacer()
             irritants.toutEffacer()              // le journal de l'audit contient aussi des bouts de tes phrases
+            AuditVisuel.toutEffacer(dossier)     // et les captures de la bulle prises à tes remarques
             histoire.removeAll()
             entendus.removeAll()
-            return "Mémoire effacée : conversations, résumés, souvenirs, tâches récentes et journal des anomalies. (Routines et procédures gardées : « oublie toutes les procédures ».)"
+            return "Mémoire effacée : conversations, résumés, souvenirs, tâches récentes, journal des anomalies et captures de la bulle. (Routines et procédures gardées : « oublie toutes les procédures ».)"
         }
         if ["ou en es-tu", "ou tu en es", "etat", "tu en es ou"].contains(s) {
             let fait = histoire.last(where: { $0.qui == "claude" || $0.qui == "action" })?.texte ?? "rien pour l'instant"

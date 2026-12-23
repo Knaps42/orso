@@ -11,6 +11,8 @@ import Foundation
 // film, télé — et rien n'a été montré ni dit), voix_inscription, voix_apprise, latence_tours (réflexion de l'IA entre deux
 // outils et durée de chaque outil, quand c'est lent), bulle_excuse (« je ne vois pas ma bulle » remplacé), reponse_longue
 // (réponse de plus de 450 caractères sans détail demandé).
+// capture_audit (remarque sur l'affichage : nom de la capture des fenêtres d'Orso dans ~/.pilote-mac/audit/ et
+// leurs cadres ; voir AuditVisuel dans Mac/AffichageLogique.swift).
 // `ignoree` : la raison et la longueur seulement (le texte entendu, souvent d'un tiers, seulement en diagnostic) ;
 // `abandon` : la demande, jamais le contenu de la réponse. « Oublie tout » efface le fichier.
 

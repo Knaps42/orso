@@ -83,6 +83,16 @@ final class FauxSysteme: SystemeMac, @unchecked Sendable {
     func ecran() async -> Rectangle { Rectangle(x: 0, y: 0, l: 1440, h: 900) }
     func ecranSuivant() async {}
     func eteindreOrso() async {}
+    /// Audit visuel : la capture rendue (nil : pas d'app), les demandes reçues (vrai = écran entier), et un
+    /// crochet appelé au moment de la capture (pour vérifier ce que la bulle montrait alors).
+    var captureRendue: CaptureAudit?
+    var auMomentDeLaCapture: (() -> Void)?
+    private(set) var capturesDemandees: [Bool] = []
+    func captureAudit(ecranEntier: Bool, dossier: URL) async -> CaptureAudit? {
+        capturesDemandees.append(ecranEntier)
+        auMomentDeLaCapture?()
+        return captureRendue
+    }
 }
 
 final class FauxCerveau: Cerveau, @unchecked Sendable {

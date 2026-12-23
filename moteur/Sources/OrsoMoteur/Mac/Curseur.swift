@@ -8,34 +8,49 @@ import QuartzCore
 // que l'utilisateur regarde (même en plein écran) reste la sienne. Un curseur par tâche ; plusieurs
 // peuvent être visibles en même temps. Absent des captures d'Orso (exclu de ScreenCaptureKit, et
 // `sharingType = .none` pour l'ancienne capture).
+//
+// L'étiquette (nom de la tâche) est À DROITE de l'anneau, à mi-hauteur, et ne passe à gauche qu'au bord
+// droit de l'écran (`PlacementEtiquette`, avec hystérésis) : elle ne saute plus d'un côté à l'autre.
+// L'anneau est une image dessinée une fois (pas un masque) : la capture d'audit sait le redessiner.
 
 private final class PanneauCurseur: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-private let IRISE: [CGColor] = [
-    CGColor(red: 1, green: 0.58, blue: 0.2, alpha: 1), CGColor(red: 1, green: 0.3, blue: 0.6, alpha: 1),
-    CGColor(red: 0.62, green: 0.35, blue: 1, alpha: 1), CGColor(red: 0.25, green: 0.5, blue: 1, alpha: 1),
-    CGColor(red: 0.2, green: 0.85, blue: 1, alpha: 1), CGColor(red: 1, green: 0.58, blue: 0.2, alpha: 1),
+/// Couleurs irisées du logo (rouge, vert, bleu), de l'orange au cyan.
+private let IRISE: [(Double, Double, Double)] = [
+    (1, 0.58, 0.2), (1, 0.3, 0.6), (0.62, 0.35, 1), (0.25, 0.5, 1), (0.2, 0.85, 1),
 ]
+
+private func couleur(_ c: (Double, Double, Double), _ a: Double = 1) -> CGColor {
+    CGColor(red: CGFloat(c.0), green: CGFloat(c.1), blue: CGFloat(c.2), alpha: CGFloat(a))
+}
 
 @MainActor
 public final class CurseurOrso {
     public let tache: String
-    static let cote: CGFloat = 110          // panneau ; l'anneau fait 30 points, l'onde déborde
+    /// Panneau : l'anneau au centre, la place de l'étiquette des deux côtés, l'onde qui déborde de l'anneau.
+    static let largeur: CGFloat = 270
+    static let hauteur: CGFloat = 110
     static let rayon: CGFloat = 15
     private let panneau: PanneauCurseur
     private let racine: CALayer
-    private let anneau: CAGradientLayer
+    private let anneau: CALayer
+    private let etiquette: CALayer?
+    private let largeurEtiquette: CGFloat
+    private var placement = PlacementEtiquette()
     private var position: CGPoint?          // point visé, en points écran (origine en haut à gauche)
+    /// Où il était avant de s'effacer : il en repart s'il revient dans la minute (au lieu de traverser l'écran).
+    private var derniereVue: CGPoint?
+    private var derniereVueLe = Date.distantPast
     private var effacement: Task<Void, Never>?
 
-    init(tache: String, etiquette: String, decalage: Int) {
+    init(tache: String, etiquette texteEtiquette: String, decalage: Int) {
         self.tache = tache
-        let c = CurseurOrso.cote
-        let pan = PanneauCurseur(contentRect: NSRect(x: 0, y: 0, width: c, height: c),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let L = CurseurOrso.largeur, H = CurseurOrso.hauteur
+        let pan = PanneauCurseur(contentRect: NSRect(x: 0, y: 0, width: L, height: H),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         pan.isOpaque = false
         pan.backgroundColor = .clear
         pan.hasShadow = false
@@ -47,81 +62,136 @@ public final class CurseurOrso {
         pan.becomesKeyOnlyIfNeeded = true
         pan.animationBehavior = .none
         pan.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let vue = NSView(frame: NSRect(x: 0, y: 0, width: c, height: c))
+        pan.identifier = NSUserInterfaceItemIdentifier("orso.curseur." + tache)
+        let vue = NSView(frame: NSRect(x: 0, y: 0, width: L, height: H))
         vue.wantsLayer = true
         pan.contentView = vue
         let rac = vue.layer ?? CALayer()
+        rac.backgroundColor = nil           // aucun fond : seul l'anneau et l'étiquette se voient
+        let echelle = NSScreen.main?.backingScaleFactor ?? 2
 
         // anneau irisé qui tourne doucement ; chaque tâche a sa nuance (couleurs décalées)
         let r = CurseurOrso.rayon
-        panneau = pan
-        racine = rac
-        anneau = CAGradientLayer()
-        anneau.type = .conic
-        let couleurs = IRISE.dropLast()
-        let k = decalage % couleurs.count
-        let tournees = Array(couleurs[k...] + couleurs[..<k])
-        anneau.colors = tournees + [tournees[0]]
-        anneau.startPoint = CGPoint(x: 0.5, y: 0.5)
-        anneau.endPoint = CGPoint(x: 0.5, y: 0)
-        anneau.frame = CGRect(x: c / 2 - r, y: c / 2 - r, width: 2 * r, height: 2 * r)
-        let masque = CAShapeLayer()
-        masque.path = CGPath(ellipseIn: CGRect(x: 2.5, y: 2.5, width: 2 * r - 5, height: 2 * r - 5), transform: nil)
-        masque.fillColor = nil
-        masque.strokeColor = CGColor(gray: 0, alpha: 1)
-        masque.lineWidth = 4.5
-        anneau.mask = masque
+        let centre = CGPoint(x: L / 2, y: H / 2)
+        let k = decalage % IRISE.count
+        let tournees = Array(IRISE[k...] + IRISE[..<k])
         let lueur = CALayer()
-        lueur.frame = anneau.frame
-        lueur.cornerRadius = r
-        lueur.shadowColor = IRISE[2]
+        lueur.frame = CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r)
+        lueur.shadowColor = couleur(IRISE[2])
         lueur.shadowOpacity = 0.9
         lueur.shadowRadius = 8
         lueur.shadowOffset = .zero
         lueur.shadowPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r), transform: nil)
-        racine.addSublayer(lueur)
-        racine.addSublayer(anneau)
+        rac.addSublayer(lueur)
+        let an = CALayer()
+        an.frame = lueur.frame
+        an.contents = CurseurOrso.imageAnneau(tournees, rayon: r, epaisseur: 4.5, echelle: max(2, echelle))
+        an.contentsGravity = .resizeAspect
+        rac.addSublayer(an)
         let tour = CABasicAnimation(keyPath: "transform.rotation.z")
         tour.fromValue = 0
         tour.toValue = -2 * Double.pi
         tour.duration = 3
         tour.repeatCount = .infinity
-        anneau.add(tour, forKey: "tour")
+        an.add(tour, forKey: "tour")
 
         // point central : l'endroit exact de l'action
         let point = CAShapeLayer()
-        point.path = CGPath(ellipseIn: CGRect(x: c / 2 - 3, y: c / 2 - 3, width: 6, height: 6), transform: nil)
+        point.path = CGPath(ellipseIn: CGRect(x: centre.x - 3, y: centre.y - 3, width: 6, height: 6), transform: nil)
         point.fillColor = CGColor(gray: 1, alpha: 1)
         point.shadowColor = CGColor(gray: 0, alpha: 1)
         point.shadowOpacity = 0.6
         point.shadowRadius = 2
         point.shadowOffset = .zero
-        racine.addSublayer(point)
+        rac.addSublayer(point)
 
-        // étiquette de la tâche (utile quand plusieurs curseurs travaillent)
-        if !etiquette.isEmpty {
+        // étiquette de la tâche (utile quand plusieurs curseurs travaillent), à mi-hauteur de l'anneau
+        var fond: CALayer?
+        var lEtiquette: CGFloat = 0
+        if !texteEtiquette.isEmpty {
+            let mot = String(texteEtiquette.prefix(14))
+            let police = NSFont.systemFont(ofSize: 10, weight: .semibold)
+            let texte = (mot as NSString).size(withAttributes: [.font: police])
+            lEtiquette = min(110, ceil(texte.width) + 14)
+            let f = CALayer()
+            f.backgroundColor = CGColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.88)
+            f.cornerRadius = 8
+            f.borderColor = CGColor(gray: 1, alpha: 0.14)
+            f.borderWidth = 0.5
             let t = CATextLayer()
-            let mot = String(etiquette.prefix(14))
             t.string = mot
+            t.font = police
             t.fontSize = 10
-            t.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
             t.foregroundColor = CGColor(gray: 1, alpha: 1)
-            t.backgroundColor = CGColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 0.85)
-            t.cornerRadius = 6
             t.alignmentMode = .center
-            t.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-            let l = min(c - 4, CGFloat(mot.count) * 6.5 + 12)
-            t.frame = CGRect(x: (c - l) / 2, y: c / 2 - r - 20, width: l, height: 14)     // sous l'anneau
-            racine.addSublayer(t)
+            t.truncationMode = .end
+            t.contentsScale = echelle
+            t.frame = CGRect(x: 4, y: 2, width: lEtiquette - 8, height: 13)
+            f.addSublayer(t)
+            rac.addSublayer(f)
+            fond = f
         }
+        panneau = pan
+        racine = rac
+        anneau = an
+        etiquette = fond
+        largeurEtiquette = lEtiquette
+        poserEtiquette(.droite)
         panneau.alphaValue = 0
+    }
+
+    /// L'anneau irisé, dessiné une fois en arcs de couleurs fondues (96 segments : aucune couture visible).
+    static func imageAnneau(_ couleurs: [(Double, Double, Double)], rayon: CGFloat, epaisseur: CGFloat, echelle: CGFloat) -> CGImage? {
+        let cote = Int((2 * rayon * echelle).rounded(.up))
+        guard cote > 0, !couleurs.isEmpty,
+              let ctx = CGContext(data: nil, width: cote, height: cote, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: echelle, y: echelle)
+        ctx.setLineWidth(epaisseur)
+        ctx.setLineCap(.butt)
+        let centre = CGPoint(x: rayon, y: rayon)
+        let r = rayon - epaisseur / 2 - 0.5
+        let n = 96
+        for i in 0..<n {
+            let t = Double(i) / Double(n) * Double(couleurs.count)
+            let a = couleurs[Int(t) % couleurs.count], b = couleurs[(Int(t) + 1) % couleurs.count]
+            let f = t - t.rounded(.down)
+            ctx.setStrokeColor(couleur((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f)))
+            let debut = CGFloat(i) / CGFloat(n) * 2 * .pi
+            let fin = CGFloat(i + 1) / CGFloat(n) * 2 * .pi
+            ctx.addArc(center: centre, radius: r, startAngle: debut - 0.004, endAngle: fin + 0.004, clockwise: false)
+            ctx.strokePath()
+        }
+        return ctx.makeImage()
+    }
+
+    /// Place l'étiquette du côté voulu (sans animation : elle ne glisse pas d'un côté à l'autre).
+    private func poserEtiquette(_ cote: CoteEtiquette) {
+        guard let f = etiquette else { return }
+        let L = CurseurOrso.largeur, H = CurseurOrso.hauteur
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        f.frame = CGRect(x: L / 2 + CGFloat(PlacementEtiquette.decalage(cote, largeur: Double(largeurEtiquette))),
+                         y: H / 2 - 8, width: largeurEtiquette, height: 16)
+        CATransaction.commit()
+    }
+
+    /// Côté de l'étiquette pour ce point (écran qui le contient) : change seulement au bord de l'écran.
+    private func placerEtiquette(pour p: CGPoint) {
+        guard etiquette != nil else { return }
+        let ecrans = CaptureEcran.ecrans().map { $0.1 }
+        let bornes = ecrans.first(where: { $0.contains(p) }) ?? ecrans.first ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let avant = placement.cote
+        let cote = placement.placer(x: Double(p.x), largeur: Double(largeurEtiquette), minX: Double(bornes.minX), maxX: Double(bornes.maxX))
+        if cote != avant { poserEtiquette(cote) }
     }
 
     /// Point écran (origine en haut à gauche) → origine du panneau dans le repère Cocoa (origine en bas
     /// à gauche de l'écran principal).
     private func origine(_ p: CGPoint) -> CGPoint {
         let hautPrincipal = NSScreen.screens.first?.frame.maxY ?? 0
-        return CGPoint(x: p.x - CurseurOrso.cote / 2, y: hautPrincipal - p.y - CurseurOrso.cote / 2)
+        return CGPoint(x: p.x - CurseurOrso.largeur / 2, y: hautPrincipal - p.y - CurseurOrso.hauteur / 2)
     }
 
     private func montrer() {
@@ -137,15 +207,21 @@ public final class CurseurOrso {
         }
     }
 
-    /// Glisse jusqu'au point (points écran) ; revient quand il y est.
+    /// Glisse jusqu'au point (points écran) ; revient quand il y est. À sa première apparition il apparaît
+    /// directement au point visé (avant : il partait du centre de l'écran et traversait vers la gauche puis la
+    /// droite à chaque nouvelle action, « bizarre ») ; revenu dans la minute, il repart d'où il s'était effacé.
     public func aller(_ p: Point) async {
         let cible = CGPoint(x: p.x, y: p.y)
-        let depart = position ?? {
-            // première apparition : depuis le centre de l'écran principal
-            let f = NSScreen.screens.first?.frame ?? .zero
-            return CGPoint(x: f.midX, y: f.midY)
-        }()
+        let depart: CGPoint
+        if let actuelle = position {
+            depart = actuelle
+        } else if let avant = derniereVue, Date().timeIntervalSince(derniereVueLe) < 60 {
+            depart = avant
+        } else {
+            depart = cible
+        }
         if position == nil { panneau.setFrameOrigin(origine(depart)) }
+        placerEtiquette(pour: cible)
         montrer()
         let distance = hypot(cible.x - depart.x, cible.y - depart.y)
         let duree = distance < 2 ? 0 : min(0.45, max(0.12, Double(distance) / 2500))
@@ -167,13 +243,13 @@ public final class CurseurOrso {
     /// Onde au clic (deux ondes pour un double-clic).
     public func onde(fois: Int = 1) {
         montrer()
-        let c = CurseurOrso.cote, r = CurseurOrso.rayon
+        let L = CurseurOrso.largeur, H = CurseurOrso.hauteur, r = CurseurOrso.rayon
         for i in 0..<max(1, min(fois, 3)) {
             let o = CAShapeLayer()
-            o.frame = CGRect(x: 0, y: 0, width: c, height: c)
-            o.path = CGPath(ellipseIn: CGRect(x: c / 2 - r, y: c / 2 - r, width: 2 * r, height: 2 * r), transform: nil)
+            o.frame = CGRect(x: 0, y: 0, width: L, height: H)
+            o.path = CGPath(ellipseIn: CGRect(x: L / 2 - r, y: H / 2 - r, width: 2 * r, height: 2 * r), transform: nil)
             o.fillColor = nil
-            o.strokeColor = IRISE[(i + 1) % IRISE.count]
+            o.strokeColor = couleur(IRISE[(i + 1) % IRISE.count])
             o.lineWidth = 3
             o.opacity = 0
             racine.addSublayer(o)
@@ -214,6 +290,7 @@ public final class CurseurOrso {
             Task { @MainActor in
                 guard let self, self.panneau.alphaValue == 0 else { return }
                 self.panneau.orderOut(nil)
+                if let p = self.position { self.derniereVue = p; self.derniereVueLe = Date() }
                 self.position = nil
             }
         })
@@ -223,6 +300,36 @@ public final class CurseurOrso {
         effacement?.cancel()
         panneau.orderOut(nil)
         panneau.close()
+    }
+
+    // MARK: audit visuel (Orso --rendu-ui, captures d'audit)
+
+    /// Le panneau du curseur.
+    var fenetre: NSWindow { panneau }
+    /// Côté actuel de l'étiquette.
+    var coteEtiquette: CoteEtiquette { placement.cote }
+    /// Largeur de l'étiquette (0 : pas d'étiquette).
+    var largeurDeLEtiquette: CGFloat { largeurEtiquette }
+
+    /// Pose le curseur tout de suite à ce point (points écran), sans glisser ni s'effacer seul.
+    func poser(_ p: CGPoint) {
+        effacement?.cancel()
+        placerEtiquette(pour: p)
+        position = p
+        panneau.setFrameOrigin(origine(p))
+        panneau.alphaValue = 1
+        panneau.orderFrontRegardless()
+    }
+
+    /// Le curseur redessiné hors écran (Core Animation), à `echelle` pixels par point, fond transparent.
+    func imageCalques(echelle: CGFloat) -> CGImage? {
+        let L = CurseurOrso.largeur, H = CurseurOrso.hauteur
+        guard let ctx = CGContext(data: nil, width: Int(L * echelle), height: Int(H * echelle), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: echelle, y: echelle)
+        racine.render(in: ctx)
+        return ctx.makeImage()
     }
 }
 
@@ -247,5 +354,8 @@ public final class Curseurs {
     }
 
     public var actifs: [String] { Array(parTache.keys) }
+
+    /// Le curseur de cette tâche s'il existe (audit visuel).
+    func existant(_ tache: String) -> CurseurOrso? { parTache[tache] }
 }
 #endif

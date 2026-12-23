@@ -126,5 +126,14 @@ public final class SystemeMacReel: SystemeMac, @unchecked Sendable {
     public func eteindreOrso() async {
         await MainActor.run { NSApplication.shared.terminate(nil) }
     }
+
+    /// Audit visuel (Mac/CaptureAudit.swift) : fenêtres d'Orso seules, ou tout l'écran avec elles.
+    public func captureAudit(ecranEntier: Bool, dossier: URL) async -> CaptureAudit? {
+        if ecranEntier {
+            let mots = motsPrives(dossier: dossier)
+            return await CaptureOrso.ecranEntier(mots: mots)
+        }
+        return await CaptureOrso.fenetresOrso()
+    }
 }
 #endif

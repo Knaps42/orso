@@ -62,6 +62,23 @@ enum CaptureEcran {
         return try await SCScreenshotManager.captureImage(contentFilter: filtre, configuration: conf)
     }
 
+    /// Écran principal ENTIER, fenêtres d'Orso comprises (audit visuel « !capture », repli de CGWindowListCreateImage).
+    @available(macOS 14.0, *)
+    static func ecranAvecOrso() async throws -> (CGImage, CGRect) {
+        let contenu = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let d = contenu.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? contenu.displays.first else {
+            throw ErreurMac.refus("aucun écran à capturer")
+        }
+        let filtre = SCContentFilter(display: d, excludingWindows: [])
+        let conf = SCStreamConfiguration()
+        let bornes = CGDisplayBounds(d.displayID)
+        let k = densite(d.displayID)
+        conf.width = max(1, Int((bornes.width * k).rounded()))
+        conf.height = max(1, Int((bornes.height * k).rounded()))
+        conf.showsCursor = false
+        return (try await SCScreenshotManager.captureImage(contentFilter: filtre, configuration: conf), bornes)
+    }
+
     private typealias FonctionCapture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
     private static let capturerListe: FonctionCapture? = {
         guard let h = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
@@ -72,6 +89,18 @@ enum CaptureEcran {
     /// macOS 13 : CGWindowListCreateImage(zone, kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageDefault).
     static func parListeFenetres(_ zone: CGRect) -> CGImage? {
         capturerListe?(zone, CGWindowListOption.optionOnScreenOnly.rawValue, kCGNullWindowID, 0)?.takeRetainedValue()
+    }
+
+    /// Valeurs de CGWindowListOption / CGWindowImageOption (CGWindow.h), en clair : les types d'image sont
+    /// marqués obsolètes dans le SDK macOS 15.
+    static let LISTE_ECRAN: UInt32 = 1 << 0            // kCGWindowListOptionOnScreenOnly
+    static let LISTE_FENETRE: UInt32 = 1 << 3          // kCGWindowListOptionIncludingWindow
+    static let IMAGE_MEILLEURE: UInt32 = 1 << 3        // kCGWindowImageBestResolution
+
+    /// CGWindowListCreateImage brut (audit visuel) : `zone` en points écran (origine en haut à gauche).
+    /// Une seule fenêtre : `option` = LISTE_FENETRE et son numéro ; tout l'écran : LISTE_ECRAN et kCGNullWindowID.
+    static func listeFenetres(_ zone: CGRect, option: UInt32, fenetre: CGWindowID, image: UInt32) -> CGImage? {
+        capturerListe?(zone, option, fenetre, image)?.takeRetainedValue()
     }
 
     // MARK: dessin
