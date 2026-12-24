@@ -2,6 +2,18 @@
 
 Une entrée par jour : anomalies vues (sans contenu de conversation), corrections, ce qui reste.
 
+## 2026-12-24
+
+**Vu** : rien de neuf. Les fichiers du Mac (`irritants.jsonl`, `orso.log`, version installée) n'ont pas pu être lus : aucun dossier relié à la tâche et l'app Claude n'était pas ouverte sur le Mac pour accorder l'accès. Audit fait sur le point resté ouvert hier (`voix_inscrite: false`).
+
+**Cause trouvée (moteur/Sources/OrsoMoteur/Oreille.swift)** : depuis la fin de parole à 0,85 s, une phrase « Orso, ouvre le dossier de… » est souvent coupée en deux par une pause. La suite était recollée pour l'ordre, mais pour apprendre la voix seul le **dernier morceau** comptait : sans le nom (refusé avant l'inscription) et souvent plus court que 1,2 s. Une phrase en suspens traitée seule à l'expiration n'était jamais notée non plus. Les phrases nommées utiles n'arrivaient donc presque jamais aux 4 nécessaires.
+
+**Corrigé** : l'audio, la durée, le nom et ⌘⌘ de la partie en suspens sont gardés (`attenteVoix`) et comptent pour toute la phrase recollée ; une phrase expirée (`expirerAttente`) est notée comme une phrase entière. Tests : `Audit24Tests` (2 tests, échouent sans le correctif). Suite Linux : 436 tests, 0 échec.
+
+**Reste**
+- Vérifier au prochain audit que `voix_inscrite` passe à `true` après quelques phrases « Orso, … ».
+- Relier `~/.pilote-mac` à la tâche planifiée (ou laisser l'app Claude ouverte) pour que l'audit lise les irritants ; irritants.jsonl n'a pas été renommé.
+
 ## 2026-12-23 (version installée 0.83, canal essai)
 
 **Vu (22/12 → 23/12 03 h UTC)**

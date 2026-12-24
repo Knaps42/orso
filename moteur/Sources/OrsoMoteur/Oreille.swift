@@ -71,6 +71,11 @@ public final class Oreille {
     var base = 0                   // index absolu du premier échantillon de `passe`
     var reste: [Float] = []
     var enAttente: (texte: String, quand: TimeInterval, sur: Bool, nomme: Bool, longue: Bool)?
+    /// L'audio de la phrase en suspens (pour apprendre ta voix) : sans lui, une phrase « Orso, … » coupée par une pause
+    /// perdait le nom à la reprise et n'était jamais apprise (voix jamais inscrite, 23/12).
+    var transcrireTest: (([Float]) -> String)?     // tests : sans modèles
+    var empreinteTest: (([Float]) -> [Float])?
+    var attenteVoix: (x: [Float], fort: Bool, raccourci: Bool, duree: Double)?
     var refusNommes = 0
     // apprentissage de ta voix (`verrou` : le Pilote valide une phrase depuis un autre fil)
     struct Candidate { var texte: String; var empreinte: [Float]; var quand: TimeInterval }
@@ -130,6 +135,7 @@ public final class Oreille {
     }
 
     func empreinte(_ x: [Float]) -> [Float] {
+        if let f = empreinteTest { return f(x) }
         if locuteur == nil {
             locuteur = try? EmpreinteVocale(modele: modeles.appendingPathComponent("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx").path)
         }
@@ -137,6 +143,7 @@ public final class Oreille {
     }
 
     public func transcrire(_ x: [Float]) -> String {
+        if let f = transcrireTest { return f(x) }
         let t0 = Date()
         let t = asr.transcrire(x)
         derniereMesure = (Date().timeIntervalSince(t0), Double(x.count) / 16000)
@@ -177,14 +184,30 @@ public final class Oreille {
         }
         if segs.isEmpty, parle { evts += partiel(fin) }
         if !parle && segs.isEmpty && debutParole != nil && attention.horloge() - derniereParoleT > 1.5 { debutParole = nil; partielSur = false }
-        if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !vad.parleEnCe {
-            enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
-            if estFragment(p.texte) && !p.nomme { evts.append(.ignore("(fragment) " + p.texte)) }
-            else { evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme)) }
-        }
+        evts += expirerAttente(parleEnCe: vad.parleEnCe)
         let trop = passe.count - 75 * 16000
         if trop > 0 { passe.removeFirst(trop); base += trop }
         evts += validerApprentissage()
+        return evts
+    }
+
+    /// Personne n'a complété la phrase en suspens : elle est traitée telle quelle (et peut servir à apprendre ta voix).
+    func expirerAttente(parleEnCe: Bool) -> [Evenement] {
+        var evts: [Evenement] = []
+        if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !parleEnCe {
+            enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
+            let v = attenteVoix
+            attenteVoix = nil
+            if estFragment(p.texte) && !p.nomme { evts.append(.ignore("(fragment) " + p.texte)) }
+            else {
+                if let v {               // elle peut servir à apprendre ta voix, comme une phrase entière
+                    noterCandidate(v.x, nil, texte: p.texte, duree: v.duree, nomme: v.fort, s: simple(p.texte),
+                                   question: p.texte.trimmingCharacters(in: .whitespaces).hasSuffix("?"),
+                                   maintenant: attention.horloge(), raccourci: v.raccourci)
+                }
+                evts.append(.ordre(texte: p.texte, sur: p.sur, nomme: p.nomme))
+            }
+        }
         return evts
     }
 
@@ -256,7 +279,7 @@ public final class Oreille {
         guard lisible(texte) else { return [] }
         let sureDeVoix = note.map { $0 >= (duree >= 1.2 ? Oreille.SEUIL : Oreille.SEUIL_COURT) } ?? false
         let avis = attention.analyser(texte, voixSure: sureDeVoix, voixConnue: profil != nil)
-        if avis.finSession { enAttente = nil; return [.finSession] }
+        if avis.finSession { enAttente = nil; attenteVoix = nil; return [.finSession] }
         guard avis.pourMoi else {
             if avis.nomProche { return [.ignore("(nom mal compris) " + texte)] }
             if avis.sansNomAvantVoix { return [.ignore("(voix pas apprise) " + texte)] }
@@ -264,32 +287,44 @@ public final class Oreille {
             return [.ignore(texte)]
         }
         if avis.phrase.isEmpty { return [.presence] }
-        if estArret(avis.phrase) { enAttente = nil; return [.stop] }
+        if estArret(avis.phrase) { enAttente = nil; attenteVoix = nil; return [.stop] }
         let sur = sureDeVoix
         // une pause au milieu d'une phrase la coupait : on recolle avec le morceau précédent resté en suspens
         var texteFinal = avis.phrase, nomme = avis.nomme
+        var xVoix = x, empVoix = emp, dureeVoix = duree, fortVoix = avis.nomFort, raccVoix = apresRaccourci
         if let p = enAttente, p.longue || maintenant - max(p.quand, derniereParoleT) < Oreille.ATTENTE_SUITE + 2 {
             texteFinal = p.texte + " " + avis.phrase
             nomme = nomme || p.nomme
+            if let a = attenteVoix {     // la voix de toute la phrase : le nom dit au début compte pour la suite
+                xVoix = Array((a.x + x).suffix(60 * 16000))
+                empVoix = nil
+                dureeVoix += a.duree
+                fortVoix = fortVoix || a.fort
+                raccVoix = raccVoix || a.raccourci
+            }
         }
         enAttente = nil
+        attenteVoix = nil
         if duree >= 59 {             // coupée par la limite de 60 s : tu parles encore, la suite sera recollée
             enAttente = (texteFinal, maintenant, sur, nomme, true)
+            attenteVoix = (xVoix, fortVoix, raccVoix, dureeVoix)
             return []
         }
         // un bout de 1-2 mots (« But », « osm ») : très souvent le début d'une phrase coupée par une pause ;
         // on attend la suite EN SILENCE, et s'il n'y en a pas, il est jeté (avant : Orso répondait à chaque bout)
         if estFragment(texteFinal) && !nomme && !ORDI.debut(simple(texteFinal)) && !Attention.ADRESSEE.debut(simple(texteFinal)) && !attendAccord {
             enAttente = (texteFinal, maintenant, sur, nomme, false)
+            attenteVoix = (xVoix, fortVoix, raccVoix, dureeVoix)
             return []
         }
         if phraseInachevee(texteFinal) && !attendAccord {
             enAttente = (texteFinal, maintenant, sur, nomme, false)
+            attenteVoix = (xVoix, fortVoix, raccVoix, dureeVoix)
             return [.enSuspens(texteFinal)]
         }
-        noterCandidate(x, emp, texte: texteFinal, duree: duree, nomme: avis.nomFort, s: s0,
-                       question: texte.trimmingCharacters(in: .whitespaces).hasSuffix("?"), maintenant: maintenant,
-                       raccourci: apresRaccourci)
+        noterCandidate(xVoix, empVoix, texte: texteFinal, duree: dureeVoix, nomme: fortVoix, s: simple(texteFinal),
+                       question: texteFinal.trimmingCharacters(in: .whitespaces).hasSuffix("?"), maintenant: maintenant,
+                       raccourci: raccVoix)
         return [.ordre(texte: texteFinal, sur: sur, nomme: nomme)]
     }
 
