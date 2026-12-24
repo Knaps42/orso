@@ -23,6 +23,9 @@ final class EtatOrso: ObservableObject {
     @Published var souci = ""
     @Published var lien: String?
     @Published var telephones = 0
+    /// « Aider à améliorer Orso » : décochée par défaut, crée ou supprime ~/.pilote-mac/remontee_ok (Agent/Remontee.swift).
+    @Published var remontee = Remontee.consentie(EtatOrso.dossier)
+    static let dossier = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pilote-mac")
     var minuterie: Timer?
     var voixDemandee = false
     var relancerApp: (() -> Void)?
@@ -50,7 +53,14 @@ final class EtatOrso: ObservableObject {
         return (try? String(contentsOf: f, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    func reglerRemontee(_ oui: Bool) {
+        Remontee.reglerConsentement(oui, dossier: EtatOrso.dossier)
+        remontee = Remontee.consentie(EtatOrso.dossier)
+    }
+
     func rafraichir() {
+        let r = Remontee.consentie(EtatOrso.dossier)      // la case du menu a pu changer entre-temps
+        if r != remontee { remontee = r }
         let avant = (micro, accessibilite)
         // la dictée d'Apple n'est demandée que si elle reste sur ce Mac (Apple silicon) ; sinon le micro suffit
         micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && (Ecoute.autorisee || !Ecoute.dicteeLocaleApple)
@@ -325,6 +335,12 @@ struct Bienvenue: View {
                     }
                 }
             }
+            Toggle(isOn: Binding(get: { etat.remontee }, set: { etat.reglerRemontee($0) })) {
+                Text("Aider à améliorer Orso (remontée anonyme des problèmes, aucun texte ni capture)")
+                    .font(.system(size: 12)).foregroundColor(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .toggleStyle(.checkbox)
             HStack {
                 Spacer()
                 Button(prochaine == nil ? "Fermer" : "Plus tard", action: fermer)

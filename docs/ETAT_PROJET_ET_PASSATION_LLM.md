@@ -182,6 +182,22 @@ Les priorités sont indicatives ; chaque agent doit d'abord vérifier si une tâ
 
 Ajouter une entrée récente en haut à chaque tranche. Ne pas effacer les entrées précédentes.
 
+### 2026-12-24 — remontée ANONYME des irritants pour l'audit quotidien (`feat/remontee-anonyme`, base `feat/moteur-swift` 3ece9a5)
+- Agent/LLM : Claude (Opus), sous-agent. Demande : « remonter les irritants automatiquement de manière anonyme » (lui et ses amis).
+- Fichiers : `retours/` (service Vercel « orso-retours » : `api/irritants.js`, `lib/valider.js`, `liste_blanche.json`, tests `node --test`) ;
+  `moteur/Sources/OrsoMoteur/Agent/Remontee.swift` (nouveau) ; `Lancement/MoteurOrso.swift` (boucle horaire + envoi borné à l'arrêt) ;
+  `mac/bienvenue.swift` (case dans l'installation) ; `mac/main.swift` (option cochable du menu) ; `docs/REMONTEE_ANONYME.md` ;
+  `moteur/Tests/OrsoMoteurTests/RemonteeTests.swift` (6 tests).
+- Décisions : décochée par défaut (`~/.pilote-mac/remontee_ok`) ; seulement des COMPTES par (type, cause) + médiane des latences ;
+  `detail` jamais envoyé ; cause seulement si elle est dans la liste blanche commune (test : moteur = service = outils d'Orso) ;
+  id aléatoire renouvelé chaque mois ; rien d'antérieur au consentement ; essais exclus ; service sans IP ni en-têtes, Blob privé.
+- Tests : `swift build && swift test` (Linux, Swift 6.0.3) : 440 tests, 0 échec ; `retours` : 3 tests node, 0 échec.
+  mac/*.swift relu à la main, non compilé (Linux).
+- Limite : le connecteur Vercel de la session a refusé la création du projet (403 « You don't have permission to create a project »,
+  création de projet et de déploiement) : service NON déployé. À faire : créer le projet `orso-retours` (racine `retours/`),
+  lui connecter un Blob privé, ajouter `RETOURS_JETON` (valeur gardée hors dépôt), déployer, puis vérifier par curl.
+  L'adresse du client est `https://orso-retours.vercel.app/api/irritants` (à ajuster si Vercel donne un autre domaine).
+
 ### 2026-12-23 — seconde relecture du 23/12 : code lancé sous bac à sable ou avec accord, chemins réels, consignes fermées, `ignorer` strict, rapide borné, anticipation bornée (`fix/relecture-23b`, base `feat/moteur-swift` 993c07c)
 - Agent/LLM : Claude (Opus), sous-agent. Sept défauts relevés par une relecture ; chacun a un test qui échoue sans son correctif
   (vérifié en retirant chaque correctif un par un : 14 retraits, chacun fait échouer ses tests). Tests :
