@@ -130,6 +130,9 @@ final class Orso: NSObject, NSApplicationDelegate {
         let micro = NSMenuItem(title: "Couper le micro", action: #selector(basculerMicro(_:)), keyEquivalent: "")
         micro.state = microCoupe ? .on : .off
         m.addItem(micro)
+        let aide = NSMenuItem(title: Orso.TITRE_REMONTEE, action: #selector(basculerRemontee(_:)), keyEquivalent: "")
+        aide.state = remonteeActive ? .on : .off
+        m.addItem(aide)
         m.addItem(NSMenuItem(title: "Confidentialité : " + Orso.modeConfidentialite(), action: #selector(expliquerConfidentialite), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Rechercher une mise à jour (version \(maj.versionActuelle))", action: #selector(chercherMaj), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Redémarrer Orso", action: #selector(redemarrer), keyEquivalent: "r"))
@@ -280,6 +283,19 @@ final class Orso: NSObject, NSApplicationDelegate {
         item.state = microCoupe ? .on : .off
     }
 
+    /// Remontée anonyme des problèmes (moteur/Sources/OrsoMoteur/Agent/Remontee.swift, docs/REMONTEE_ANONYME.md) :
+    /// décochée par défaut ; la case crée ou supprime ~/.pilote-mac/remontee_ok.
+    static let TITRE_REMONTEE = "Aider à améliorer Orso (remontée anonyme des problèmes, aucun texte ni capture)"
+    var remonteeActive: Bool { Remontee.consentie(support) }
+
+    @objc func basculerRemontee(_ item: NSMenuItem) {
+        let oui = !remonteeActive
+        Remontee.reglerConsentement(oui, dossier: support)
+        item.state = remonteeActive ? .on : .off
+        bulle.recevoir(["bulle": oui ? "Merci : seuls des comptes anonymes de problèmes partiront, jamais de texte ni de capture."
+                                     : "Remontée anonyme arrêtée : plus rien ne part.", "qui": "systeme"])
+    }
+
     static func modeConfidentialite() -> String {
         guard let d = FileManager.default.contents(atPath: dossierOrso + "/confidentialite.json"),
               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -369,6 +385,7 @@ extension Orso: NSMenuItemValidation {
     // le micro et le mode peuvent changer à la voix : le menu se remet à jour à chaque ouverture
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(basculerMicro(_:)) { item.state = microCoupe ? .on : .off }
+        if item.action == #selector(basculerRemontee(_:)) { item.state = remonteeActive ? .on : .off }
         if item.action == #selector(expliquerConfidentialite) { item.title = "Confidentialité : " + Orso.modeConfidentialite() }
         return true
     }

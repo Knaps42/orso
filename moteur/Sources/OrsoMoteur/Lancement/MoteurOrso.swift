@@ -190,6 +190,7 @@ public final class MoteurOrso: @unchecked Sendable {
     private var ecran: SourceEcranOrso?
     private var routeur: RouteurCerveaux?
     private var taches: [Task<Void, Never>] = []
+    private var remontee: Remontee?
     private var etatCache = "{}"
     private var _choix: ChoixDeCerveau?
     /// Sous-menu « Cerveau » de l'app : liste des IA et choix de celle qu'Orso utilise.
@@ -253,6 +254,9 @@ public final class MoteurOrso: @unchecked Sendable {
         await pilote.reglerAnticipation(true)
         let irritants = pilote.irritants
         irritants.demarrageMoteur()                 // plantage du moteur précédent : noté pour l'audit
+        // remontée anonyme des irritants (comptes seulement), si l'utilisateur l'a cochée : Agent/Remontee.swift
+        let remontee = Remontee(dossier: dossier)
+        remontee.reglerVersion(version)
         oreille.surRepliVoix = { irritants.noter("voix_repli", "empreinte vocale périmée oubliée après 2 refus : réapprentissage") }
         let echo = pilote.echo                      // l'oreille jette l'écho d'Orso avant tout recollage de phrase
         oreille.estEcho = { echo.estEcho($0) }
@@ -347,11 +351,13 @@ public final class MoteurOrso: @unchecked Sendable {
             if !chemin.isEmpty { canal = Task { await pilote.canal(URL(fileURLWithPath: (chemin as NSString).expandingTildeInPath)) } }
         }
 
+        let boucleRemontee = Task.detached(priority: .background) { await remontee.boucle() }   // toutes les heures
         v.withLock {
             self.pilote = pilote; self.passerelle = passerelle; self.serveur = serveur; self.micro = micro; self.ecran = ecran
             self._choix = choix
             self.routeur = routeur
-            taches = [surveillance] + (canal.map { [$0] } ?? []) + (telechargementVoix.map { [$0] } ?? [])
+            self.remontee = remontee
+            taches = [surveillance, boucleRemontee] + (canal.map { [$0] } ?? []) + (telechargementVoix.map { [$0] } ?? [])
         }
         let j = await pilote.etatEssaiJSON()
         majEtat(j)
@@ -359,6 +365,9 @@ public final class MoteurOrso: @unchecked Sendable {
 
     public func arreter() async {
         piloteCourant?.irritants.arretMoteur()
+        if let r = v.withLock({ () -> Remontee? in let x = remontee; remontee = nil; return x }) {
+            await r.envoyerAvantFermeture(auPlus: 1.5)      // l'arrêt de l'app est borné à 3 s
+        }
         let (s, t, e) = v.withLock { () -> (ServeurOrso?, [Task<Void, Never>], SourceEcranOrso?) in
             let r = (serveur, taches, ecran)
             serveur = nil; taches = []; ecran = nil; pilote = nil; passerelle = nil; routeur = nil
