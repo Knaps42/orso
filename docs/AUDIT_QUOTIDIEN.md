@@ -2,6 +2,17 @@
 
 Une entrée par jour : anomalies vues (sans contenu de conversation), corrections, ce qui reste.
 
+## 2026-12-26
+
+**Bloqué (2ᵉ nuit de suite)** : `~/.pilote-mac` est bien attaché à la tâche planifiée, mais n'était pas relié à cette exécution, et la demande d'accès n'a pas pu s'afficher (fenêtre de l'app Claude indisponible sur le Mac). irritants.jsonl, orso.log et la version installée n'ont pas été lus. L'agrégat de la remontée anonyme demande un jeton secret : non consulté, volontairement.
+
+**Corrigé** : rien (aucune correction sans anomalie observée). Aucune construction lancée ni publiée. Aucun ticket GitHub nouveau.
+
+**Reste**
+- Audits du 24/12 → 26/12 à reprendre dès que `~/.pilote-mac` est lisible (les irritants restent dans irritants.jsonl, 7 jours de journal).
+- Vérifier que `voix_inscrite` passe à `true` (correctif du 24/12).
+- Laisser l'app Claude ouverte la nuit sur le Mac (sinon l'accès au dossier ne peut pas être accordé).
+
 ## 2026-12-25
 
 **Bloqué** : `~/.pilote-mac` n'était pas relié à cette exécution et la demande d'accès n'a pas pu s'afficher (app Claude fermée sur le Mac). irritants.jsonl, orso.log et la version installée n'ont pas été lus.
