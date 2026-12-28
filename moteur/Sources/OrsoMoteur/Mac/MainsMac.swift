@@ -495,7 +495,24 @@ public final class MainsMac: Mains, @unchecked Sendable {
         guard let pid = pidPour(p) else { throw ErreurMac.refus("aucune appli à cet endroit") }
         let app = AXUIElementCreateApplication(pid)
         if let r = defilerAX(p, dx: dx, dy: dy, app: app) { return r }
-        return try gesteSouris(p, pid: pid) { self.ev.defiler(p, dx: dx, dy: dy, voie: $0) }
+        // 28/12 : la molette en lignes envoyée à Firefox ne faisait rien sur Tinder, et l'IA finissait par zoomer.
+        // Maintenant : geste deux doigts envoyé à l'appli, vérifié ; sinon le même geste au vrai pointeur
+        // (aucun clic, pointeur remis en place) ; sinon molette en lignes. Chaque étape est vérifiée.
+        let avant = empreinteGlisser(p, p, app: app)
+        let fenetre = fenetreDe(pid, sous: p)?.numero
+        ev.defilerTrackpad(p, dx: dx, dy: dy, voie: .pid(pid, fenetre: fenetre))
+        Thread.sleep(forTimeInterval: 0.35)
+        if empreinteGlisser(p, p, app: app) != avant { return "défilé (deux doigts, ta souris n'a pas bougé)" }
+        if let r = try? sourisGlobale(p, pid: pid, { v, _ in self.ev.defilerTrackpad(p, dx: dx, dy: dy, voie: v) }) {
+            Thread.sleep(forTimeInterval: 0.35)
+            if empreinteGlisser(p, p, app: app) != avant { return "défilé (deux doigts au pointeur) — " + r }
+        }
+        let r = try gesteSouris(p, pid: pid) { self.ev.defiler(p, dx: dx, dy: dy, voie: $0) }
+        Thread.sleep(forTimeInterval: 0.35)
+        if empreinteGlisser(p, p, app: app) == avant {
+            return r + " — mais rien n'a bougé à cet endroit : défile plus bas/haut dans la zone de contenu qui doit défiler (pas sur une image fixe ni une barre), ne zoome jamais"
+        }
+        return r
     }
 
     func defilerAX(_ p: CGPoint, dx: Int, dy: Int, app: AXUIElement) -> String? {

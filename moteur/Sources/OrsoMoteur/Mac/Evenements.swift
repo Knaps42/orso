@@ -141,6 +141,34 @@ final class Evenements: @unchecked Sendable {
         poster(ev, voie)
     }
 
+    /// Défilement « deux doigts » comme le trackpad : pixels, continu, avec phases début / suite / fin.
+    /// Les navigateurs (Firefox, Chrome, Safari) suivent ce geste bien mieux que la molette en lignes, qu'ils
+    /// ignorent souvent quand elle arrive à une fenêtre en arrière-plan (28/12 : Tinder ne défilait pas).
+    /// dy > 0 : vers le haut (contenu qui descend), comme la molette. Jamais de modificateur (Cmd/Ctrl = zoom).
+    func defilerTrackpad(_ p: CGPoint, dx: Int, dy: Int, voie: Voie) {
+        survoler(p, voie: voie)
+        let totalY = Double(max(-60, min(60, dy))) * 40, totalX = Double(max(-60, min(60, dx))) * 40
+        let pas = max(6, min(30, Int(max(abs(totalY), abs(totalX)) / 30)))
+        func un(_ y: Double, _ x: Double, phase: Int64) {
+            guard let ev = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                   wheel1: Int32(y.rounded()), wheel2: Int32(x.rounded()), wheel3: 0) else { return }
+            ev.location = p
+            ev.flags = []
+            ev.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            ev.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            poster(ev, voie)
+        }
+        un(0, 0, phase: 1)                                   // kCGScrollPhaseBegan
+        for i in 0..<pas {
+            // accélère puis freine, comme un vrai glissement de deux doigts
+            let t = Double(i) + 0.5, n = Double(pas)
+            let poids = sin(.pi * t / n) * .pi / (2 * n)
+            un(totalY * poids, totalX * poids, phase: 2)     // kCGScrollPhaseChanged
+            Thread.sleep(forTimeInterval: 0.012)
+        }
+        un(0, 0, phase: 4)                                   // kCGScrollPhaseEnded
+    }
+
     /// Position actuelle du curseur système (origine en haut à gauche).
     static func positionSouris() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
