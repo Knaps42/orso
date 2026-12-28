@@ -578,7 +578,9 @@ extension Pilote {
 
     func actionMac(_ nom: String, _ b: [String: Any]) throws -> [ActionMac] {
         let coord = (b["coordinate"] as? [Any])?.compactMap(nombreDe)
-        let p = try coord.map { try versEcran($0) }
+        // (audit 28/12) défiler n'a pas besoin d'image : sans `voir` avant, on défile la fenêtre au premier plan
+        // au lieu d'échouer (« appelle d'abord `voir` ») et de perdre un tour sur « défile la page ».
+        let p = (nom == "scroll" && derniereCapture == nil) ? nil : try coord.map { try versEcran($0) }
         let t = texteDe(b["text"])
         switch nom {
         case "left_click", "right_click", "double_click", "triple_click":
