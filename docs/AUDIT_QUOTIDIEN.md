@@ -2,6 +2,27 @@
 
 Une entrée par jour : anomalies vues (sans contenu de conversation), corrections, ce qui reste.
 
+## 2026-12-28 (version installée 0.103, canal essai)
+
+**Accès** : `~/.pilote-mac` accordé pendant l'exécution (lu à 20 h 41 UTC). Aucun usage d'Orso du 24 au 27/12 (aucun ordre dans le journal ; seulement des vidéos ignorées à raison). Utilisateur actif pendant l'audit (20 h 40 → 20 h 48) : canal de test non utilisé.
+
+**Vu (session du 28/12, ≈ 8 min)**
+- **Défilement impossible dans une page web de Firefox** (zone intérieure qui défile) : 52 appels d'outils dont 22 `agir`, l'utilisateur a corrigé 4 fois ; l'IA a fini par dézoomer la page. La molette était envoyée à l'appli et annoncée « faite » sans vérifier que la page avait bougé. Lui y arrive avec deux doigts sur le pavé tactile.
+- **Bout de phrase traité comme une demande** : une phrase qui finit par « … que tu » (pause pour chercher ses mots) a reçu une réponse 2,4 s plus tard ; la suite est venue après environ 6 s.
+- `agir` refusé (« appelle d'abord `voir` ») au premier geste de la tâche : un tour perdu.
+- Latences 3,3 à 5,8 s avant la 1re action (cerveau), 1er mot à 57 s pendant une longue série d'actions : non traité aujourd'hui.
+
+**Corrigé**
+1. `MainsMac.defiler` : après la molette envoyée à l'appli, Orso vérifie par l'accessibilité que la page a bougé ; sinon, une seule fois, la vraie molette (appli devant, endroit visible, souris calme, remise en place), puis un compte rendu honnête (« SANS EFFET », autre voie, jamais ⌘+/⌘- pour défiler). Logique : `suiteDefilement`, `messageDefilementSouris` (MacLogique).
+2. `phraseInachevee` : une fin impossible en français (« que », « qu' », « tu », « je », « est-ce que »…) est en suspens même avec le point ajouté par la reconnaissance, et on lui laisse 9 s (au lieu de 4) pour la suite.
+3. `scroll` sans image préalable : défile la fenêtre au premier plan au lieu d'échouer (les clics exigent toujours `voir`).
+Tests : `Audit28Tests` et `Audit28DefilementTests` (8 tests, échouent sans le correctif). Suite Linux : 450 tests, 0 échec. La partie macOS de (1) n'est vérifiée que par la compilation en CI.
+
+**Reste**
+- Confirmer en usage réel que le défilement Firefox marche (la voie « vraie molette » ne s'active que si l'appli est devant et la souris lâchée).
+- Latence du cerveau (> 3 s avant la 1re action) et silence pendant les longues séries d'actions.
+- `voix_inscrite` : pas vérifiable aujourd'hui sans le canal de test.
+
 ## 2026-12-27
 
 **Bloqué (3ᵉ nuit de suite)** : même cause que les 25 et 26/12. `~/.pilote-mac` est attaché à la tâche mais pas relié à l'exécution, et la demande d'accès ne peut pas s'afficher (fenêtre de l'app Claude indisponible sur le Mac). Rien n'a été lu sur le Mac.

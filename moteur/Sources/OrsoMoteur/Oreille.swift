@@ -98,6 +98,12 @@ public final class Oreille {
     public static let PAS_PARTIEL = 0.7            // secondes de son entre deux transcriptions provisoires
     public static let PARTIEL_MAX = 15.0           // au-delà, le début est connu : plus de transcription provisoire
     public static let ATTENTE_SUITE = 4.0          // phrase en suspens : temps laissé pour la compléter
+    public static let ATTENTE_SUITE_FORTE = 9.0    // « Il faut que tu » : il cherche ses mots, on lui laisse le temps
+
+    /// Temps laissé pour compléter une phrase en suspens.
+    static func attenteSuite(_ texte: String, longue: Bool) -> Double {
+        longue ? 2.0 : (finImpossible(texte) ? ATTENTE_SUITE_FORTE : ATTENTE_SUITE)
+    }
     public var partielsActifs = true
     /// « Coupe-toi », « n'écoute plus » : plus rien n'est écouté ni transcrit jusqu'au raccourci ⌘⌘ (ou le menu).
     public var enVeille = false
@@ -194,7 +200,7 @@ public final class Oreille {
     /// Personne n'a complété la phrase en suspens : elle est traitée telle quelle (et peut servir à apprendre ta voix).
     func expirerAttente(parleEnCe: Bool) -> [Evenement] {
         var evts: [Evenement] = []
-        if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > (p.longue ? 2.0 : Oreille.ATTENTE_SUITE), !parleEnCe {
+        if let p = enAttente, attention.horloge() - max(p.quand, derniereParoleT) > Oreille.attenteSuite(p.texte, longue: p.longue), !parleEnCe {
             enAttente = nil              // personne n'a complété la phrase : on la traite telle quelle
             let v = attenteVoix
             attenteVoix = nil
@@ -292,7 +298,7 @@ public final class Oreille {
         // une pause au milieu d'une phrase la coupait : on recolle avec le morceau précédent resté en suspens
         var texteFinal = avis.phrase, nomme = avis.nomme
         var xVoix = x, empVoix = emp, dureeVoix = duree, fortVoix = avis.nomFort, raccVoix = apresRaccourci
-        if let p = enAttente, p.longue || maintenant - max(p.quand, derniereParoleT) < Oreille.ATTENTE_SUITE + 2 {
+        if let p = enAttente, p.longue || maintenant - max(p.quand, derniereParoleT) < Oreille.attenteSuite(p.texte, longue: false) + 2 {
             texteFinal = p.texte + " " + avis.phrase
             nomme = nomme || p.nomme
             if let a = attenteVoix {     // la voix de toute la phrase : le nom dit au début compte pour la suite

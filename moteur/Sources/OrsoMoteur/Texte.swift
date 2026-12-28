@@ -179,7 +179,19 @@ public func estFragment(_ texte: String) -> Bool {
 public func phraseInachevee(_ texte: String) -> Bool {
     let s = simple(texte).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:"))
     let t = texte.trimmingCharacters(in: .whitespaces)
+    if finImpossible(texte) { return true }
     return !s.isEmpty && !(t.hasSuffix("?") || t.hasSuffix("!") || t.hasSuffix(".")) && FIN_EN_SUSPENS.trouve(s)
+}
+
+/// (audit 28/12) Fin qu'aucune phrase française ne peut avoir : un pronom sujet ou « que » sans verbe après
+/// (« Il faut que tu », « Est-ce que je »). La reconnaissance y met souvent un point : il ne prouve pas que la phrase est finie.
+public let FIN_IMPOSSIBLE = Motif(#"(?:^|[ '])(?:que|qu'|tu|je|j'|est-ce que|est ce que|parce que|il faut que|si tu|quand tu)$"#)
+
+public func finImpossible(_ texte: String) -> Bool {
+    let t = texte.trimmingCharacters(in: .whitespaces)
+    guard !t.hasSuffix("?") else { return false }
+    let s = simple(texte).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!…"))
+    return !s.isEmpty && FIN_IMPOSSIBLE.trouve(s)
 }
 
 /// Mots d'une phrase sans la ponctuation collée à la fin de chacun.

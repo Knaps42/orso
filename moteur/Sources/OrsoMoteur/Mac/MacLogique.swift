@@ -476,6 +476,37 @@ public func messageGlisser(_ e: EffetGlisser) -> String {
     }
 }
 
+/// Après une molette envoyée à l'appli (ta souris n'a pas bougé) : terminé, ou la vraie molette une fois.
+public enum SuiteDefilement: Equatable, Sendable {
+    case fini(String)
+    case vraieSouris
+}
+
+/// (audit 28/12) Un défilement sans effet n'est plus annoncé comme fait : vraie molette si c'est possible
+/// (appli devant, endroit visible, réglage permis), sinon un compte rendu honnête et une autre voie à l'IA.
+public func suiteDefilement(_ e: EffetGlisser, vraieSourisPossible: Bool) -> SuiteDefilement {
+    switch e {
+    case .vu: return .fini("défilé (envoyé à l'appli, ta souris n'a pas bougé)")
+    case .invisible: return .fini("molette envoyée à l'appli (ta souris n'a pas bougé) ; effet invisible pour l'accessibilité : relis l'écran")
+    case .incertain:
+        if vraieSourisPossible { return .vraieSouris }
+        return .fini(DEFILEMENT_SANS_EFFET)
+    }
+}
+
+public let DEFILEMENT_SANS_EFFET = "molette envoyée à l'appli SANS EFFET (la page n'a pas bougé). Ne refais pas le même geste : "
+    + "mets la molette au-dessus de la zone qui défile (coordinate au milieu de la liste ou du formulaire), ou clique un endroit "
+    + "neutre de cette zone puis la touche Page Down. N'utilise jamais ⌘+ / ⌘- (zoom) pour défiler"
+
+/// Compte rendu de la vraie molette (dernier recours, souris remise où l'utilisateur l'avait laissée).
+public func messageDefilementSouris(_ e: EffetGlisser) -> String {
+    switch e {
+    case .vu: return "défilé avec la vraie molette (la molette envoyée à l'appli était ignorée ; souris remise en place)"
+    case .invisible: return "vraie molette utilisée (souris remise en place) ; effet invisible pour l'accessibilité : relis l'écran"
+    case .incertain: return DEFILEMENT_SANS_EFFET + " (vraie molette essayée aussi)"
+    }
+}
+
 /// Appli qui n'accepte que la vraie souris, et glisser demandé sans `souris: true` : rien n'est fait.
 public let GLISSER_SOURIS_NECESSAIRE = "cette appli n'accepte ce glisser qu'avec la vraie souris : rien n'a été fait. "
     + "En dernier recours, refais-le avec souris: true (seulement si l'appli est devant et que l'utilisateur ne touche pas la souris)"

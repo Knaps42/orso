@@ -495,7 +495,25 @@ public final class MainsMac: Mains, @unchecked Sendable {
         guard let pid = pidPour(p) else { throw ErreurMac.refus("aucune appli à cet endroit") }
         let app = AXUIElementCreateApplication(pid)
         if let r = defilerAX(p, dx: dx, dy: dy, app: app) { return r }
-        return try gesteSouris(p, pid: pid) { self.ev.defiler(p, dx: dx, dy: dy, voie: $0) }
+        if besoinSourisGlobale(pid) { return try gesteSouris(p, pid: pid) { self.ev.defiler(p, dx: dx, dy: dy, voie: $0) } }
+        // (audit 28/12) molette envoyée à l'appli : Firefox l'ignorait sur une page web (zone intérieure),
+        // Orso répondait « défilé » sans rien vérifier et l'IA essayait 22 fois autrement (jusqu'à dézoomer).
+        // On regarde maintenant si la page a bougé ; sinon, une fois, la vraie molette (souris remise en place).
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        let avant = empreinteGlisser(p, p, app: app)
+        ev.defiler(p, dx: dx, dy: dy, voie: .pid(pid, fenetre: fenetreDe(pid, sous: p)?.numero))
+        let effet = try attendreEffetGlisser(avant: avant, delai: 0.9, lire: { self.empreinteGlisser(p, p, app: app) },
+                                             dormir: { try self.patienter($0) })
+        let possible = refusSourisGlobale(permise: sourisGlobalePermise, appliDevant: appliActive()?.pid == pid,
+                                          pointVisible: receveur(p)?.pid == pid) == nil
+        switch suiteDefilement(effet, vraieSourisPossible: possible) {
+        case .fini(let m): return m
+        case .vraieSouris:
+            _ = try sourisGlobale(p, pid: pid) { v, _ in self.ev.defiler(p, dx: dx, dy: dy, voie: v) }
+            let apres = try attendreEffetGlisser(avant: avant, delai: 0.9, lire: { self.empreinteGlisser(p, p, app: app) },
+                                                 dormir: { try self.patienter($0) })
+            return messageDefilementSouris(apres)
+        }
     }
 
     func defilerAX(_ p: CGPoint, dx: Int, dy: Int, app: AXUIElement) -> String? {
