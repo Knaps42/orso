@@ -59,8 +59,8 @@ final class EtatOrso: ObservableObject {
     }
 
     func rafraichir() {
-        let r = Remontee.consentie(EtatOrso.dossier)      // la case du menu a pu changer entre-temps
-        if r != remontee { remontee = r }
+        let consenti = Remontee.consentie(EtatOrso.dossier)      // la case du menu a pu changer entre-temps
+        if consenti != remontee { remontee = consenti }
         let avant = (micro, accessibilite)
         // la dictée d'Apple n'est demandée que si elle reste sur ce Mac (Apple silicon) ; sinon le micro suffit
         micro = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && (Ecoute.autorisee || !Ecoute.dicteeLocaleApple)
