@@ -2,6 +2,20 @@
 
 Une entrée par jour : anomalies vues (sans contenu de conversation), corrections, ce qui reste.
 
+## 2026-12-30 (version installée 0.103, canal essai)
+
+**Accès** : `~/.pilote-mac` lisible au début de l'exécution (19 h 11 UTC), puis le Mac s'est déconnecté du pont pendant la lecture détaillée.
+
+**Vu** : aucun usage d'Orso le 29/12 ni le 30/12 : `irritants.jsonl`, `journal.log`, `fil.json` et `memoire.json` n'ont pas changé depuis le 28/12 21 h 21 UTC. Le 28/12, le dernier audit a lu les irritants à 20 h 41. Après sa lecture, une quarantaine de minutes d'usage (version 0.103 installée à 21 h 10) n'ont pas pu être relues en détail avant la coupure. Comptes de la journée du 28/12 : 42 `pas_pour_moi`, 16 `latence`, 8 `latence_tours`, 8 `outil_echec`, 2 `correction`, 2 `reponse_longue`, 1 `abandon`, 1 `phrase_coupee`.
+
+**Corrigé** : rien. Je n'ai fait aucune correction à l'aveugle et lancé aucune construction : la version publiée reste 0.103.
+
+**Reste**
+- Relire les irritants du 28/12 entre 20 h 48 et 21 h 21 (dont ceux de la 0.103), puis renommer `irritants.jsonl` en `irritants-2026-12-28.jsonl`.
+- Confirmer en usage réel le défilement Firefox (correctif du 28/12).
+- Latence du cerveau (> 3 s avant la 1re action) et silence pendant les longues séries d'actions.
+- `voix_inscrite`.
+
 ## 2026-12-28 (version installée 0.103, canal essai)
 
 **Accès** : `~/.pilote-mac` accordé pendant l'exécution (lu à 20 h 41 UTC). Aucun usage d'Orso du 24 au 27/12 (aucun ordre dans le journal ; seulement des vidéos ignorées à raison). Utilisateur actif pendant l'audit (20 h 40 → 20 h 48) : canal de test non utilisé.
